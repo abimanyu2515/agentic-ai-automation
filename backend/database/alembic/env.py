@@ -11,6 +11,9 @@ settings = get_settings()
 db_url = settings.repository.database_url
 if settings.repository.provider == "json" or "sqlite" in db_url:
     db_url = "sqlite:///./backend/database/local_fallback.db"
+else:
+    from backend.database.db import resolve_postgres_driver
+    db_url = resolve_postgres_driver(db_url)
 
 config = context.config
 

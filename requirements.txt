@@ -14,6 +14,8 @@ langsmith>=0.1.0
 sqlalchemy>=2.0.0
 alembic>=1.13.0
 psycopg2-binary>=2.9.9
+# Pure Python fallback used when Smart App Control blocks psycopg2's DLL (backend/database/db.py)
+pg8000>=1.31
 
 python-jose[cryptography]>=2.4.0
 passlib[bcrypt]>=1.7.4
@@ -29,6 +31,9 @@ beautifulsoup4>=4.12.0
 pyyaml>=6.0.1
 jinja2>=3.1.0
 weasyprint>=60.0
+# Visual regression pixel diff (spec 0013)
+pillow>=10.0
+numpy>=1.26
 
 httpx>=0.27.0
 requests>=2.32.0

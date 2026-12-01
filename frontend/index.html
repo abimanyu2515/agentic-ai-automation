@@ -308,6 +308,18 @@
           <div id="a11y-scan-report" class="a11y-scan-report"></div>
         </section>
 
+        <!-- Visual regression checks and baselines (spec 0013, AC-9, AC-10) -->
+        <section class="section-card a11y-section visual-section" id="visual-scans-section" aria-labelledby="visual-scans-heading" style="margin-bottom: 24px; display: none;">
+          <div class="a11y-header">
+            <h2 id="visual-scans-heading">Visual regression</h2>
+            <button type="button" class="btn btn-primary" id="btn-visual-scan">Run visual check</button>
+          </div>
+          <p class="a11y-muted">Screenshot chosen pages and compare them with their approved baselines, without writing a test.</p>
+          <div id="visual-scan-list" aria-live="polite"></div>
+          <div id="visual-baselines"></div>
+          <div id="visual-scan-report" class="a11y-scan-report"></div>
+        </section>
+
         <!-- Row 3: Trend & Scenario Approval -->
         <div class="dashboard-layout-row row-3" style="display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 24px; margin-bottom: 24px;">
           <!-- Left: Execution Trend Bar Chart -->
@@ -1058,6 +1070,26 @@
                   <option value="critical">Critical problems only</option>
                 </select>
               </fieldset>
+              <fieldset class="form-group" style="margin: 0 0 24px; padding: 0; border: 0;">
+                <legend style="margin-bottom: 8px; font-size: 0.9rem; font-weight: 600;">Visual regression</legend>
+                <label style="display: flex; align-items: flex-start; gap: 8px; font-size: 0.85rem; font-weight: 500;">
+                  <input type="checkbox" id="project-settings-visual-enabled" aria-describedby="project-settings-visual-help" />
+                  <span>Screenshot pages after test runs and compare them with approved baselines</span>
+                </label>
+                <p id="project-settings-visual-help" style="margin: 8px 0 12px; color: var(--text-secondary); font-size: 0.8rem;">Off by default, because each visited page is opened once more after the test. A page's first screenshot becomes its baseline. Changes wait for a person to approve or reject them, and the gate never changes a test's pass or fail result.</p>
+                <label for="project-settings-visual-gate-mode" style="display: block; margin-bottom: 8px; font-size: 0.85rem; font-weight: 500;">Visual release gate</label>
+                <select id="project-settings-visual-gate-mode" class="form-control" style="width: 100%; margin-bottom: 12px;">
+                  <option value="off">Off: always pass</option>
+                  <option value="warn">Warn: flag unreviewed changes</option>
+                  <option value="block">Block: fail the gate on unreviewed or rejected changes</option>
+                </select>
+                <label for="project-settings-visual-threshold" style="display: block; margin-bottom: 8px; font-size: 0.85rem; font-weight: 500;">Change threshold (% of pixels)</label>
+                <input type="number" id="project-settings-visual-threshold" class="form-control" min="0" max="100" step="0.01" aria-describedby="project-settings-visual-threshold-help" style="width: 100%;" />
+                <p id="project-settings-visual-threshold-help" style="margin: 6px 0 12px; color: var(--text-secondary); font-size: 0.8rem;">A page counts as changed when more than this share of its pixels differ. Default 0.1.</p>
+                <label for="project-settings-visual-masks" style="display: block; margin-bottom: 8px; font-size: 0.85rem; font-weight: 500;">Mask selectors</label>
+                <textarea id="project-settings-visual-masks" class="form-control" rows="3" placeholder=".clock&#10;[data-testid=&quot;avatar&quot;]" aria-describedby="project-settings-visual-masks-help" style="width: 100%; font-family: monospace;"></textarea>
+                <p id="project-settings-visual-masks-help" style="margin: 6px 0 0; color: var(--text-secondary); font-size: 0.8rem;">One CSS selector per line, at most 20. Matching elements are blanked out in every screenshot. Use this for dates, counters, ads, and any sensitive data shown on the page.</p>
+              </fieldset>
               <button type="submit" class="btn btn-primary w-100" style="padding: 12px; font-weight: 600;">Save Project Settings</button>
             </form>
           </div>
@@ -1467,6 +1499,40 @@
     </div>
   </div>
 
+  <!-- MODAL: Run visual check (spec 0013, AC-9) -->
+  <div class="modal-overlay" id="visual-scan-modal">
+    <div class="modal-container" role="dialog" aria-modal="true" aria-labelledby="visual-scan-title" aria-describedby="visual-scan-intro" style="width: 640px; max-width: 95%;">
+      <div class="modal-header">
+        <h3 id="visual-scan-title">Run visual check</h3>
+        <button type="button" class="modal-close" id="visual-scan-close" aria-label="Close the visual check dialog">✕</button>
+      </div>
+      <form id="visual-scan-form" style="padding: 20px;" novalidate>
+        <p id="visual-scan-intro" class="a11y-muted" style="margin-top: 0;">Every page found for this project is ticked. A page with no baseline gets one from this check.</p>
+        <fieldset class="a11y-scan-fieldset">
+          <legend>Pages to capture</legend>
+          <ul id="visual-scan-pages" class="a11y-scan-pages"></ul>
+        </fieldset>
+        <label for="visual-scan-custom-path" style="display: block; margin: 12px 0 6px; font-size: 0.85rem; font-weight: 500;">Add a path</label>
+        <div style="display: flex; gap: 8px;">
+          <input type="text" id="visual-scan-custom-path" class="form-control" placeholder="/account/settings" style="flex: 1;" />
+          <button type="button" class="btn btn-secondary" id="visual-scan-add-path">Add path</button>
+        </div>
+        <div style="margin-top: 16px;">
+          <label style="display: flex; gap: 8px; align-items: flex-start;">
+            <input type="checkbox" id="visual-scan-include-login" aria-describedby="visual-scan-login-help" />
+            <span>Include pages behind login</span>
+          </label>
+          <p id="visual-scan-login-help" class="a11y-muted" style="margin: 6px 0 0;"></p>
+        </div>
+        <p id="visual-scan-error" class="a11y-scan-error" role="alert" hidden></p>
+        <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px;">
+          <button type="button" class="btn btn-secondary" id="visual-scan-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="visual-scan-submit">Start check</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- MODAL: Defect Triage Details -->
   <div class="modal-overlay" id="triage-modal">
     <div class="modal-container" style="width: 600px; max-width: 95%;">
@@ -1523,7 +1589,7 @@
     </div>
   </div>
 
-  <script type="module" src="/js/app.js?v=42"></script>
+  <script type="module" src="/js/app.js?v=43"></script>
   <script>
     document.getElementById('login-form').addEventListener('submit', async function(e) {
       e.preventDefault();

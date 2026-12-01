@@ -114,6 +114,25 @@ def _a11y_fields(row) -> dict:
     }
 
 
+def _visual_fields(row) -> dict:
+    """Spec 0013, AC-12: the project's visual regression settings, defaulting a
+    missing or unknown stored value instead of failing the whole project load."""
+    from backend.models.visual import clean_mask_selectors
+
+    mode = getattr(row, "visual_gate_mode", None)
+    try:
+        threshold = float(getattr(row, "visual_threshold_percent", None))
+    except (TypeError, ValueError):
+        threshold = 0.1
+    masks = getattr(row, "visual_mask_selectors", None)
+    return {
+        "visual_enabled": bool(getattr(row, "visual_enabled", False) or False),
+        "visual_gate_mode": mode if mode in ("off", "warn", "block") else "warn",
+        "visual_threshold_percent": threshold if 0.0 <= threshold <= 100.0 else 0.1,
+        "visual_mask_selectors": clean_mask_selectors(masks if isinstance(masks, list) else []),
+    }
+
+
 @_rollback_on_database_errors
 class PostgresProjectRepository(ProjectRepository):
     def __init__(self):
@@ -182,6 +201,7 @@ class PostgresProjectRepository(ProjectRepository):
                 bug_auto_submit_min_confidence=_min_confidence(p),
                 self_healing_enabled=_self_healing_enabled(p),
                 **_a11y_fields(p),
+                **_visual_fields(p),
                 created_at=p.created_at,
                 requirements=[r.id for r in p.requirements if include_deleted or not r.is_deleted],
                 is_deleted=p.is_deleted,
@@ -215,6 +235,7 @@ class PostgresProjectRepository(ProjectRepository):
             bug_auto_submit_min_confidence=_min_confidence(p),
             self_healing_enabled=_self_healing_enabled(p),
             **_a11y_fields(p),
+            **_visual_fields(p),
             created_at=p.created_at,
             requirements=[r.id for r in p.requirements if include_deleted or not r.is_deleted],
             is_deleted=p.is_deleted,
@@ -303,6 +324,10 @@ class PostgresProjectRepository(ProjectRepository):
         db_proj.a11y_enabled = project.a11y_enabled
         db_proj.a11y_gate_mode = project.a11y_gate_mode
         db_proj.a11y_block_severity = project.a11y_block_severity
+        db_proj.visual_enabled = project.visual_enabled
+        db_proj.visual_gate_mode = project.visual_gate_mode
+        db_proj.visual_threshold_percent = project.visual_threshold_percent
+        db_proj.visual_mask_selectors = list(project.visual_mask_selectors)
         owner_id = db_proj.owner_id
         try:
             self._flush_or_commit()

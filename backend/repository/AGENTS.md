@@ -16,6 +16,7 @@ This area provides the common persistence interface and its JSON and PostgreSQL 
 | `backend/repository/object_repository_store.py` / `postgres_object_repository_store.py` | Object repository locators, JSON and SQL |
 | `backend/repository/script_heal_store.py` / `postgres_script_heal_store.py` | Proposed and applied test case script repairs, JSON or SQL |
 | `backend/repository/bug_report_repository.py` / `postgres_bug_report_repository.py` | Bug reports (`backend/database/bug_report_store.json` or the `bug_reports` table) |
+| `backend/repository/visual_repository.py` / `postgres_visual_repository.py` | Visual reports and baselines (`backend/database/visual_store.json` or the `visual_reports` and `visual_baselines` tables); images live on disk |
 
 ## Conventions
 

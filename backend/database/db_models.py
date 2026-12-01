@@ -46,6 +46,11 @@ class ProjectDB(Base):
     a11y_enabled = Column(Boolean, nullable=False, default=True, server_default=text("true"))
     a11y_gate_mode = Column(String(10), nullable=False, default="warn", server_default="warn")
     a11y_block_severity = Column(String(10), nullable=False, default="serious", server_default="serious")
+    # Visual Regression Agent (spec 0013, AC-12).
+    visual_enabled = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    visual_gate_mode = Column(String(10), nullable=False, default="warn", server_default="warn")
+    visual_threshold_percent = Column(Float, nullable=False, default=0.1, server_default=text("0.1"))
+    visual_mask_selectors = Column(JSON, nullable=False, default=list, server_default=text("'[]'"))
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
     
@@ -787,5 +792,74 @@ class AccessibilityReportDB(Base):
             unique=True,
             postgresql_where=text("source = 'scan' AND status IN ('queued', 'running')"),
             sqlite_where=text("source = 'scan' AND status IN ('queued', 'running')"),
+        ),
+    )
+
+
+class VisualReportDB(Base):
+    """A visual regression report (spec 0013): one per test run, or one per standalone check."""
+    __tablename__ = "visual_reports"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    source = Column(String(20), nullable=False, default="execution")
+    execution_id = Column(UUID(as_uuid=True), nullable=True, unique=True)
+    batch_id = Column(String(100), nullable=True, index=True)
+    test_case_id = Column(UUID(as_uuid=True), nullable=True)
+    status = Column(String(20), nullable=False, default="succeeded")
+    error = Column(String(50), nullable=True)
+    login_status = Column(String(20), nullable=False, default="not_requested")
+    viewport = Column(String(20), nullable=False, default="")
+    gate_mode = Column(String(10), nullable=False, default="warn")
+    threshold_percent = Column(Float, nullable=False, default=0.1)
+    scanned = Column(Boolean, nullable=False, default=True)
+    pages = Column(JSON, nullable=False, default=list)
+    counts = Column(JSON, nullable=False, default=dict)
+    truncated = Column(Boolean, nullable=False, default=False)
+    created_by = Column(UUID(as_uuid=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_visual_reports_project_created", "project_id", "created_at"),
+        # AC-9: at most one queued or running standalone check per project.
+        Index(
+            "uq_visual_reports_active_scan",
+            "project_id",
+            unique=True,
+            postgresql_where=text("source = 'scan' AND status IN ('queued', 'running')"),
+            sqlite_where=text("source = 'scan' AND status IN ('queued', 'running')"),
+        ),
+    )
+
+
+class VisualBaselineDB(Base):
+    """One version of the approved screenshot of a page (spec 0013, AC-3)."""
+    __tablename__ = "visual_baselines"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    path_key = Column(String(2048), nullable=False)
+    url = Column(Text, nullable=False, default="")
+    viewport = Column(String(20), nullable=False)
+    version = Column(Integer, nullable=False, default=1)
+    image_file = Column(String(200), nullable=False)
+    width = Column(Integer, nullable=False, default=0)
+    height = Column(Integer, nullable=False, default=0)
+    active = Column(Boolean, nullable=False, default=True)
+    source_report_id = Column(UUID(as_uuid=True), nullable=True)
+    approved_by = Column(UUID(as_uuid=True), nullable=True)
+    approved_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index("ix_visual_baselines_project_key", "project_id", "path_key", "viewport"),
+        UniqueConstraint("project_id", "path_key", "viewport", "version", name="uq_visual_baselines_version"),
+        # AC-3: one active baseline per page and viewport.
+        Index(
+            "uq_visual_baselines_active",
+            "project_id", "path_key", "viewport",
+            unique=True,
+            postgresql_where=text("active"),
+            sqlite_where=text("active"),
         ),
     )

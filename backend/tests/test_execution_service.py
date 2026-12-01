@@ -106,6 +106,11 @@ def test_batch_run_uses_queue_manager_and_persists_each_result(monkeypatch):
         "a11y_enabled": "true",
         "a11y_gate_mode": "warn",
         "a11y_block_severity": "serious",
+        # Spec 0013, AC-12: the visual regression settings, as strings (off by default).
+        "visual_enabled": "false",
+        "visual_gate_mode": "warn",
+        "visual_threshold_percent": "0.1",
+        "visual_mask_selectors": "[]",
     }
     assert repo.updated == [case]
     assert execution_service.active_batch_events[str(batch_id)][-1]["status"] == "Completed"

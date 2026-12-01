@@ -732,6 +732,18 @@ Header secret `WORKSPACE_WEBHOOK_SECRET` (spec 0011). The execution engine reads
 {"enabled": true, "gate_mode": "warn", "block_severity": "serious", "wcag_tags": ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"], "max_pages": 10, "page_budget_ms": 30000, "max_element_screenshots": 10, "max_nodes_per_rule": 50, "webhook_payload_max_bytes": 1000000}
 ```
 
+### `GET /api/v1/visual/capture-settings?project_id=...`
+
+Header secret `WORKSPACE_WEBHOOK_SECRET` (spec 0013). The execution engine reads it once per run. `enabled` is the project's `visual_enabled` and the global `visual.enabled`. An unknown project is `404`. Any failure means the engine takes no screenshots that run.
+
+```json
+{"enabled": true, "gate_mode": "warn", "threshold_percent": 0.1, "mask_selectors": [".clock"], "viewport_width": 1280, "viewport_height": 800, "max_pages": 10, "page_budget_ms": 30000, "webhook_payload_max_bytes": 200000}
+```
+
+### Execution webhook `visual` and `visual_settings`
+
+Spec 0013: both `completed` payloads carry `visual_settings` (`{enabled, gate_mode}` as the engine read them) and, when the engine captured, `visual`. That field holds the page metadata only (`{status, error, viewport, pages: [{url, path_key, file, width, height, error}], elapsed_ms, truncated}`), capped at `webhook_payload_max_bytes`. The PNGs stay in the engine's run folder (`backend/playwrightt/artifacts/<test case id>/visual-shots/`), where the backend reads them. An echoed `gate_mode` replaces the project's value in a run snapshot built at finalize time, and `enabled` decides whether the run is compared. The diff runs before the webhook responds. AI triage of changed pages runs after the response.
+
 ### Execution webhook `batch_id` and `test_cycle_id`
 
 Spec 0012: a `completed` payload from a workspace run of several selected cases carries `batch_id`, one UUID shared by every case of that run. A single case run sends none. `test_cycle_id` is sent only when a real cycle was selected. `finalize_execution` saves a `batch_id` that isn't a UUID as `null`, keeps the `batch_id` saved first when the webhook repeats, and saves a `test_cycle_id` that matches no cycle of this project as `null`. Each drop logs a warning naming the execution id. Neither field ever fails the webhook.
@@ -1576,3 +1588,104 @@ Error body:
   "detail": "Human-readable error message"
 }
 ```
+
+---
+
+## Visual regression
+
+Visual regression reports and baselines (spec 0013, guide: [features/visual-regression-agent.md](features/visual-regression-agent.md)). Read routes need `Executions.view`. Review, revert, and starting a check need `Executions.edit`. All of them need access to the project. A report, run, or baseline from another project returns `404`. Review actions and reverts are audit-logged (module `VISUAL`).
+
+A report has these fields:
+- `source`: `execution` or `scan`.
+- `status`: `queued`, `running`, `succeeded`, or `failed`.
+- `error`: `capture_error`, `login_failed`, `timeout`, or `null`.
+- `viewport`: such as `1280x800`.
+- `gate_mode` and `threshold_percent`, frozen when the run started.
+- `counts`: `{new, unchanged, changed, error, skipped}`.
+- `gate_status` and `gate_reason`, computed when the report is read.
+- `pages[]`, where each page has:
+  - `page_id` and `path_key`
+  - `status`: `new`, `unchanged`, `changed`, `error`, or `skipped`
+  - `changed_ratio` (0 to 1), `size_changed`, and `regions[]`
+  - `baseline_id` and `baseline_version`
+  - `ai_verdict`: `likely_bug`, `intended_change`, `noise`, `unknown`, or `null`
+  - `ai_summary`
+  - `review`: `pending`, `approved`, `rejected`, or `null`
+  - `reviewed_by` and `reviewed_at`
+  - `error`: `budget`, `requires_login`, `navigation_failed`, `capture_error`, `missing_file`, `baseline_missing`, or `null`
+
+### Run report
+
+```
+GET /api/v1/projects/{project_id}/executions/{execution_id}/visual
+```
+
+The run's report with its live gate. A run with no report (capture off for it) returns `{"gate_status": "NOT_SCANNED", "gate_reason": "no_report"}`.
+
+### Reports
+
+```
+GET /api/v1/projects/{project_id}/visual/reports?source=execution|scan&limit=20&offset=0
+GET /api/v1/projects/{project_id}/visual/reports/{report_id}
+```
+
+The list holds summaries without `pages`, newest first, with `{items, total, limit, offset}`. Both routes first close standalone checks older than `visual.scan_stale_after_seconds` as `timeout`.
+
+### Images
+
+```
+GET /api/v1/projects/{project_id}/visual/reports/{report_id}/images/{kind}/{page_id}
+GET /api/v1/projects/{project_id}/visual/baselines/{baseline_id}/image
+```
+
+`kind` is `current`, `diff`, or `baseline` (`422` otherwise). Returns `image/png`. Only files the report or baseline records are served, from the project's own folder. Anything else is `404`.
+
+### Review
+
+```
+POST /api/v1/projects/{project_id}/visual/reports/{report_id}/pages/{page_id}/approve
+POST /api/v1/projects/{project_id}/visual/reports/{report_id}/pages/{page_id}/reject
+POST /api/v1/projects/{project_id}/visual/reports/{report_id}/approve-all
+```
+
+Each returns the updated report.
+- **Approve:** on a `changed` page, the capture becomes the next active baseline version. On a `new` page, it only marks the review.
+- **Reject:** only applies to a `changed` page.
+- **Approve all:** approves every `changed` page that is still `pending`.
+- **Errors:** an unknown page is `404`. A report that has not succeeded, or a page that cannot take this action, is `409`.
+
+### Baselines
+
+```
+GET  /api/v1/projects/{project_id}/visual/baselines?include_history=false
+POST /api/v1/projects/{project_id}/visual/baselines/{baseline_id}/revert
+```
+
+The list holds active baselines (or every version, with `include_history=true`), as `{items: [{id, path_key, url, viewport, version, image_file, width, height, active, source_report_id, approved_by, approved_at}]}`. `approved_by` is `null` for a page's automatically adopted first capture. Revert takes the active baseline and makes the newest older version active (`409` when there is none or the baseline is not active).
+
+### Release gate (for CI)
+
+```
+GET /api/v1/projects/{project_id}/visual/gate?execution_id=...
+GET /api/v1/projects/{project_id}/visual/gate?batch_id=...
+```
+
+It takes the same parameters, authentication, `in_progress` rules, and batch rules as the accessibility gate. The status is computed from the frozen gate mode and the current reviews:
+
+| Case | `gate_status` | `gate_reason` |
+|---|---|---|
+| Mode `off` | `PASS` | `null` |
+| Mode `warn`, a changed page is pending or rejected | `WARN` | `unreviewed_changes` |
+| Mode `block`, a changed page is pending or rejected | `BLOCKED` | `unreviewed_changes` |
+| No unreviewed changes | `PASS` | `null` |
+| No report | `NOT_SCANNED` | `no_report` |
+| Capture failed or timed out | `NOT_SCANNED` | `capture_error` / `timeout` |
+
+### Standalone checks
+
+```
+GET  /api/v1/projects/{project_id}/visual/scan-pages
+POST /api/v1/projects/{project_id}/visual/scans
+```
+
+These work like the accessibility scan routes: the same page checklist, the same `{"paths": [...], "include_login": false}` body, `202` with `{"report_id", "status": "queued"}`, and the same `409` and `422` rules, using `visual.max_pages`. When `visual.enabled` is off, every start is `409`.

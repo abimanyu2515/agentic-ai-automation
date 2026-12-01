@@ -122,6 +122,20 @@ def _usage_counts(response) -> tuple[int, int, int | None]:
     return read("prompt_tokens"), read("completion_tokens"), total or None
 
 
+def _user_content(text: str, images: list[bytes] | None):
+    """Plain text, or text plus PNG image parts in the OpenAI content format
+    litellm accepts for every vision provider (spec 0013)."""
+    if not images:
+        return text
+    import base64
+
+    parts: list[dict] = [{"type": "text", "text": text}]
+    for image in images:
+        encoded = base64.b64encode(image).decode("ascii")
+        parts.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{encoded}"}})
+    return parts
+
+
 def _stream_usage(chunks: list, messages: list[dict]):
     """A response carrying the usage of a streamed reply, or None. Uses the
     provider's own counts when the stream sent them; otherwise litellm counts
@@ -750,6 +764,7 @@ class LLMService:
         system: str = DEFAULT_STRUCTURED_SYSTEM_PROMPT,
         max_retries: int = 3,
         timeout: int = 30,
+        images: list[bytes] | None = None,
         **kwargs,
     ) -> T:
         """Completion constrained to JSON, validated into response_model.
@@ -757,6 +772,9 @@ class LLMService:
         response_model must describe a JSON *object* at the top level -
         OpenAI's json_object mode rejects a bare top-level array. Wrap
         list output in a small model with one field, e.g. {"items": [...]}.
+
+        `images` (PNG bytes, spec 0013) are sent after the text as image
+        content parts; the model must support vision.
         """
         import json
         import time
@@ -775,7 +793,7 @@ class LLMService:
                 user_prompt = f"{user}\n\nYou MUST respond with a JSON object that adheres strictly to this JSON Schema:\n{schema_json}\n\nDo not include any extra keys, markdown tags, or explanations outside the JSON object."
 
                 response = self._complete(
-                    messages=[{"role": "system", "content": system}, {"role": "user", "content": user_prompt}],
+                    messages=[{"role": "system", "content": system}, {"role": "user", "content": _user_content(user_prompt, images)}],
                     timeout=timeout,
                     json_mode=True,
                     budget=budget,

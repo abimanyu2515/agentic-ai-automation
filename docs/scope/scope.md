@@ -207,10 +207,19 @@ Give every run its own batch id instead of reusing `test_cycle_id`, so the acces
 - [ ] Verify it: `/check verify batch run identity`
 - [ ] Test it: `/test batch run identity`
 
+### 13. Visual Regression Agent · in-progress · from spec 0011
+Screenshot the pages each test visits, compare them with approved baselines, let a person approve or reject changes, and give each run a visual release gate. A vision LLM triages changes for the reviewer.
+**Done when:** runs on both runners capture visited pages for projects that turn it on, first captures become baselines, changes show a diff and an AI verdict, approve and reject update the baseline and the live gate, standalone checks and baseline revert work, and HTML, PDF, and JUnit reports carry the section.
+- [x] Design it (spec): [0013](../specs/0013-visual-regression-agent/index.md)
+- Code: `backend/agents/visual_regression_agent.py`, `backend/services/visual_*.py`, `backend/repository/*visual_repository.py`, `backend/playwrightt/lib/visual-*.ts`, `backend/main.py`, `frontend/js/visual.js`
+- [x] Build it: slices 1 to 5 (capture, diff, review, gate, triage, standalone checks, reports, PostgreSQL)
+- [ ] Verify it: `/check verify visual regression agent`
+- [x] Test it: `/test visual regression agent`
+
 ## Deferred
 
 - Accessibility keyboard and focus walk, Phase 2 (from spec 0011)
-- Visual Regression Agent, Phase 3 (from spec 0011)
+- Visual regression tablet and mobile viewports, bug drafts from rejected changes, and baseline retention (from spec 0013)
 - Accessibility SARIF export, scheduled scans, and change aware page selection (from spec 0011)
 - Permission checks on the batch stream and execution read routes (from spec 0012)
 - A batches table with the planned case count, so workspace batches can report `in_progress` (from spec 0012)

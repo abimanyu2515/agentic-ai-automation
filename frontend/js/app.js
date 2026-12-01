@@ -1,12 +1,13 @@
-import { API } from './api.js?v=30';
-import { ChatPanel } from './chat.js?v=11';
+import { API } from './api.js?v=31';
+import { ChatPanel } from './chat.js?v=12';
 import { OpenRows, ROW_VIEWS } from './chat-context.js?v=1';
-import { ObjectRepositoryView } from './object-repository.js?v=12';
-import { TokenUtilizationView } from './token-utilization.js?v=6';
+import { ObjectRepositoryView } from './object-repository.js?v=13';
+import { TokenUtilizationView } from './token-utilization.js?v=7';
 import { Components, escapeHTML, showToast } from './components.js?v=10';
 import { initSidebarToggle } from './sidebar-toggle.js?v=1';
-import { BugReportsView } from './bug-reports.js?v=4';
-import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=4';
+import { BugReportsView } from './bug-reports.js?v=5';
+import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=5';
+import { VisualScansPanel, renderVisualSection } from './visual.js?v=1';
 
 // Log analyser scores (0 to 1) shown as a percentage, or N/A when absent.
 function formatTriagePercent(value) {
@@ -1244,6 +1245,10 @@ class App {
       safeCall('renderAccessibilityScans', () => {
         this.accessibilityScans = this.accessibilityScans || new AccessibilityScansPanel();
         this.accessibilityScans.render(this.currentProject).catch((e) => console.error('Accessibility scans:', e));
+      });
+      safeCall('renderVisualScans', () => {
+        this.visualScans = this.visualScans || new VisualScansPanel();
+        this.visualScans.render(this.currentProject).catch((e) => console.error('Visual checks:', e));
       });
       safeCall('renderWorkflowTimeline', () => this.renderWorkflowTimeline());
       safeCall('renderRequirements', () => this.renderRequirements());
@@ -3923,6 +3928,11 @@ class App {
         <p class="a11y-muted">Loading the accessibility report...</p>
       </section>
 
+      <section class="section-card a11y-section visual-section" id="execution-visual" aria-labelledby="visual-heading" style="margin-bottom: 24px;">
+        <h2 id="visual-heading">Visual Regression</h2>
+        <p class="a11y-muted">Loading the visual regression report...</p>
+      </section>
+
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px;">
         <div class="section-card" style="display: flex; flex-direction: column; height: 360px;">
           <h2>Execution Stream Terminal</h2>
@@ -3952,6 +3962,7 @@ class App {
       </div>
     `;
       renderAccessibilitySection(document.getElementById('execution-accessibility'), this.currentProject.id, ex.id);
+      renderVisualSection(document.getElementById('execution-visual'), this.currentProject.id, ex.id);
     } catch (err) {
       container.innerHTML = `<div style="color: var(--color-danger); font-size: 0.88rem; padding: 24px;">Failed to render workspace details: ${escapeHTML(err.message)}</div>`;
     }
@@ -5002,6 +5013,10 @@ class App {
     document.getElementById('project-settings-a11y-enabled').checked = proj.a11y_enabled !== false;
     document.getElementById('project-settings-a11y-gate-mode').value = proj.a11y_gate_mode || 'warn';
     document.getElementById('project-settings-a11y-block-severity').value = proj.a11y_block_severity || 'serious';
+    document.getElementById('project-settings-visual-enabled').checked = proj.visual_enabled === true;
+    document.getElementById('project-settings-visual-gate-mode').value = proj.visual_gate_mode || 'warn';
+    document.getElementById('project-settings-visual-threshold').value = proj.visual_threshold_percent ?? 0.1;
+    document.getElementById('project-settings-visual-masks').value = (proj.visual_mask_selectors || []).join('\n');
   }
 
   async saveProjectSettings(e) {
@@ -5032,6 +5047,22 @@ class App {
       gateMode: document.getElementById('project-settings-a11y-gate-mode').value,
       blockSeverity: document.getElementById('project-settings-a11y-block-severity').value
     };
+    const visualThreshold = Number(document.getElementById('project-settings-visual-threshold').value);
+    if (!Number.isFinite(visualThreshold) || visualThreshold < 0 || visualThreshold > 100) {
+      alert('The visual change threshold must be a number from 0 to 100.');
+      return;
+    }
+    const visual = {
+      enabled: document.getElementById('project-settings-visual-enabled').checked,
+      gateMode: document.getElementById('project-settings-visual-gate-mode').value,
+      thresholdPercent: visualThreshold,
+      maskSelectors: document.getElementById('project-settings-visual-masks').value
+        .split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+    };
+    if (visual.maskSelectors.length > 20) {
+      alert('Use at most 20 mask selectors.');
+      return;
+    }
 
     try {
       const updated = await API.updateProject(
@@ -5047,7 +5078,8 @@ class App {
         isSafeTestEnvironment,
         bugAutoSubmit,
         document.getElementById('project-settings-self-healing').checked,
-        accessibility
+        accessibility,
+        visual
       );
 
       // Update local project object
@@ -5060,6 +5092,10 @@ class App {
       proj.a11y_enabled = updated.a11y_enabled;
       proj.a11y_gate_mode = updated.a11y_gate_mode;
       proj.a11y_block_severity = updated.a11y_block_severity;
+      proj.visual_enabled = updated.visual_enabled;
+      proj.visual_gate_mode = updated.visual_gate_mode;
+      proj.visual_threshold_percent = updated.visual_threshold_percent;
+      proj.visual_mask_selectors = updated.visual_mask_selectors;
       if (this.currentProject?.id === updated.id) {
         this.currentProject.is_safe_test_environment = updated.is_safe_test_environment;
       }

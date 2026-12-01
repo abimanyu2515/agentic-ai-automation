@@ -69,7 +69,9 @@ class JiraService:
         try:
             response = self.session.post(
                 url,
-                json={"jql": jql, "maxResults": 10},
+                # /search/jql returns only issue ids unless fields are requested;
+                # callers read "key" and "fields", as the old /search returned them.
+                json={"jql": jql, "maxResults": 10, "fields": ["*navigable"]},
                 headers=self._get_headers(),
                 verify=self.config.verify_ssl,
                 timeout=15
