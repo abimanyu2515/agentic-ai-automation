@@ -10,6 +10,13 @@ import urllib.parse
 from backend.models.execution_result import ExecutionResult
 from backend.repository.project_repository import ProjectRepository
 from backend.config.report_config import ReportConfig
+from backend.services.visual_report_section import (
+    append_visual_junit,
+    draw_visual_pdf,
+    get_visual_report_by_execution,
+    visual_html_section,
+    visual_template_context,
+)
 from backend.services.accessibility_report_section import (
     accessibility_html_section,
     accessibility_template_context,
@@ -477,6 +484,9 @@ Example transformations:
         # Spec 0011, AC-14: the run's accessibility report, in every output.
         a11y_report = get_accessibility_report_by_execution(project_id, execution_result.id)
         append_accessibility_junit(root, a11y_report)
+        # Spec 0013, AC-11: and its visual regression report, when it has one.
+        visual_report = get_visual_report_by_execution(project_id, execution_result.id)
+        append_visual_junit(root, visual_report)
 
         tree = ET.ElementTree(root)
         tree.write(str(junit_path), encoding="utf-8", xml_declaration=True)
@@ -910,6 +920,8 @@ Example transformations:
         </div>
 
         {accessibility_html_section(a11y_report)}
+
+        {visual_html_section(visual_report)}
     </div>
 
     <script>
@@ -1089,6 +1101,10 @@ Example transformations:
                 draw_accessibility_pdf(add_page, a11y_report)
             except Exception:
                 logger.exception("Accessibility PDF section failed: execution_id=%s", execution_id_str)
+            try:
+                draw_visual_pdf(add_page, visual_report)
+            except Exception:
+                logger.exception("Visual regression PDF section failed: execution_id=%s", execution_id_str)
 
             doc.save(str(pdf_path))
             doc.close()
@@ -1313,6 +1329,9 @@ Example transformations:
             # so the HTML and the PDF made from it both carry the section.
             a11y_report = get_accessibility_report_by_execution(project_id, execution_result.id)
             context.accessibility = accessibility_template_context(a11y_report)
+            # Spec 0013, AC-11: components/visual_section.html; None hides it.
+            visual_report = get_visual_report_by_execution(project_id, execution_result.id)
+            context.visual = visual_template_context(visual_report)
             print(f"[ExecutionAnalyzer] Analysis complete")
         
             # Initialize Professional Report Generator
@@ -1338,7 +1357,9 @@ Example transformations:
             
             # Generate JUnit XML (reuse existing logic)
             print("[ReportService] Step 16 - Generating JUnit XML")
-            junit_path = self._generate_junit_xml(execution_result, output_dir, a11y_report=a11y_report)
+            junit_path = self._generate_junit_xml(
+                execution_result, output_dir, a11y_report=a11y_report, visual_report=visual_report,
+            )
             print("[ReportService] Step 17 - JUnit XML generated")
             
             # Save report paths to repository
@@ -1380,6 +1401,7 @@ Example transformations:
         execution_result: ExecutionResult,
         output_dir: Path,
         a11y_report=None,
+        visual_report=None,
     ) -> Path:
         """
         Generate JUnit XML report (shared between legacy and professional engines).
@@ -1409,6 +1431,7 @@ Example transformations:
         root = ET.Element("testsuites")
         root.append(testsuite)
         append_accessibility_junit(root, a11y_report)
+        append_visual_junit(root, visual_report)
         tree = ET.ElementTree(root)
         tree.write(str(junit_path), encoding="utf-8", xml_declaration=True)
         

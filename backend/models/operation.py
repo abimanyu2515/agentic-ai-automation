@@ -16,3 +16,5 @@ class WorkflowOperation(str, Enum):
     # Standalone accessibility scan (spec 0011). It runs in AccessibilityScanService,
     # not the graph; the value labels the scan's LLM token usage.
     ACCESSIBILITY_SCAN = "accessibility_scan"
+    # Standalone visual regression check (spec 0013), run by VisualScanService.
+    VISUAL_SCAN = "visual_scan"

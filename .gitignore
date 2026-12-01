@@ -73,3 +73,5 @@ backend/database/script_heal_store.json
 ".env.*"       
 "!.env.example"  
 backend/database/accessibility_report_store.json
+# Visual regression store (spec 0013)
+backend/database/visual_store.json

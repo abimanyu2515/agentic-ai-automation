@@ -318,7 +318,7 @@ export const API = {
     });
   },
 
-  async updateProject(id, name, description, lineOfBusiness, framework = 'playwright', jiraProjectKey = null, targetUrl = null, targetUsername = null, targetPassword = null, isSafeTestEnvironment = undefined, bugAutoSubmit = undefined, selfHealingEnabled = undefined, accessibility = undefined) {
+  async updateProject(id, name, description, lineOfBusiness, framework = 'playwright', jiraProjectKey = null, targetUrl = null, targetUsername = null, targetPassword = null, isSafeTestEnvironment = undefined, bugAutoSubmit = undefined, selfHealingEnabled = undefined, accessibility = undefined, visual = undefined) {
     const body = {
       name,
       description,
@@ -348,6 +348,13 @@ export const API = {
       if (typeof accessibility.enabled === 'boolean') body.a11y_enabled = accessibility.enabled;
       if (accessibility.gateMode) body.a11y_gate_mode = accessibility.gateMode;
       if (accessibility.blockSeverity) body.a11y_block_severity = accessibility.blockSeverity;
+    }
+    // { enabled, gateMode, thresholdPercent, maskSelectors } (spec 0013).
+    if (visual) {
+      if (typeof visual.enabled === 'boolean') body.visual_enabled = visual.enabled;
+      if (visual.gateMode) body.visual_gate_mode = visual.gateMode;
+      if (typeof visual.thresholdPercent === 'number') body.visual_threshold_percent = visual.thresholdPercent;
+      if (Array.isArray(visual.maskSelectors)) body.visual_mask_selectors = visual.maskSelectors;
     }
     return request(`/projects/${id}`, {
       method: 'PUT',
@@ -719,6 +726,64 @@ export const API = {
   // Spec 0011: one full report with findings.
   async getAccessibilityReport(projectId, reportId) {
     return request(`/projects/${projectId}/accessibility/reports/${reportId}`);
+  },
+
+  // Spec 0013: the run's visual regression report, or {gate_status: NOT_SCANNED, gate_reason}.
+  async getExecutionVisual(projectId, executionId) {
+    return request(`/projects/${projectId}/executions/${executionId}/visual`);
+  },
+
+  // Spec 0013: a page image (kind = current, diff, or baseline) as a Blob, with the Bearer token.
+  async getVisualImage(projectId, reportId, kind, pageId) {
+    return request(
+      `/projects/${projectId}/visual/reports/${reportId}/images/${encodeURIComponent(kind)}/${encodeURIComponent(pageId)}`,
+      { responseType: 'blob' },
+    );
+  },
+
+  async getVisualBaselineImage(projectId, baselineId) {
+    return request(`/projects/${projectId}/visual/baselines/${baselineId}/image`, { responseType: 'blob' });
+  },
+
+  async approveVisualPage(projectId, reportId, pageId) {
+    return request(`/projects/${projectId}/visual/reports/${reportId}/pages/${encodeURIComponent(pageId)}/approve`, { method: 'POST' });
+  },
+
+  async rejectVisualPage(projectId, reportId, pageId) {
+    return request(`/projects/${projectId}/visual/reports/${reportId}/pages/${encodeURIComponent(pageId)}/reject`, { method: 'POST' });
+  },
+
+  async approveAllVisualPages(projectId, reportId) {
+    return request(`/projects/${projectId}/visual/reports/${reportId}/approve-all`, { method: 'POST' });
+  },
+
+  async listVisualReports(projectId, { source = null, limit = 20, offset = 0 } = {}) {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (source) params.set('source', source);
+    return request(`/projects/${projectId}/visual/reports?${params.toString()}`);
+  },
+
+  async getVisualReport(projectId, reportId) {
+    return request(`/projects/${projectId}/visual/reports/${reportId}`);
+  },
+
+  async listVisualBaselines(projectId) {
+    return request(`/projects/${projectId}/visual/baselines`);
+  },
+
+  async revertVisualBaseline(projectId, baselineId) {
+    return request(`/projects/${projectId}/visual/baselines/${baselineId}/revert`, { method: 'POST' });
+  },
+
+  async getVisualScanPages(projectId) {
+    return request(`/projects/${projectId}/visual/scan-pages`);
+  },
+
+  async startVisualScan(projectId, paths, includeLogin = false) {
+    return request(`/projects/${projectId}/visual/scans`, {
+      method: 'POST',
+      body: JSON.stringify({ paths, include_login: !!includeLogin }),
+    });
   },
 
   // Knowledge Base documents

@@ -400,7 +400,9 @@ def test_graph_runs_accessibility_between_analysis_and_bug_reporting():
     graph = build_graph().get_graph()
     edges = {(e.source, e.target) for e in graph.edges}
     assert ("execution_analysis_agent", "accessibility_agent") in edges
-    assert ("accessibility_agent", "bug_reporting_agent") in edges
+    # Spec 0013: the visual regression report sits between accessibility and bugs.
+    assert ("accessibility_agent", "visual_regression_agent") in edges
+    assert ("visual_regression_agent", "bug_reporting_agent") in edges
     assert ("execution_analysis_agent", "bug_reporting_agent") not in edges
 
 

@@ -1119,12 +1119,21 @@ def run_execution_and_stream(workflow_service: WorkflowService, project_id: UUID
                 log_event("Accessibility", "Checking accessibility", "Building the accessibility report from the axe scan...")
                 return super().run(state)
 
+        from backend.agents.visual_regression_agent import VisualRegressionAgent
+
+        class LoggingVisualRegressionAgent(VisualRegressionAgent):
+            def run(self, state: WorkflowState) -> WorkflowState:
+                log_event("Visual Regression", "Comparing screenshots", "Comparing page screenshots with approved baselines...")
+                return super().run(state)
+
         bug_reporting_agent = LoggingBugReportingAgent()
         accessibility_agent = LoggingAccessibilityAgent()
+        visual_regression_agent = LoggingVisualRegressionAgent()
         local_graph = build_graph(
             execution_agent=exec_agent,
             execution_analysis_agent=LoggingExecutionAnalysisAgent(),
             accessibility_agent=accessibility_agent,
+            visual_regression_agent=visual_regression_agent,
             bug_reporting_agent=bug_reporting_agent,
             self_healing_agent=LoggingSelfHealingAgent(project_id=project_id, repo=workflow_service.repo),
         )
@@ -1145,6 +1154,7 @@ def run_execution_and_stream(workflow_service: WorkflowService, project_id: UUID
             if result.bug_report_id and result.id != execution_id:
                 bug_reporting_agent.bug_report_service.relink_execution(result.bug_report_id, result.id, execution_id)
             accessibility_agent.accessibility_service.relink_execution(result.id, execution_id)
+            visual_regression_agent.visual_service.relink_execution(result.id, execution_id)
             if result.id != execution_id:
                 # Spec 0011: accessibility bugs drafted in this run point at the run too.
                 a11y_bug_ids = {

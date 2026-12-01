@@ -318,6 +318,21 @@ def offline_accessibility_reports():
     set_accessibility_repository(None)
 
 
+@pytest.fixture(autouse=True)
+def offline_visual_store(tmp_path, monkeypatch):
+    """Every test gets an empty in memory visual regression store (spec 0013) and
+    an image folder under tmp_path, so no test writes baselines to the dev
+    database or the real artifacts folder. Yields the store."""
+    from backend.repository.visual_repository import InMemoryVisualRepository, set_visual_repository
+    from backend.services import visual_regression_service
+
+    store = InMemoryVisualRepository()
+    set_visual_repository(store)
+    monkeypatch.setattr(visual_regression_service, "DEFAULT_STORAGE_OVERRIDE", tmp_path / "visual", raising=False)
+    yield store
+    set_visual_repository(None)
+
+
 # ---------------------------------------------------------------- spec 0009: users, roles, and secrets
 
 TEST_WORKSPACE_SECRET = "test-workspace-secret"

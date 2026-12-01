@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -229,7 +231,21 @@ def capture_project_snapshot(project: Any, require_ready: bool = True) -> dict[s
         "a11y_enabled": "true" if getattr(project, "a11y_enabled", True) is not False else "false",
         "a11y_gate_mode": str(getattr(project, "a11y_gate_mode", None) or "warn"),
         "a11y_block_severity": str(getattr(project, "a11y_block_severity", None) or "serious"),
+        # Spec 0013, AC-12: the visual regression settings this run uses. Strings too;
+        # the mask selectors are a JSON list.
+        "visual_enabled": "true" if getattr(project, "visual_enabled", False) is True else "false",
+        "visual_gate_mode": str(getattr(project, "visual_gate_mode", None) or "warn"),
+        "visual_threshold_percent": str(_visual_threshold(project)),
+        "visual_mask_selectors": json.dumps(list(getattr(project, "visual_mask_selectors", None) or [])),
     }
+
+
+def _visual_threshold(project: Any) -> float:
+    try:
+        value = float(getattr(project, "visual_threshold_percent", 0.1))
+    except (TypeError, ValueError):
+        return 0.1
+    return value if 0.0 <= value <= 100.0 else 0.1
 
 
 def snapshot_for_project_context(context: dict[str, Any]) -> dict[str, Any]:

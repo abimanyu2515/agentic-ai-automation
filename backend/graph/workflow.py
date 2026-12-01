@@ -95,6 +95,7 @@ from backend.agents.execution_analysis_agent import ExecutionAnalysisAgent
 from backend.agents.bug_reporting_agent import BugReportingAgent
 from backend.agents.self_healing_agent import SelfHealingAgent
 from backend.agents.accessibility_agent import AccessibilityAgent
+from backend.agents.visual_regression_agent import VisualRegressionAgent
 from backend.agents.knowledge_retrieval_agent import STAGE_NODES, KnowledgeRetrievalAgent
 from backend.models.requirement import Requirement
 from backend.models.state import WorkflowState
@@ -147,6 +148,7 @@ def build_graph(
     execution_analysis_agent: BaseAgent | None = None,
     bug_reporting_agent: BaseAgent | None = None,
     accessibility_agent: BaseAgent | None = None,
+    visual_regression_agent: BaseAgent | None = None,
     knowledge_retrieval_agents: dict[str, BaseAgent] | None = None,
     self_healing_agent: BaseAgent | None = None,
 ):
@@ -169,6 +171,7 @@ def build_graph(
         execution_analysis_agent: Optional ExecutionAnalysisAgent instance
         bug_reporting_agent: Optional BugReportingAgent instance
         accessibility_agent: Optional AccessibilityAgent instance (spec 0011)
+        visual_regression_agent: Optional VisualRegressionAgent instance (spec 0013)
         knowledge_retrieval_agents: Optional retrieval agents keyed by stage
             ("requirements", "scenarios", "test_cases", "analysis"); missing
             stages get a real KnowledgeRetrievalAgent (spec 0006)
@@ -203,6 +206,7 @@ def build_graph(
     bug_reporting_agent = bug_reporting_agent or BugReportingAgent()
     self_healing_agent = self_healing_agent or SelfHealingAgent()
     accessibility_agent = accessibility_agent or AccessibilityAgent()
+    visual_regression_agent = visual_regression_agent or VisualRegressionAgent()
     # Spec 0006: one retrieval agent per stage. Real ones share one knowledge
     # service and one retrieval LLM service, both built on first use.
     injected_retrieval = knowledge_retrieval_agents or {}
@@ -288,6 +292,10 @@ def build_graph(
     def _accessibility_node(state: WorkflowState) -> WorkflowState:
         return accessibility_agent.run(state)
 
+    @traceable(name="VisualRegressionAgent")
+    def _visual_regression_node(state: WorkflowState) -> WorkflowState:
+        return visual_regression_agent.run(state)
+
     @traceable(name="BugReportingAgent")
     def _bug_reporting_node(state: WorkflowState) -> WorkflowState:
         return bug_reporting_agent.run(state)
@@ -320,6 +328,7 @@ def build_graph(
     builder.add_node("jira_sync_agent", _jira_sync_node)
     builder.add_node("execution_analysis_agent", _execution_analysis_node)
     builder.add_node("accessibility_agent", _accessibility_node)
+    builder.add_node("visual_regression_agent", _visual_regression_node)
     builder.add_node("bug_reporting_agent", _bug_reporting_node)
     builder.add_node("self_healing_agent", _self_healing_node)
     for stage, node_name in STAGE_NODES.items():
@@ -417,7 +426,9 @@ def build_graph(
         supervisor_agent.route_after_self_healing,
         post_analysis_map
     )
-    builder.add_edge("accessibility_agent", "bug_reporting_agent")
+    # Spec 0013: the visual regression report comes after the accessibility one.
+    builder.add_edge("accessibility_agent", "visual_regression_agent")
+    builder.add_edge("visual_regression_agent", "bug_reporting_agent")
     builder.add_edge("bug_reporting_agent", "report_agent")
     builder.add_edge("report_agent", END)
     builder.add_edge("jira_sync_agent", END)

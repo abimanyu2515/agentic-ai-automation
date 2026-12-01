@@ -17,6 +17,13 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import ts from 'typescript';
 import { workspaceSecretHeaders } from './backend-auth';
+import {
+  capturePages as visualCapturePages,
+  capVisualPayload,
+  emptyVisualReport,
+  VisualCaptureSettings,
+  VisualRawReport,
+} from './visual-capture';
 
 interface ExecutionRunnerOptions {
   executionId: string;
@@ -180,6 +187,64 @@ function capA11yPayload(report: A11yRawReport, maxBytes: number): A11yRawReport 
   return capped;
 }
 
+// Visual regression capture settings (spec 0013, AC-1), read once per run. Any
+// failure means capture is off for that run, the same rule as accessibility.
+interface VisualEcho {
+  enabled: boolean;
+  gate_mode: unknown;
+}
+
+interface VisualRunConfig {
+  settings: VisualCaptureSettings;
+  payloadMaxBytes: number;
+  echo: VisualEcho | null;
+}
+
+const VISUAL_PAYLOAD_MAX_BYTES = 200_000;
+
+function visualOff(): VisualRunConfig {
+  return {
+    settings: { enabled: false, width: 1280, height: 800, maxPages: 0, budgetMs: 0, maskSelectors: [], shotDir: '' },
+    payloadMaxBytes: VISUAL_PAYLOAD_MAX_BYTES,
+    echo: null,
+  };
+}
+
+async function loadVisual(projectId: string | undefined, testCaseId: string | undefined): Promise<VisualRunConfig> {
+  if (!projectId || projectId === 'demo-project' || !testCaseId) return visualOff();
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:8000/api/v1/visual/capture-settings?project_id=${encodeURIComponent(projectId)}`,
+      { headers: workspaceSecretHeaders(), signal: AbortSignal.timeout(2000) },
+    );
+    if (!response.ok) return visualOff();
+    const body: any = await response.json();
+    if (!body || typeof body !== 'object') return visualOff();
+    const echo: VisualEcho = { enabled: body.enabled === true, gate_mode: body.gate_mode };
+    const maxPages = Number(body.max_pages) || 0;
+    const budgetMs = Number(body.page_budget_ms) || 0;
+    // Shots go to the test case's run folder, where the backend reads them.
+    const shotDir = path.join(process.cwd(), 'artifacts', testCaseId, 'visual-shots');
+    await fs.rm(shotDir, { recursive: true, force: true }).catch(() => {});
+    return {
+      settings: {
+        enabled: echo.enabled && maxPages > 0 && budgetMs > 0,
+        width: Number(body.viewport_width) || 1280,
+        height: Number(body.viewport_height) || 800,
+        maxPages,
+        budgetMs,
+        maskSelectors: Array.isArray(body.mask_selectors) ? body.mask_selectors.map(String) : [],
+        shotDir,
+      },
+      payloadMaxBytes: Number(body.webhook_payload_max_bytes) || VISUAL_PAYLOAD_MAX_BYTES,
+      echo,
+    };
+  } catch (e: any) {
+    console.warn('[VISUAL] Capture is off for this run, settings read failed:', e?.message || e);
+    return visualOff();
+  }
+}
+
 async function sendWebhook(projectId: string | undefined, payload: any) {
   const testCaseId = payload.test_case_id || (payload.timeline && payload.timeline[0]?.test_case_id);
   
@@ -287,6 +352,9 @@ export class ExecutionEngine {
     // Results of every attempt in this run, so caps and path dedupe span retries.
     // Null until a scan actually ran: no `a11y` field then means scan_error.
     let a11yReport: A11yRawReport | null = null;
+    // Spec 0013: the visual capture of every attempt in this run.
+    let visualConfig: VisualRunConfig = visualOff();
+    let visualReport: VisualRawReport | null = null;
     // The fields every `completed` webhook carries (spec 0011).
     const a11yFields = (): Record<string, unknown> => {
       const fields: Record<string, unknown> = a11yConfig.echo
@@ -294,6 +362,10 @@ export class ExecutionEngine {
         : { a11y_settings_error: a11yConfig.error || 'unknown' };
       if (a11yConfig.settings.enabled && a11yReport) {
         fields.a11y = capA11yPayload(a11yReport, a11yConfig.payloadMaxBytes);
+      }
+      if (visualConfig.echo) fields.visual_settings = visualConfig.echo;
+      if (visualConfig.settings.enabled && visualReport) {
+        fields.visual = capVisualPayload(visualReport, visualConfig.payloadMaxBytes);
       }
       return fields;
     };
@@ -304,6 +376,7 @@ export class ExecutionEngine {
       // Read once, before the started webhook and outside the retry loop, so
       // every completed webhook below can carry the result.
       a11yConfig = await loadA11y(projectId, testCaseId);
+      visualConfig = await loadVisual(projectId, testCaseId);
 
       // 1. Trigger Started Webhook
       await sendWebhook(projectId, {
@@ -1036,7 +1109,7 @@ export class ExecutionEngine {
           // Spec 0011, AC-1: during the test the recorder only notes settled URLs;
           // axe runs after the test's own steps, in the finally below.
           let a11yRecorder: A11yRecorder | null = null;
-          if (a11yConfig.settings.enabled) {
+          if (a11yConfig.settings.enabled || visualConfig.settings.enabled) {
             try {
               a11yRecorder = startA11yRecorder(activePage);
             } catch (e) {
@@ -1109,12 +1182,40 @@ export class ExecutionEngine {
 
             // Scan the recorded pages again in the same signed in context. Never
             // throws, so a scan problem can't change the run's result (AC-2).
+            let recordedUrls: string[] = [];
             if (a11yRecorder) {
+              try {
+                recordedUrls = a11yRecorder.stop();
+              } catch {
+                recordedUrls = [];
+              }
+            }
+
+            // Spec 0013: screenshot the same pages for visual regression first.
+            if (a11yRecorder && visualConfig.settings.enabled) {
+              const previousVisual: VisualRawReport = visualReport
+                ? { ...visualReport, status: 'succeeded', error: null }
+                : emptyVisualReport(visualConfig.settings);
+              try {
+                visualReport = await visualCapturePages({
+                  context,
+                  urls: recordedUrls,
+                  settings: visualConfig.settings,
+                  previous: previousVisual,
+                  log: (message) => console.warn(message),
+                });
+              } catch (e: any) {
+                console.warn('[VISUAL] Capture failed:', e?.message || e);
+                visualReport = { ...previousVisual, status: 'failed', error: 'capture_error' };
+              }
+            }
+
+            if (a11yRecorder && a11yConfig.settings.enabled) {
               const previous: A11yRawReport = a11yReport
                 ? { ...a11yReport, status: 'succeeded', error: null }
                 : emptyA11yReport(a11yConfig.settings.tags);
               try {
-                const urls = a11yRecorder.stop();
+                const urls = recordedUrls;
                 a11yReport = await scanPages({
                   context,
                   urls,

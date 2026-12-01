@@ -189,6 +189,7 @@ from backend.schemas.bug_report_dto import BugReportDismiss, BugReportUpdate
 from backend.models.bug_report import BugReport, BugReportStatus
 from backend.services.bug_report_service import BugReportError, BugReportService
 from backend.models.accessibility import A11yBlockSeveritySetting, A11yGateModeSetting
+from backend.models.visual import MAX_MASK_SELECTORS, VisualGateModeSetting, clean_mask_selectors
 from backend.services.accessibility_service import AccessibilityService
 from backend.schemas.accessibility_dto import (
     AccessibilityGateResponse,
@@ -197,6 +198,14 @@ from backend.schemas.accessibility_dto import (
     AccessibilityScanStartResponse,
 )
 from backend.services.accessibility_scan_service import AccessibilityScanError, AccessibilityScanService
+from backend.schemas.visual_dto import (
+    VisualGateResponse,
+    VisualScanPagesResponse,
+    VisualScanRequest,
+    VisualScanStartResponse,
+)
+from backend.services.visual_regression_service import VisualRegressionService, VisualReviewError
+from backend.services.visual_scan_service import VisualScanService
 from backend.utils.crypto import encrypt_value
 from backend.database.db_models import UserDB, RoleDB, PermissionDB, RolePermissionDB, ProjectUserDB, RefreshTokenDB, AuditLogDB
 
@@ -224,6 +233,16 @@ def get_accessibility_service() -> AccessibilityService:
 def get_accessibility_scan_service() -> AccessibilityScanService:
     """Route dependency; tests override it with app.dependency_overrides."""
     return AccessibilityScanService()
+
+
+def get_visual_service() -> VisualRegressionService:
+    """Route dependency (spec 0013); tests override it with app.dependency_overrides."""
+    return VisualRegressionService()
+
+
+def get_visual_scan_service() -> VisualScanService:
+    """Route dependency (spec 0013); tests override it with app.dependency_overrides."""
+    return VisualScanService()
 
 
 # Windows Python installations may not register the JavaScript MIME type.
@@ -368,6 +387,11 @@ def on_startup():
         AccessibilityScanService().expire_stale()
     except Exception:
         logging.getLogger(__name__).exception("Closing stale accessibility scans failed")
+    # Visual regression (spec 0013, AC-9): the same for standalone visual checks.
+    try:
+        VisualScanService().expire_stale()
+    except Exception:
+        logging.getLogger(__name__).exception("Closing stale visual checks failed")
 
     # Knowledge base (spec 0006): the one time old document migration, the
     # indexer worker, and the sweep of documents a restart left behind.
@@ -530,6 +554,10 @@ def resolve_project_response(p, all_projects=None) -> ProjectResponse:
         a11y_enabled=getattr(p, "a11y_enabled", True),
         a11y_gate_mode=getattr(p, "a11y_gate_mode", "warn"),
         a11y_block_severity=getattr(p, "a11y_block_severity", "serious"),
+        visual_enabled=bool(getattr(p, "visual_enabled", False)),
+        visual_gate_mode=getattr(p, "visual_gate_mode", "warn"),
+        visual_threshold_percent=getattr(p, "visual_threshold_percent", 0.1),
+        visual_mask_selectors=list(getattr(p, "visual_mask_selectors", None) or []),
         readiness=readiness_for_project(p, owner_projects),
     )
 
@@ -595,6 +623,11 @@ class ProjectUpdate(BaseModel):
     a11y_enabled: bool | None = None
     a11y_gate_mode: A11yGateModeSetting | None = None
     a11y_block_severity: A11yBlockSeveritySetting | None = None
+    # Visual Regression Agent (spec 0013, AC-12): a null leaves the value unchanged.
+    visual_enabled: bool | None = None
+    visual_gate_mode: VisualGateModeSetting | None = None
+    visual_threshold_percent: float | None = Field(default=None, ge=0.0, le=100.0)
+    visual_mask_selectors: list[str] | None = Field(default=None, max_length=MAX_MASK_SELECTORS)
 
 
 @app.get("/api/v1/projects",response_model=list[ProjectResponse])
@@ -729,6 +762,14 @@ def update_project_settings(
         p.a11y_gate_mode = data.a11y_gate_mode
     if data.a11y_block_severity is not None:
         p.a11y_block_severity = data.a11y_block_severity
+    if data.visual_enabled is not None:
+        p.visual_enabled = data.visual_enabled
+    if data.visual_gate_mode is not None:
+        p.visual_gate_mode = data.visual_gate_mode
+    if data.visual_threshold_percent is not None:
+        p.visual_threshold_percent = data.visual_threshold_percent
+    if data.visual_mask_selectors is not None:
+        p.visual_mask_selectors = clean_mask_selectors(data.visual_mask_selectors)
 
     if data.target_username is not None or (data.target_password is not None and data.target_password != "" and data.target_password != "********"):
         from backend.services.vault_service import VaultService
@@ -2694,7 +2735,16 @@ def get_execution_junit(project_id: UUID, execution_id: UUID):
     if report_info:
         junit_path = report_info.get("junit_path")
         if junit_path and Path(junit_path).exists():
-            return FileResponse(junit_path, filename=Path(junit_path).name)
+            # Spec 0013, AC-7, AC-11: the visual suite follows the live review state.
+            from backend.services import visual_report_section
+
+            report = visual_report_section.get_visual_report_by_execution(project_id, execution_id)
+            content = visual_report_section.with_live_visual_junit(Path(junit_path).read_bytes(), report)
+            return Response(
+                content=content,
+                media_type="text/xml",
+                headers={"Content-Disposition": f'attachment; filename="{Path(junit_path).name}"'},
+            )
     raise HTTPException(status_code=404, detail="JUnit XML report not found")
 
 
@@ -3025,7 +3075,7 @@ def process_execution_webhook(
     from backend.services.workflow_service import active_execution_events
     
     # The scan and harvest fields can be about 1 MB, so they stay out of the log.
-    print(f"[Webhook DEBUG] Received payload: { {k: v for k, v in payload.items() if k not in ('a11y', 'harvest')} }")
+    print(f"[Webhook DEBUG] Received payload: { {k: v for k, v in payload.items() if k not in ('a11y', 'harvest', 'visual')} }")
     
     event = payload.get("event")
     test_case_id_str = payload.get("test_case_id")
@@ -4093,6 +4143,249 @@ def get_accessibility_report(
     if report is None:
         raise HTTPException(status_code=404, detail="Accessibility report not found")
     return report.model_dump(mode="json")
+
+
+# ---------------------------------------------------------------- visual regression (spec 0013)
+
+@app.get("/api/v1/visual/capture-settings")
+def get_visual_capture_settings(
+    project_id: UUID,
+    caller: str = Depends(require_workspace_secret),
+    service: VisualRegressionService = Depends(get_visual_service),
+):
+    """AC-1: the execution engine reads this once at run start and echoes
+    `enabled` and `gate_mode` back as `visual_settings` in its `completed` webhook."""
+    project = get_project_repository().get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {
+        **service.capture_settings(project),
+        "webhook_payload_max_bytes": service.config.webhook_payload_max_bytes,
+    }
+
+
+def _visual_review_error(exc: VisualReviewError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+@app.get("/api/v1/projects/{project_id}/executions/{execution_id}/visual")
+def get_execution_visual(
+    project_id: UUID,
+    execution_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+    service: VisualRegressionService = Depends(get_visual_service),
+):
+    """The run's visual regression report with its live gate, or its not captured state (AC-10)."""
+    _require_execution_in_project(project_id, execution_id)
+    report = service.report_for_execution(project_id, execution_id)
+    if report is None:
+        gate = service.gate_for_execution(project_id, execution_id)
+        return {"gate_status": gate["gate_status"], "gate_reason": gate["gate_reason"]}
+    return service.view(report)
+
+
+@app.get("/api/v1/projects/{project_id}/visual/reports")
+def list_visual_reports(
+    project_id: UUID,
+    source: Literal["execution", "scan"] | None = None,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+    service: VisualRegressionService = Depends(get_visual_service),
+    scans: VisualScanService = Depends(get_visual_scan_service),
+):
+    """Paged report summaries, newest first, without page details."""
+    if get_project_repository().get_project(project_id) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    scans.expire_stale(project_id)
+    reports, total = service.repo.list_reports(project_id, source, limit, offset)
+    items = []
+    for report in reports:
+        item = service.view(report)
+        item.pop("pages", None)
+        items.append(item)
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@app.get("/api/v1/projects/{project_id}/visual/reports/{report_id}")
+def get_visual_report(
+    project_id: UUID,
+    report_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+    service: VisualRegressionService = Depends(get_visual_service),
+    scans: VisualScanService = Depends(get_visual_scan_service),
+):
+    """One full report. Another project's report is a 404."""
+    scans.expire_stale(project_id)
+    report = service.report(project_id, report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Visual report not found")
+    return service.view(report)
+
+
+@app.get("/api/v1/projects/{project_id}/visual/reports/{report_id}/images/{kind}/{page_id}")
+def get_visual_image(
+    project_id: UUID,
+    report_id: UUID,
+    kind: Literal["current", "diff", "baseline"],
+    page_id: str,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+    service: VisualRegressionService = Depends(get_visual_service),
+):
+    """AC-13: a page's current, diff, or baseline image. Only files the report records are served."""
+    path = service.image(project_id, report_id, kind, page_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Image not found")
+    return FileResponse(path, media_type="image/png")
+
+
+@app.post("/api/v1/projects/{project_id}/visual/reports/{report_id}/pages/{page_id}/approve")
+def approve_visual_page(
+    project_id: UUID,
+    report_id: UUID,
+    page_id: str,
+    user: UserDB = Depends(require_project_permission("Executions", "edit")),
+    service: VisualRegressionService = Depends(get_visual_service),
+):
+    """AC-6: the page's capture becomes its new baseline."""
+    try:
+        return service.view(service.approve(project_id, report_id, page_id, user.id))
+    except VisualReviewError as exc:
+        raise _visual_review_error(exc)
+
+
+@app.post("/api/v1/projects/{project_id}/visual/reports/{report_id}/pages/{page_id}/reject")
+def reject_visual_page(
+    project_id: UUID,
+    report_id: UUID,
+    page_id: str,
+    user: UserDB = Depends(require_project_permission("Executions", "edit")),
+    service: VisualRegressionService = Depends(get_visual_service),
+):
+    """AC-6: the baseline stays and the change keeps failing the gate."""
+    try:
+        return service.view(service.reject(project_id, report_id, page_id, user.id))
+    except VisualReviewError as exc:
+        raise _visual_review_error(exc)
+
+
+@app.post("/api/v1/projects/{project_id}/visual/reports/{report_id}/approve-all")
+def approve_all_visual_pages(
+    project_id: UUID,
+    report_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "edit")),
+    service: VisualRegressionService = Depends(get_visual_service),
+):
+    """AC-6: approves every changed page still pending review."""
+    try:
+        return service.view(service.approve_all(project_id, report_id, user.id))
+    except VisualReviewError as exc:
+        raise _visual_review_error(exc)
+
+
+@app.get("/api/v1/projects/{project_id}/visual/baselines")
+def list_visual_baselines(
+    project_id: UUID,
+    include_history: bool = False,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+    service: VisualRegressionService = Depends(get_visual_service),
+):
+    """The project's active baselines (or every version), by page."""
+    if get_project_repository().get_project(project_id) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    items = service.baselines(project_id, active_only=not include_history)
+    return {"items": [b.model_dump(mode="json") for b in items]}
+
+
+@app.get("/api/v1/projects/{project_id}/visual/baselines/{baseline_id}/image")
+def get_visual_baseline_image(
+    project_id: UUID,
+    baseline_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+    service: VisualRegressionService = Depends(get_visual_service),
+):
+    path = service.baseline_image(project_id, baseline_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Image not found")
+    return FileResponse(path, media_type="image/png")
+
+
+@app.post("/api/v1/projects/{project_id}/visual/baselines/{baseline_id}/revert")
+def revert_visual_baseline(
+    project_id: UUID,
+    baseline_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "edit")),
+    service: VisualRegressionService = Depends(get_visual_service),
+):
+    """AC-3: the previous version of this page's baseline becomes active again."""
+    try:
+        return service.revert_baseline(project_id, baseline_id, user.id).model_dump(mode="json")
+    except VisualReviewError as exc:
+        raise _visual_review_error(exc)
+
+
+@app.get("/api/v1/projects/{project_id}/visual/gate", response_model=VisualGateResponse)
+def get_visual_gate(
+    project_id: UUID,
+    execution_id: UUID | None = None,
+    batch_id: str | None = None,
+    user: UserDB | None = Depends(workspace_or_project_permission("Executions", "view")),
+    service: VisualRegressionService = Depends(get_visual_service),
+):
+    """AC-8: the visual gate of one run or one batch, for CI. Exactly one of the two ids."""
+    if (execution_id is None) == (not batch_id):
+        raise HTTPException(status_code=422, detail="Give exactly one of execution_id or batch_id")
+    if get_project_repository().get_project(project_id) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if execution_id is not None:
+        _require_execution_in_project(project_id, execution_id)
+        return service.gate_for_execution(project_id, execution_id)
+    from backend.services.execution_service import ExecutionService
+
+    try:
+        batch_uuid = UUID(batch_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    run_ids = [r.id for r in get_project_repository().get_execution_results_for_batch(project_id, batch_uuid)]
+    log_state = ExecutionService.batch_log_state(project_id, batch_uuid)
+    gate = service.gate_for_batch(project_id, str(batch_uuid), run_ids, log_state)
+    if gate is None:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    gate["in_progress"] = log_state == "running"
+    return gate
+
+
+@app.get("/api/v1/projects/{project_id}/visual/scan-pages", response_model=VisualScanPagesResponse)
+def get_visual_scan_pages(
+    project_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+    scans: VisualScanService = Depends(get_visual_scan_service),
+):
+    """The visual check dialog's page checklist (AC-9)."""
+    try:
+        return {"pages": scans.scan_pages(project_id), "max_pages": scans.config.max_pages}
+    except AccessibilityScanError as exc:
+        raise _a11y_scan_error(exc)
+
+
+@app.post(
+    "/api/v1/projects/{project_id}/visual/scans",
+    response_model=VisualScanStartResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def start_visual_scan(
+    project_id: UUID,
+    data: VisualScanRequest,
+    user: UserDB = Depends(require_project_permission("Executions", "edit")),
+    scans: VisualScanService = Depends(get_visual_scan_service),
+):
+    """Starts a standalone visual check of chosen pages, optionally signed in (AC-9)."""
+    try:
+        report = scans.start(project_id, data.paths, data.include_login, user_id=user.id)
+    except AccessibilityScanError as exc:
+        raise _a11y_scan_error(exc)
+    scans.launch(report.id)
+    return {"report_id": str(report.id), "status": report.status.value}
 
 
 @app.post("/api/v1/admin/reset-demo-data")
