@@ -30,6 +30,10 @@ Phases, checked in this order on every visit:
     4. Stage 2, script repair (AC-18 to AC-21): regenerate the script from the
        RCA, apply it when the gates pass, then rerun.
     When every result passed there is nothing to do (AC-1).
+    5. Summary (spec 0011 amendment): once a visit ends with nothing left to
+       rerun, and the run recorded a heal or script repair, queue the summary
+       for the weekly digest email (Friday evening by default) to the user who
+       started the run and the project owner. Queued once per run.
 
 Owned outputs:
     - state.heal_results, state.heal_attempts, state.heal_rerun_test_case_ids
@@ -37,14 +41,17 @@ Owned outputs:
     - state.markers_applied_result_ids
     - the failed result's screenshot_path, video_path, trace_path (evidence copies)
     - the state's copy of a repaired test case's playwright_script
+    - state.heal_report_status
 
-All rules live in LocatorHealingService and ScriptRepairService. This agent never raises (AC-15).
+All rules live in LocatorHealingService, ScriptRepairService, and
+HealingReportService. This agent never raises (AC-15).
 """
 
 from uuid import UUID
 
 from backend.agents.base import BaseAgent
 from backend.models.state import WorkflowState
+from backend.services.healing_report_service import HealingReportService
 from backend.services.object_repository_healing import (
     LocatorHealingService,
     find_heal_targets,
@@ -67,11 +74,13 @@ class SelfHealingAgent(BaseAgent):
         repo=None,
         healing_service: LocatorHealingService | None = None,
         script_repair_service: ScriptRepairService | None = None,
+        report_service: HealingReportService | None = None,
     ):
         self.project_id = project_id
         self.repo = repo
         self._healing_service = healing_service
         self._script_repair_service = script_repair_service
+        self._report_service = report_service
 
     @property
     def healing_service(self) -> LocatorHealingService:
@@ -85,13 +94,41 @@ class SelfHealingAgent(BaseAgent):
             self._script_repair_service = ScriptRepairService(project_repo=self.repo)
         return self._script_repair_service
 
+    @property
+    def report_service(self) -> HealingReportService:
+        if self._report_service is None:
+            self._report_service = HealingReportService(project_repo=self.repo)
+        return self._report_service
+
     def run(self, state: WorkflowState) -> WorkflowState:
         try:
-            return self._run(state)
+            state = self._run(state)
         except Exception as exc:
             state.heal_rerun_test_case_ids = []
             state.add_log(f"{self.name}: skipped after an error ({type(exc).__name__})")
-            return state
+        self._maybe_send_report(state)
+        return state
+
+    def will_send_report(self, state: WorkflowState) -> bool:
+        """True when this visit finished healing and the summary is still owed."""
+        return bool(
+            state.healing_enabled
+            and not state.heal_rerun_test_case_ids
+            and state.heal_report_status is None
+            and (state.heal_results or state.script_heal_results)
+        )
+
+    def _maybe_send_report(self, state: WorkflowState) -> None:
+        try:
+            if not self.will_send_report(state):
+                return
+            if state.project_id is None and self.project_id is not None:
+                state.project_id = self.project_id
+            state.heal_report_status = self.report_service.queue(state)
+            state.add_log(f"{self.name}: summary report {state.heal_report_status}")
+        except Exception as exc:
+            state.heal_report_status = f"failed ({type(exc).__name__})"
+            state.add_log(f"{self.name}: summary report {state.heal_report_status}")
 
     def _run(self, state: WorkflowState) -> WorkflowState:
         if state.project_id is None and self.project_id is not None:

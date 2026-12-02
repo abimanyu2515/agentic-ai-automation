@@ -532,6 +532,10 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
             "stdout": subprocess.PIPE,
             "stderr": subprocess.STDOUT,
             "text": True,
+            # Node writes UTF-8. Without this, Windows decodes with cp1252 and the
+            # reader thread dies on Playwright's symbols, losing the run's output.
+            "encoding": "utf-8",
+            "errors": "replace",
             "env": child_env
         }
         if _IS_WINDOWS:

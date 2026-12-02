@@ -246,8 +246,11 @@ class ExecutionService:
 
     def start_test_case_run(
         self, project_id: UUID, test_case_id: UUID, background_tasks=None, workflow_service=None,
+        *, requested_by_user_id: UUID | None = None,
     ) -> UUID:
-        """Start the existing single-case execution flow and return its execution ID."""
+        """Start the existing single-case execution flow and return its execution ID.
+
+        `requested_by_user_id` is in the weekly self healing summary email with the project owner."""
         from threading import Thread
         from uuid import uuid4
 
@@ -268,12 +271,12 @@ class ExecutionService:
         if background_tasks is not None:
             background_tasks.add_task(
                 run_execution_and_stream, workflow_service, project_id, test_case_id, execution_id, background_tasks,
-                project_config,
+                project_config, requested_by_user_id,
             )
         else:
             Thread(
                 target=run_execution_and_stream,
-                args=(workflow_service, project_id, test_case_id, execution_id, None, project_config),
+                args=(workflow_service, project_id, test_case_id, execution_id, None, project_config, requested_by_user_id),
                 name=f"chat-execution-{execution_id}",
                 daemon=True,
             ).start()
@@ -474,6 +477,7 @@ class ExecutionService:
                         result.id,
                         name=f"batch-jira-sync-{result.id}",
                     )
+
                 append_event("Completed", "Batch execution complete.")
             except Exception as error:
                 logger.exception("Batch execution failed: batch_id=%s", batch_id_text)

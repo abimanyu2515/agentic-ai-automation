@@ -20,7 +20,7 @@ You are in the workflow agent area when you change how requirements become scena
 | `backend/agents/execution_analysis_agent.py` | Log analyser: triages every failed result through `LogAnalysisService` |
 | `backend/agents/bug_reporting_agent.py` | Bug report drafts for Product Bug failures (logic in `BugReportService`) |
 | `backend/agents/report_agent.py` | Execution reports in JSON and JUnit form |
-| `backend/agents/self_healing_agent.py` | Verifies locator heals, repairs automation issue scripts, and reruns failed test cases |
+| `backend/agents/self_healing_agent.py` | Verifies locator heals, repairs automation issue scripts, reruns failed test cases, and queues the summary for the weekly digest email when it finishes. Runs only on the backend run of one test case (**Run with self healing** or chat), never on workspace or batch runs |
 | `backend/agents/test_data_agent.py` | Row by row test data for each test case |
 | `backend/agents/application_reconnaissance_agent.py` | Live, sanitized DOM inspection of the project target URL for grounded scripts |
 | `backend/prompts/agents/` | Prompt text for each agent, one folder per agent |

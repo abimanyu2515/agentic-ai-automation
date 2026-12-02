@@ -988,20 +988,90 @@ class WorkflowService:
 active_execution_events = {}
 
 
+def persist_graph_execution(
+    repo,
+    project_id: UUID,
+    test_case: TestCase,
+    scenario_id: UUID,
+    final_state: WorkflowState,
+    result: ExecutionResult,
+    old_result_id: UUID,
+    *,
+    background_tasks=None,
+) -> None:
+    """Save what an EXECUTE graph run produced (spec 0011, AC-11).
+
+    `result` is the run's latest result; `old_result_id` is the id it had in the
+    graph, before a caller moved its own execution id onto it. Saves the test
+    case status and every result, then applies the latest result's markers and
+    harvest, indexes a failure, compiles reports, and starts the Jira sync."""
+    from backend.services.execution_service import ExecutionService
+    from backend.services.jira_sync_service import run_with_background_tasks, sync_execution_finished
+    from backend.services.knowledge_sources import FAILED_EXECUTION_STATUSES
+    from backend.services.object_repository_harvest import read_harvest_file
+    from backend.services.playwright_runner import ARTIFACTS_ROOT
+    from backend.services.report_service import ReportService
+
+    # Spec 0011, AC-21: script repair saves the script itself during the run,
+    # so the script fields come from the store, never from the caller's copy.
+    final_case = next((tc for tc in final_state.generated_test_cases if tc.id == test_case.id), None)
+    if final_case is not None:
+        test_case.status = final_case.status
+    stored_case = repo.get_test_case(test_case.id)
+    if stored_case is not None:
+        test_case.playwright_script = stored_case.playwright_script
+        test_case.script_validation_status = stored_case.script_validation_status
+        test_case.script_validation_diagnostic = stored_case.script_validation_diagnostic
+    repo.update_test_case(test_case)
+    for earlier in final_state.execution_results:
+        if earlier is not result:
+            repo.save_execution_result(project_id, earlier)
+    repo.save_execution_result(project_id, result)
+    # Knowledge (spec 0006, AC-15): a failed run, with its analysis, joins the index.
+    if getattr(result.status, "value", result.status) in FAILED_EXECUTION_STATUSES:
+        queue_knowledge_source(project_id, "execution_failure", result.id)
+    # A bug linked by the defect agent is indexed from Jira (AC-14a).
+    queue_defect_keys(project_id, [result.jira_bug_id])
+
+    # Element and locator health from the run's [OBJREPO] markers (spec 0004, AC-10).
+    # ExecutionAgent keyed them by result id; self healing may already have
+    # applied the failed attempt's markers (spec 0011, AC-7).
+    if str(old_result_id) not in final_state.markers_applied_result_ids:
+        ExecutionService().apply_object_repository_markers(
+            project_id, result.id, final_state.run_marker_lines.get(str(old_result_id), [])
+        )
+
+    # Pages the run visited, written by the runner to its run directory (AC-18).
+    # After a heal rerun the directory holds the rerun's harvest.
+    ExecutionService().apply_object_repository_harvest(
+        project_id, test_case.id, result.id, read_harvest_file(ARTIFACTS_ROOT / str(test_case.id))
+    )
+
+    # Compile reports, respecting the report engine feature flag.
+    ReportService(repo).compile_reports_with_engine_selection(project_id, result)
+
+    # Trigger execution finished JIRA sync asynchronously
+    run_with_background_tasks(background_tasks, sync_execution_finished, scenario_id, result.id)
+
+
 @llm_operation("execute_test_case")
-def run_execution_and_stream(workflow_service: WorkflowService, project_id: UUID, test_case_id: UUID, execution_id: UUID = None, background_tasks = None, project_config: dict | None = None) -> None:
+def run_execution_and_stream(workflow_service: WorkflowService, project_id: UUID, test_case_id: UUID, execution_id: UUID = None, background_tasks = None, project_config: dict | None = None, requested_by_user_id: UUID | None = None) -> None:
     tc_id_str = str(test_case_id)
     events = []
     active_execution_events[tc_id_str] = events
 
-    def log_event(status, timeline, log, screenshot=None, artifact=None):
-        events.append({
+    def log_event(status, timeline, log, screenshot=None, artifact=None, healing=None):
+        event = {
             "status": status,
             "timeline": timeline,
             "log": log,
             "screenshot": screenshot,
             "artifact": artifact
-        })
+        }
+        if healing is not None:
+            # Spec 0011: the self healing indicator in the live run view reads this.
+            event["healing"] = healing
+        events.append(event)
 
     try:
         log_event("Queued", "Queued in runner pipeline", "Waiting for runner slot allocation...")
@@ -1057,6 +1127,25 @@ def run_execution_and_stream(workflow_service: WorkflowService, project_id: UUID
             get_settings().object_repository.healing.enabled
             and getattr(project_for_healing, "self_healing_enabled", True)
         )
+        # Spec 0011 amendment: the summary email goes to this user and the project owner.
+        state.requested_by_user_id = requested_by_user_id
+
+        from backend.services.healing_status import summarize_healing
+
+        healing_reported = {"done": False}
+
+        def report_healing_outcome(current_state: WorkflowState) -> dict:
+            """Emit the final self healing outcome once per run (spec 0011)."""
+            summary = summarize_healing(current_state)
+            if not healing_reported["done"]:
+                healing_reported["done"] = True
+                log_event(
+                    "Self Healing",
+                    f"Self healing: {summary['outcome'].replace('_', ' ')}",
+                    summary["message"],
+                    healing=summary,
+                )
+            return summary
 
         def on_log_callback(log_line: str):
             timeline_msg = None
@@ -1092,18 +1181,31 @@ def run_execution_and_stream(workflow_service: WorkflowService, project_id: UUID
                 from backend.services.object_repository_healing import find_heal_targets
                 from backend.services.script_repair_service import pending_script_verification
 
+                running = {"outcome": "running"}
                 if pending_script_verification(state):
-                    log_event("Self Healing", "Checking the repaired script", "Comparing the rerun with the script fix...")
+                    log_event("Self Healing", "Checking the repaired script", "Comparing the rerun with the script fix...", healing={**running, "phase": "verify_script"})
                 elif state.heal_results and not state.heal_rerun_test_case_ids:
-                    log_event("Self Healing", "Checking the healed locators", "Comparing the rerun with the heal...")
+                    log_event("Self Healing", "Checking the healed locators", "Comparing the rerun with the heal...", healing={**running, "phase": "verify_locators"})
                 elif not find_heal_targets(state):
-                    log_event("Self Healing", "Repairing the script", "Using the failure analysis to fix the script...")
+                    log_event("Self Healing", "Repairing the script", "Using the failure analysis to fix the script...", healing={**running, "phase": "repair_script"})
                 else:
-                    log_event("Self Healing", "Healing broken locators", "Looking for the failed elements in the run's harvest...")
-                return super().run(state)
+                    log_event("Self Healing", "Healing broken locators", "Looking for the failed elements in the run's harvest...", healing={**running, "phase": "heal_locators"})
+                state = super().run(state)
+                if state.heal_rerun_test_case_ids:
+                    count = len(state.heal_rerun_test_case_ids)
+                    log_event(
+                        "Self Healing", "Rerunning with the fix",
+                        f"Rerunning {count} test case(s) once to check the change...",
+                        healing={**summarize_healing(state), "outcome": "running", "phase": "rerun"},
+                    )
+                if state.heal_report_status and state.heal_report_status.startswith("queued"):
+                    log_event("Self Healing", "Queued for the weekly healing summary", f"Summary report {state.heal_report_status}")
+                return state
 
         class LoggingBugReportingAgent(BugReportingAgent):
             def run(self, state: WorkflowState) -> WorkflowState:
+                # Self healing is finished once bug reporting starts.
+                report_healing_outcome(state)
                 log_event("Bug Report", "Drafting bug report", "Writing a bug report draft for product defects...")
                 return super().run(state)
 
@@ -1167,56 +1269,15 @@ def run_execution_and_stream(workflow_service: WorkflowService, project_id: UUID
                 for bug_id in a11y_bug_ids:
                     bug_reporting_agent.bug_report_service.relink_execution(bug_id, result.id, execution_id)
             result.id = execution_id
-        
-        # Save updated test case status and every execution result in repo.
-        # Spec 0011, AC-21: script repair saves the script itself during the run,
-        # so the script fields come from the store, never from the copy loaded above.
-        final_case = next((tc for tc in final_state.generated_test_cases if tc.id == test_case.id), None)
-        if final_case is not None:
-            test_case.status = final_case.status
-        stored_case = workflow_service.repo.get_test_case(test_case.id)
-        if stored_case is not None:
-            test_case.playwright_script = stored_case.playwright_script
-            test_case.script_validation_status = stored_case.script_validation_status
-            test_case.script_validation_diagnostic = stored_case.script_validation_diagnostic
-        workflow_service.repo.update_test_case(test_case)
-        for earlier in final_state.execution_results:
-            if earlier is not result:
-                workflow_service.repo.save_execution_result(project_id, earlier)
-        workflow_service.repo.save_execution_result(project_id, result)
-        # Knowledge (spec 0006, AC-15): a failed run, with its analysis, joins the index.
-        from backend.services.knowledge_sources import FAILED_EXECUTION_STATUSES
 
-        if getattr(result.status, "value", result.status) in FAILED_EXECUTION_STATUSES:
-            queue_knowledge_source(project_id, "execution_failure", result.id)
-        # A bug linked by the defect agent is indexed from Jira (AC-14a).
-        queue_defect_keys(project_id, [result.jira_bug_id])
-
-        # Element and locator health from the run's [OBJREPO] markers (spec 0004, AC-10).
-        # ExecutionAgent keyed them by result id; self healing may already have
-        # applied the failed attempt's markers (spec 0011, AC-7).
-        from backend.services.execution_service import ExecutionService
-        if str(old_result_id) not in final_state.markers_applied_result_ids:
-            ExecutionService().apply_object_repository_markers(
-                project_id, result.id, final_state.run_marker_lines.get(str(old_result_id), [])
-            )
-
-        # Pages the run visited, written by the runner to its run directory (AC-18).
-        # After a heal rerun the directory holds the rerun's harvest.
-        from backend.services.object_repository_harvest import read_harvest_file
-        ExecutionService().apply_object_repository_harvest(
-            project_id, test_case_id, result.id, read_harvest_file(ARTIFACTS_ROOT / tc_id_str)
+        persist_graph_execution(
+            workflow_service.repo, project_id, test_case, scenario.id, final_state, result, old_result_id,
+            background_tasks=background_tasks,
         )
 
-        # Compile reports automatically via ReportService
-        from backend.services.report_service import ReportService
-        report_service = ReportService(workflow_service.repo)
-        # Use engine selection method to respect feature flag
-        report_service.compile_reports_with_engine_selection(project_id, result)
+        # Spec 0011: the final self healing outcome, including why it was skipped.
+        healing_summary = report_healing_outcome(final_state)
 
-        # Trigger execution finished JIRA sync asynchronously
-        run_with_background_tasks(background_tasks, sync_execution_finished, scenario.id, result.id)
-        
         log_event("Reporting", "Finalizing execution report", "Exporting JUnit XML and JSON report format...")
         
         log_event(
@@ -1235,7 +1296,11 @@ def run_execution_and_stream(workflow_service: WorkflowService, project_id: UUID
                 "jira_bug_id": result.jira_bug_id,
                 "jira_bug_url": result.jira_bug_url,
                 "bug_report_id": str(result.bug_report_id) if result.bug_report_id else None
-            }
+            },
+            healing=healing_summary,
         )
     except Exception as exc:
-        log_event("Completed", "Execution completed with error", str(exc))
+        log_event("Completed", "Execution completed with error", str(exc), healing={
+            "outcome": "skipped", "message": "The run stopped with an error before self healing could finish.",
+            "locator_heals": [], "script_heals": [],
+        })

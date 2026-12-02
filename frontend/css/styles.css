@@ -3739,6 +3739,46 @@ body.light-theme .a11y-scan-error {
   font-size: 0.85rem;
 }
 
+/* ── Self healing indicator (spec 0011) ───────────────────────────── */
+.heal-indicator { border-left: 4px solid var(--text-muted); }
+.heal-indicator-head { display: flex; align-items: center; gap: 10px; }
+.heal-indicator-title { margin: 0; font-size: 1rem; }
+.heal-indicator-state {
+  margin-left: auto; font-size: 0.75rem; font-weight: 600; text-transform: uppercase;
+  padding: 3px 10px; border-radius: 999px; background: var(--bg-tertiary); color: var(--text-secondary);
+}
+.heal-indicator-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--text-muted); flex: none; }
+.heal-indicator-text { margin: 10px 0 0; font-size: 0.85rem; color: var(--text-secondary); line-height: 1.5; }
+.heal-indicator-changes { margin: 10px 0 0; padding-left: 18px; font-size: 0.82rem; line-height: 1.6; }
+.heal-indicator-changes code { word-break: break-all; }
+.heal-indicator-muted { color: var(--text-muted); }
+.heal-indicator-links { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.heal-indicator-link { padding: 6px 12px; font-size: 0.8rem; text-decoration: none; }
+
+.heal-indicator[data-state="analyzing"],
+.heal-indicator[data-state="running"] { border-left-color: var(--accent-primary); }
+.heal-indicator[data-state="analyzing"] .heal-indicator-dot,
+.heal-indicator[data-state="running"] .heal-indicator-dot {
+  background: var(--accent-primary); animation: heal-indicator-pulse 1.2s ease-in-out infinite;
+}
+.heal-indicator[data-state="running"] .heal-indicator-state { background: var(--accent-primary); color: #fff; }
+.heal-indicator[data-state="healed"] { border-left-color: var(--color-success); }
+.heal-indicator[data-state="healed"] .heal-indicator-dot { background: var(--color-success); }
+.heal-indicator[data-state="healed"] .heal-indicator-state { background: var(--color-success); color: #fff; }
+.heal-indicator[data-state="suggested"],
+.heal-indicator[data-state="reverted"] { border-left-color: var(--color-warning); }
+.heal-indicator[data-state="suggested"] .heal-indicator-dot,
+.heal-indicator[data-state="reverted"] .heal-indicator-dot { background: var(--color-warning); }
+.heal-indicator[data-state="skipped"] .heal-indicator-dot { background: var(--text-secondary); }
+
+@keyframes heal-indicator-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .heal-indicator-dot { animation: none !important; }
+}
+
 /* Visual regression (spec 0013) */
 .visual-toolbar {
   display: flex;

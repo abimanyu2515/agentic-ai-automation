@@ -106,8 +106,8 @@ async function addLoginButton(page: Page) {
   await drawer.getByLabel('Main locator value').fill('button');
   await drawer.getByLabel('Main locator accessible name').fill('Log in');
   await drawer.getByRole('button', { name: 'Add backup locator' }).click();
-  await drawer.getByLabel('Backup 1 strategy').selectOption('css');
-  await drawer.getByLabel('Backup 1 value').fill('#login');
+  await drawer.getByLabel('Option 1 strategy').selectOption('css');
+  await drawer.getByLabel('Option 1 value').fill('#login');
   await drawer.getByRole('button', { name: 'Add element' }).click();
   await expect(drawer).toBeHidden();
 }
@@ -277,7 +277,7 @@ test.describe('Object Repository view', () => {
     await page.keyboard.press('Enter');
     const drawer = page.getByRole('dialog');
     await expect(drawer).toBeVisible();
-    await drawer.getByRole('button', { name: 'Move Backup 1 up' }).focus();
+    await drawer.getByRole('button', { name: 'Move Option 1 up' }).focus();
     await page.keyboard.press('Enter');
     await expect(drawer.getByLabel('Main locator value')).toHaveValue('#login');
     await drawer.getByRole('button', { name: 'Save changes' }).focus();

@@ -317,14 +317,7 @@ CREATE TABLE audit_logs (
 -- Sample INSERT statements
 -- -------------------------------------------------
 -- Insert a default admin user
-INSERT INTO users (email, password_hash, full_name, role, is_active)
-VALUES (
-    'qwerty@agenticai.com',
-  '$2a$12$C/xG7pSchtGSRmPBH2mzauGTSAhAD/es7vaX/G0g8in57rNOgkK7C',
-    'Admin User',
-    'Superadmin',
-    TRUE
-);
+INSERT INTO users (email, password_hash, full_name, role, is_active) VALUES ('bmw250406@gmail.com','$2a$12$C/xG7pSchtGSRmPBH2mzauGTSAhAD/es7vaX/G0g8in57rNOgkK7C', 'Abimanyu', 'Superadmin', TRUE);
 
 --  Insert a project owned by that user
 INSERT INTO projects (owner_id, name, description, line_of_business, framework, target_url)

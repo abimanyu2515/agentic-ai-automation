@@ -85,6 +85,12 @@ class WorkflowState(BaseModel):
     # script_heal_results entries: script_heal_id, test_case_id, status, rca_category, verified.
     script_repair_attempts: int = 0
     script_heal_results: list[dict] = Field(default_factory=list)
+    # Self healing summary, queued for the weekly digest email (spec 0011 amendment). Runtime only.
+    # requested_by_user_id: set by WorkflowService, the user who started the run.
+    # heal_report_status: written once by SelfHealingAgent when it finishes, so a
+    # later visit never queues the run twice.
+    requested_by_user_id: UUID | None = None
+    heal_report_status: str | None = None
 
     def latest_results(self) -> list[ExecutionResult]:
         """The last appended result for each test case, in first run order (spec 0011, AC-11)."""

@@ -707,6 +707,7 @@ class ChatActionExecutor:
             project.id,
             UUID(action["params"]["test_case_id"]),
             workflow_service=self.workflow,
+            requested_by_user_id=user_id,
         )
         return {"job_ref": {"kind": "execution", "id": str(execution_id)}}
 

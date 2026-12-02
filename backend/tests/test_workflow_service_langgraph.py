@@ -542,6 +542,14 @@ def test_run_execution_and_stream_via_langgraph(mock_llm_service, fake_playwrigh
     assert results[0].project_config_snapshot["target_url"] == "https://langgraph.example.com"
     assert fake_playwright_runner.calls[-1]["target_url"] == "https://langgraph.example.com"
 
+    # Spec 0011: the stream reports the self healing outcome once, and the
+    # final event carries it for the live indicator.
+    events = active_execution_events[str(tc.id)]
+    healing_events = [e for e in events if e["status"] == "Self Healing" and "healing" in e]
+    assert len(healing_events) == 1
+    assert healing_events[0]["healing"]["outcome"] == "not_needed"
+    assert events[-1]["status"] == "Completed" and events[-1]["healing"]["outcome"] == "not_needed"
+
 
 def test_script_issues_ignore_unobserved_locators_but_catch_placeholders():
     """Live failure: repairing against login-page-only evidence produced

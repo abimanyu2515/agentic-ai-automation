@@ -134,7 +134,7 @@ class FakeExecutionService:
         self.runs: list = []
         self.batch_options: list = []
 
-    def start_test_case_run(self, project_id, test_case_id, workflow_service=None):
+    def start_test_case_run(self, project_id, test_case_id, workflow_service=None, requested_by_user_id=None):
         execution_id = uuid4()
         self.execution_events[str(test_case_id)] = []
         self.runs.append(("case", test_case_id, execution_id))

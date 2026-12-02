@@ -319,18 +319,27 @@ def offline_accessibility_reports():
 
 
 @pytest.fixture(autouse=True)
-def offline_visual_store(tmp_path, monkeypatch):
+def offline_visual_store(tmp_path):
     """Every test gets an empty in memory visual regression store (spec 0013) and
     an image folder under tmp_path, so no test writes baselines to the dev
-    database or the real artifacts folder. Yields the store."""
+    database or the real artifacts folder. Yields the store.
+
+    Sets and restores the override by hand instead of using `monkeypatch`: an
+    autouse fixture that requests `monkeypatch` makes it set up before every
+    module fixture, so its undo runs last and can bring back a value a module
+    fixture already restored (this leaked test_api's temporary repository)."""
     from backend.repository.visual_repository import InMemoryVisualRepository, set_visual_repository
     from backend.services import visual_regression_service
 
     store = InMemoryVisualRepository()
     set_visual_repository(store)
-    monkeypatch.setattr(visual_regression_service, "DEFAULT_STORAGE_OVERRIDE", tmp_path / "visual", raising=False)
-    yield store
-    set_visual_repository(None)
+    previous_override = visual_regression_service.DEFAULT_STORAGE_OVERRIDE
+    visual_regression_service.DEFAULT_STORAGE_OVERRIDE = tmp_path / "visual"
+    try:
+        yield store
+    finally:
+        visual_regression_service.DEFAULT_STORAGE_OVERRIDE = previous_override
+        set_visual_repository(None)
 
 
 # ---------------------------------------------------------------- spec 0009: users, roles, and secrets
