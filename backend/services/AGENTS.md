@@ -41,6 +41,9 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/knowledge_service.py` | Per project knowledge base upload and search (spec 0006) |
 | `backend/services/knowledge_indexer.py` | Background worker that indexes project knowledge into RAGFlow |
 | `backend/services/retrieval/` | Retriever interface, RAGFlow implementation, and test doubles |
+| `backend/services/visual_regression_service.py` | Visual regression (spec 0013): baselines, diffs, review, live gate, guarded image reads |
+| `backend/services/visual_diff.py` | Pure pixel diff and triage crops (Pillow and numpy) |
+| `backend/services/visual_scan_service.py` | Standalone visual checks, mirroring `AccessibilityScanService` |
 
 ## Conventions
 

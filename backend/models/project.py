@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, Field
 
 from backend.models.accessibility import A11yBlockSeveritySetting, A11yGateModeSetting
+from backend.models.visual import MAX_MASK_SELECTORS, VisualGateModeSetting
 
 
 class Project(BaseModel):
@@ -39,6 +40,11 @@ class Project(BaseModel):
     a11y_enabled: bool = True
     a11y_gate_mode: A11yGateModeSetting = "warn"
     a11y_block_severity: A11yBlockSeveritySetting = "serious"
+    # Visual Regression Agent (spec 0013, AC-12): off by default, copied into each run's snapshot.
+    visual_enabled: bool = False
+    visual_gate_mode: VisualGateModeSetting = "warn"
+    visual_threshold_percent: float = Field(default=0.1, ge=0.0, le=100.0)
+    visual_mask_selectors: list[str] = Field(default_factory=list, max_length=MAX_MASK_SELECTORS)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     requirements: list[UUID] = Field(default_factory=list)
     is_deleted: bool = False

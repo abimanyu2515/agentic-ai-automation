@@ -33,4 +33,8 @@ class ProjectResponse(BaseModel):
     a11y_enabled: bool = True
     a11y_gate_mode: str = "warn"
     a11y_block_severity: str = "serious"
+    visual_enabled: bool = False
+    visual_gate_mode: str = "warn"
+    visual_threshold_percent: float = 0.1
+    visual_mask_selectors: list[str] = []
     readiness: dict[str, Any]

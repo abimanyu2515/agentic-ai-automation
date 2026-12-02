@@ -321,6 +321,31 @@ A scan or enrichment error never changes the run's result: the worst case is a s
 
 ---
 
+### 12b. VisualRegressionAgent
+
+**File**: `backend/agents/visual_regression_agent.py`
+**Service**: `backend/services/visual_regression_service.py` (`VisualRegressionService`), diff in `backend/services/visual_diff.py`, triage in `backend/services/visual_triage_service.py`
+**Prompt**: `backend/prompts/agents/visual_regression/roles_and_responsibilities.md`
+**Spec**: [0013](specs/0013-visual-regression-agent/index.md) · guide: [features/visual-regression-agent.md](features/visual-regression-agent.md)
+
+Compares a full page screenshot of each page a test visited with that page's approved baseline, and stores one visual regression report per captured run. The runner reuses the accessibility URL recorder and captures in `afterEach` (`backend/playwrightt/lib/visual-capture.ts`), so the test's own steps are never slowed. It runs only for projects with `visual_enabled` (off by default).
+
+How a report is built (`VisualRegressionService.process`):
+- **Baselines.** A page with no active baseline adopts this capture as version 1 (`new`). Approving a change creates the next version. One version per `(project, path, viewport)` is active.
+- **Diff.** A deterministic pixel diff with Pillow and numpy, using `visual.pixel_tolerance` per channel and the project's `visual_threshold_percent`, gives `unchanged` or `changed`, with a diff image and changed regions.
+- **AI triage.** After the report is saved, one `analysis` vision call per changed page, outside the graph, gives `ai_verdict` and `ai_summary`. It is a hint only.
+- **Gate.** Computed when read, from the frozen `visual_gate_mode` and the pages' current reviews.
+
+A capture or processing error never changes the run's result. The worst case is a saved report with `status: failed`.
+
+**Other entry points**: `ExecutionService.apply_visual` (batch runs and the workspace webhook) calls the same service. Standalone checks run in `VisualScanService` (`backend/services/visual_scan_service.py`) with a fixed template spec (`lib/visual-standalone-scan.ts`).
+
+**State writes**: `state.visual_results`.
+
+**Operation**: `EXECUTE` (sub-step, between AccessibilityAgent and BugReportingAgent).
+
+---
+
 ### 13. BugReportingAgent
 
 **File**: `backend/agents/bug_reporting_agent.py`

@@ -30,6 +30,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from backend.models.accessibility import AccessibilityReport
+from backend.models.visual import VisualReport
 from backend.models.requirement import Requirement
 from backend.models.scenario import Scenario
 from backend.models.execution_result import ExecutionResult
@@ -101,6 +102,9 @@ class WorkflowState(BaseModel):
         return [latest[test_case_id] for test_case_id in order]
     # One accessibility report per execution result (spec 0011). Written only by AccessibilityAgent.
     accessibility_results: list[AccessibilityReport] = Field(default_factory=list)
+    # One visual regression report per captured execution result (spec 0013).
+    # Written only by VisualRegressionAgent.
+    visual_results: list[VisualReport] = Field(default_factory=list)
 
     def add_log(self, message: str) -> None:
         self.logs.append(f"[{datetime.now(timezone.utc).isoformat()}] {message}")

@@ -7,9 +7,35 @@ from backend.config.settings import get_settings
 
 logger = logging.getLogger("backend.database.db")
 
+def resolve_postgres_driver(url: str) -> str:
+    """Swap psycopg2 for the pure Python pg8000 driver when psycopg2 cannot load.
+
+    psycopg2 ships a compiled DLL that Windows Smart App Control or WDAC can block.
+    pg8000 has no native code, so it still works under those policies.
+    """
+    if not (url.startswith("postgresql+psycopg2://") or url.startswith("postgresql://")):
+        return url
+    try:
+        import psycopg2  # noqa: F401
+        return url
+    except ImportError as exc:
+        try:
+            import pg8000  # noqa: F401
+        except ImportError:
+            raise ImportError(
+                f"psycopg2 could not be loaded ({exc}). Install the pure Python driver "
+                "with 'pip install pg8000' or set REPOSITORY_PROVIDER=json."
+            ) from exc
+        logger.warning("psycopg2 unavailable (%s); using pg8000 driver instead", exc)
+        return "postgresql+pg8000://" + url.split("://", 1)[1]
+
+
 settings = get_settings()
 provider = settings.repository.provider
 db_url = settings.repository.database_url
+
+if provider != "json":
+    db_url = resolve_postgres_driver(db_url)
 
 if provider == "json":
     # Fallback to a local SQLite database for DB dependencies to avoid connection failures

@@ -97,6 +97,9 @@ class ProfessionalReportContext(BaseModel):
     # Spec 0011, AC-14: the run's accessibility section
     # (accessibility_report_section.accessibility_template_context); None hides it.
     accessibility: Optional[dict] = None
+    # Spec 0013, AC-11: the run's visual regression section
+    # (visual_report_section.visual_template_context); None hides it.
+    visual: Optional[dict] = None
 
     # Metadata
     generated_at: datetime = Field(default_factory=datetime.utcnow)

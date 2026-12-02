@@ -1,6 +1,6 @@
 // Token Utilization view: real LLM token usage and cost per agent, model, role and project.
-import { API } from './api.js?v=30';
-import { escapeHTML } from './components.js?v=12';
+import { API } from './api.js?v=32';
+import { escapeHTML } from './components.js?v=13';
 
 const STORAGE_KEY = 'token_utilization_prefs';
 const RANGES = [

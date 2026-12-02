@@ -210,6 +210,27 @@ class AccessibilityConfig(BaseModel):
         return self
 
 
+class VisualConfig(BaseModel):
+    """Visual regression capture and diffs (spec 0013). VISUAL_* env vars override some values."""
+    enabled: bool = True
+    viewport_width: int = Field(default=1280, ge=320, le=3840)
+    viewport_height: int = Field(default=800, ge=240, le=2160)
+    max_pages: int = Field(default=10, ge=1)
+    page_budget_ms: int = Field(default=30000, ge=1000)
+    pixel_tolerance: int = Field(default=16, ge=0, le=255)
+    max_regions: int = Field(default=10, ge=1, le=50)
+    ai_triage: bool = True
+    max_llm_pages: int = Field(default=10, ge=0)
+    llm_timeout_seconds: float = Field(default=60, gt=0)
+    storage_dir: str = "backend/playwrightt/artifacts/visual"
+    webhook_payload_max_bytes: int = Field(default=200_000, ge=10_000)
+    scan_stale_after_seconds: int = Field(default=900, ge=60)
+
+    @property
+    def viewport(self) -> str:
+        return f"{self.viewport_width}x{self.viewport_height}"
+
+
 class ChatConfig(BaseModel):
     """Chat assistant (spec 0005). Defaults live under `chat:` in
     default_config.yaml; CHAT_* env vars override them."""
@@ -324,6 +345,7 @@ class Settings(BaseSettings):
     jira: JiraConfig = JiraConfig()
     object_repository: ObjectRepositoryConfig = ObjectRepositoryConfig()
     accessibility: AccessibilityConfig = AccessibilityConfig()
+    visual: VisualConfig = VisualConfig()
     chat: ChatConfig = ChatConfig()
     token_usage: TokenUsageConfig = TokenUsageConfig()
     webhooks: WebhookConfig = WebhookConfig()
@@ -402,6 +424,13 @@ class Settings(BaseSettings):
         _override(raw, "accessibility", "max_pages", "A11Y_MAX_PAGES", cast=int)
         _override(raw, "accessibility", "page_budget_ms", "A11Y_PAGE_BUDGET_MS", cast=int)
         _override(raw, "accessibility", "max_llm_findings", "A11Y_MAX_LLM_FINDINGS", cast=int)
+
+        # Visual regression settings from .env (spec 0013)
+        raw.setdefault("visual", {})
+        _override(raw, "visual", "enabled", "VISUAL_ENABLED", cast=_bool)
+        _override(raw, "visual", "max_pages", "VISUAL_MAX_PAGES", cast=int)
+        _override(raw, "visual", "page_budget_ms", "VISUAL_PAGE_BUDGET_MS", cast=int)
+        _override(raw, "visual", "ai_triage", "VISUAL_AI_TRIAGE", cast=_bool)
 
         # Chat assistant settings from .env (spec 0005)
         raw.setdefault("chat", {})

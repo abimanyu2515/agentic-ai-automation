@@ -229,6 +229,12 @@ class ExecutionAgent(BaseAgent):
             self.runner.a11y_scan = AccessibilityService().scan_enabled(self.project_config)
         except AttributeError:
             pass  # A test double that does not take the flag.
+        # Spec 0013, AC-1: and screenshots them for the Visual Regression Agent.
+        from backend.services.visual_regression_service import VisualRegressionService
+        try:
+            self.runner.visual_settings = VisualRegressionService().runner_settings(self.project_config)
+        except AttributeError:
+            pass
 
         # Execute using the queue manager
         runner = _MarkerCapturingRunner(self.runner)

@@ -53,6 +53,7 @@ from pydantic import BaseModel
 ARTIFACTS_ROOT = Path(__file__).parent.parent / "playwrightt" / "artifacts"
 _HARVEST_SESSION_MODULE = Path(__file__).parent.parent / "playwrightt" / "lib" / "object-harvest-session"
 _A11Y_SESSION_MODULE = Path(__file__).parent.parent / "playwrightt" / "lib" / "a11y-scan-session"
+_VISUAL_CAPTURE_MODULE = Path(__file__).parent.parent / "playwrightt" / "lib" / "visual-capture"
 # Room left after the axe budget for opening and closing the scan pages.
 _A11Y_HOOK_MARGIN_MS = 20000
 
@@ -139,10 +140,13 @@ def _kill_process_tree(pid: int) -> None:
 
 
 class PlaywrightRunner:
-    def __init__(self, timeout_seconds: int = 60, a11y_scan: bool = False):
+    def __init__(self, timeout_seconds: int = 60, a11y_scan: bool = False, visual_settings: dict | None = None):
         self.timeout_seconds = timeout_seconds
         # Spec 0011, AC-1: only real executions scan; script validation runs don't.
         self.a11y_scan = a11y_scan
+        # Spec 0013, AC-1: the run's capture settings (`VisualRegressionService.runner_settings`),
+        # or None when the run takes no screenshots.
+        self.visual_settings = visual_settings
 
     def run(
         self,
@@ -188,6 +192,15 @@ class PlaywrightRunner:
                 a11y_path.unlink()
             except OSError:
                 pass
+
+        # And the last run's visual capture (spec 0013, AC-1).
+        visual_path = run_dir / "visual.json"
+        if visual_path.exists():
+            try:
+                visual_path.unlink()
+            except OSError:
+                pass
+        shutil.rmtree(run_dir / "visual-shots", ignore_errors=True)
 
         report_path = run_dir / "report.json"
         if report_path.exists():
@@ -278,6 +291,26 @@ const __a11ySettings = {
 };
 let __a11yRecorder: { stop(): string[] } | null = null;
 
+// Visual regression capture (spec 0013): the same recorded URLs get a full page
+// screenshot before the accessibility scan, into visual.json and visual-shots/.
+const __visualFile = __runnerPath.join(__dirname, 'visual.json');
+const __visualSettings = {
+  enabled: process.env.VISUAL_CAPTURE === '1',
+  width: Number(process.env.VISUAL_W) || 1280,
+  height: Number(process.env.VISUAL_H) || 800,
+  maxPages: Number(process.env.VISUAL_MAX_PAGES) || 10,
+  budgetMs: Number(process.env.VISUAL_BUDGET_MS) || 30000,
+  maskSelectors: (() => {
+    try {
+      const list = JSON.parse(process.env.VISUAL_MASKS || '[]');
+      return Array.isArray(list) ? list.map(String) : [];
+    } catch (e) {
+      return [];
+    }
+  })(),
+  shotDir: __runnerPath.join(__dirname, 'visual-shots'),
+};
+
 __runnerTest.beforeEach(async ({ page }) => {
   if (!__runnerFs.existsSync(__runnerScreenshotsDir)) {
     __runnerFs.mkdirSync(__runnerScreenshotsDir, { recursive: true });
@@ -308,7 +341,7 @@ __runnerTest.beforeEach(async ({ page }) => {
     }
   }
 
-  if (__a11ySettings.enabled) {
+  if (__a11ySettings.enabled || __visualSettings.enabled) {
     try {
       __a11yRecorder = __a11yStartRecorder(page);
     } catch (e) {
@@ -368,10 +401,36 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
   const recorder = __a11yRecorder;
   __a11yRecorder = null;
   if (!recorder) return;
+  let urls: string[] = [];
   try {
-    const urls = recorder.stop();
-    // The scan gets its own time on top of the test's, so it never times the test out.
-    testInfo.setTimeout(testInfo.timeout + __a11ySettings.budgetMs + __A11Y_HOOK_MARGIN_MS);
+    urls = recorder.stop();
+  } catch (e) {
+    urls = [];
+  }
+  // Each pass gets its own time on top of the test's, so it never times the test out.
+  testInfo.setTimeout(
+    testInfo.timeout
+    + (__a11ySettings.enabled ? __a11ySettings.budgetMs + __A11Y_HOOK_MARGIN_MS : 0)
+    + (__visualSettings.enabled ? __visualSettings.budgetMs + __A11Y_HOOK_MARGIN_MS : 0),
+  );
+  if (__visualSettings.enabled) {
+    try {
+      const visual = await __visualCapturePages({
+        context: page.context(),
+        urls,
+        settings: __visualSettings,
+        previous: __visualReadFile(__visualFile, __visualSettings),
+      });
+      __visualWriteFile(__visualFile, visual);
+    } catch (e) {
+      const failed = __visualReadFile(__visualFile, __visualSettings);
+      failed.status = 'failed';
+      failed.error = 'capture_error';
+      __visualWriteFile(__visualFile, failed);
+    }
+  }
+  if (!__a11ySettings.enabled) return;
+  try {
     const report = await __a11yScanPages({
       context: page.context(),
       urls,
@@ -394,6 +453,9 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
         a11y_module = os.path.relpath(_A11Y_SESSION_MODULE, run_dir).replace("\\", "/")
         if not a11y_module.startswith("."):
             a11y_module = "./" + a11y_module
+        visual_module = os.path.relpath(_VISUAL_CAPTURE_MODULE, run_dir).replace("\\", "/")
+        if not visual_module.startswith("."):
+            visual_module = "./" + visual_module
         harvest_header = (
             f"import {{ startHarvest as __objrepoStartHarvest }} from {json.dumps(harvest_module)};\n"
             f"const __objrepoHarvestSource = {self._harvest_source_literal()};\n"
@@ -401,6 +463,9 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
             "readA11yFile as __a11yReadFile, writeA11yFile as __a11yWriteFile } "
             f"from {json.dumps(a11y_module)};\n"
             f"const __A11Y_HOOK_MARGIN_MS = {_A11Y_HOOK_MARGIN_MS};\n"
+            "import { capturePages as __visualCapturePages, readVisualFile as __visualReadFile, "
+            "writeVisualFile as __visualWriteFile } "
+            f"from {json.dumps(visual_module)};\n"
         )
         spec_content = harvest_header + screenshot_wrapper + "\n" + spec_content
 
@@ -429,10 +494,13 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
         )
 
         a11y_env = self._a11y_env() if self.a11y_scan else {"A11Y_SCAN": "0"}
+        visual_env = self._visual_env(self.visual_settings)
         hard_timeout = self.timeout_seconds + 15
         if a11y_env.get("A11Y_SCAN") == "1":
             # The afterEach scan runs past the test timeout by at most its budget.
             hard_timeout += (int(a11y_env["A11Y_PAGE_BUDGET_MS"]) + _A11Y_HOOK_MARGIN_MS) // 1000
+        if visual_env.get("VISUAL_CAPTURE") == "1":
+            hard_timeout += (int(visual_env["VISUAL_BUDGET_MS"]) + _A11Y_HOOK_MARGIN_MS) // 1000
         args = [npx, "playwright", "test", "--config", str(config_path), "--trace=on"]
         
         # Load vault credentials into child process environment
@@ -441,6 +509,7 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
             del child_env["PLAYWRIGHT_CHROMIUM_CHANNEL"]
         child_env.update(self._harvest_env())
         child_env.update(a11y_env)
+        child_env.update(visual_env)
         # Spec 0001, AC-4: TARGET_URL comes only from the run's project snapshot,
         # never from a global value inherited from the server's environment.
         child_env.pop("TARGET_URL", None)
@@ -463,6 +532,10 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
             "stdout": subprocess.PIPE,
             "stderr": subprocess.STDOUT,
             "text": True,
+            # Node writes UTF-8. Without this, Windows decodes with cp1252 and the
+            # reader thread dies on Playwright's symbols, losing the run's output.
+            "encoding": "utf-8",
+            "errors": "replace",
             "env": child_env
         }
         if _IS_WINDOWS:
@@ -574,6 +647,23 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
             }
         except Exception:
             return {"A11Y_SCAN": "0"}
+
+    @staticmethod
+    def _visual_env(settings: dict | None) -> dict[str, str]:
+        """Visual capture settings for the generated spec (spec 0013); None means off."""
+        if not settings or not settings.get("enabled"):
+            return {"VISUAL_CAPTURE": "0"}
+        try:
+            return {
+                "VISUAL_CAPTURE": "1",
+                "VISUAL_W": str(int(settings["viewport_width"])),
+                "VISUAL_H": str(int(settings["viewport_height"])),
+                "VISUAL_MAX_PAGES": str(int(settings["max_pages"])),
+                "VISUAL_BUDGET_MS": str(int(settings["page_budget_ms"])),
+                "VISUAL_MASKS": json.dumps(list(settings.get("mask_selectors") or [])),
+            }
+        except (KeyError, TypeError, ValueError):
+            return {"VISUAL_CAPTURE": "0"}
 
     @staticmethod
     def _harvest_source_literal() -> str:

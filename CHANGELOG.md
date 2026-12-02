@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Visual Regression Agent** (spec 0013, guide: `docs/features/visual-regression-agent.md`): screenshots the pages each test visits and compares them with approved baselines.
+  - Off by default, turned on per project. Each run captures every visited page at 1280×800 after the test, on the Python runner and the workspace engine, reusing the accessibility URL recorder. Project mask selectors blank out dynamic or sensitive elements.
+  - A page's first capture becomes its baseline. Later captures go through a deterministic pixel diff and come out `unchanged` or `changed`, with a diff image.
+  - A vision LLM (`analysis` role) labels changed pages as a likely bug, an intended change, or noise. The label is a hint only.
+  - Review in execution details (side by side, diff, and slider views): approve makes the capture the next baseline version, reject keeps the baseline. Baselines can be reverted from the project dashboard.
+  - Release gate computed on read, so CI can poll again after a review: `GET /api/v1/projects/{id}/visual/gate`.
+  - Standalone **Run visual check** on the project dashboard, with the same page checklist and optional login as the accessibility scan.
+  - HTML and PDF reports gain a Visual Regression section with diff thumbnails, and JUnit files gain a `testsuite name="visual"`.
+  - `LLMService.structured_generate` accepts `images` for vision calls.
+  - Alembic migration `a3e7c1f9d052` adds `visual_reports`, `visual_baselines`, and the project's visual settings.
 - **Batch run identity** (spec 0012): every run of a batch now carries its own `batch_id`, separate from `test_cycle_id`, so a run can belong to a batch, a real test cycle, both, or neither.
   - **Run Selected on Backend** in the test cases view generates any missing scripts, starts a backend batch in the selected test cycle, and opens a live observer that links to the batch report when it finishes.
   - `POST /api/v1/projects/{id}/batches/execute` takes an optional `?test_cycle_id=` and returns the `batch_id`. `GET .../batches/{batch_id}/html` builds the batch report, and `GET .../batches/{batch_id}/stream` streams the batch's events.

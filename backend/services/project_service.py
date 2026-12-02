@@ -259,6 +259,16 @@ class ProjectService:
                 get_accessibility_repository().delete_for_project(project_id)
             except Exception:
                 logger.exception("Accessibility reports were not removed: project_id=%s", project_id)
+
+            # Spec 0013: visual reports, baselines, and their image files go with the project.
+            try:
+                from backend.services.visual_regression_service import VisualRegressionService
+
+                visual = VisualRegressionService()
+                visual.repo.delete_for_project(project_id)
+                visual.delete_project_files(project_id)
+            except Exception:
+                logger.exception("Visual regression data was not removed: project_id=%s", project_id)
         return deleted
 
     def get_documents(self, project_id: UUID) -> list[Document]:

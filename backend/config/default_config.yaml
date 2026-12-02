@@ -129,6 +129,23 @@ accessibility:
   webhook_payload_max_bytes: 1000000
   scan_stale_after_seconds: 900
 
+visual:
+  # Visual regression screenshots, baselines, and diffs (spec 0013).
+  # VISUAL_ENABLED, VISUAL_MAX_PAGES, VISUAL_PAGE_BUDGET_MS, and VISUAL_AI_TRIAGE override these.
+  enabled: true
+  viewport_width: 1280
+  viewport_height: 800
+  max_pages: 10
+  page_budget_ms: 30000
+  pixel_tolerance: 16        # a pixel changed when an RGB channel differs by more than this
+  max_regions: 10
+  ai_triage: true
+  max_llm_pages: 10
+  llm_timeout_seconds: 60
+  storage_dir: backend/playwrightt/artifacts/visual
+  webhook_payload_max_bytes: 200000
+  scan_stale_after_seconds: 900
+
 chat:
   # Chat assistant (spec 0005). CHAT_* env vars override these.
   enabled: true

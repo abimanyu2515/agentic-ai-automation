@@ -65,7 +65,7 @@ function originOf(url: string): string | null {
   }
 }
 
-async function hasVisiblePassword(page: any): Promise<boolean> {
+export async function hasVisiblePassword(page: any): Promise<boolean> {
   try {
     return (await page.locator(PASSWORD_FIELD).count()) > 0;
   } catch {

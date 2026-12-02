@@ -36,10 +36,12 @@ _A11Y_BLOCK_SEVERITIES = ("critical", "serious")
 
 
 class ExecutionService:
-    def __init__(self, analysis_service=None, bug_report_service=None, accessibility_service=None):
+    def __init__(self, analysis_service=None, bug_report_service=None, accessibility_service=None,
+                 visual_service=None):
         self._analysis_service = analysis_service
         self._bug_report_service = bug_report_service
         self._accessibility_service = accessibility_service
+        self._visual_service = visual_service
 
     @property
     def repo(self):
@@ -96,6 +98,49 @@ class ExecutionService:
         self.bug_report_service.draft_from_accessibility(project_id, report, result, test_case)
         return report
 
+    @property
+    def visual_service(self):
+        """Builds visual regression reports, as VisualRegressionAgent does in graph runs (spec 0013)."""
+        if self._visual_service is None:
+            from backend.services.visual_regression_service import VisualRegressionService
+
+            self._visual_service = VisualRegressionService()
+        return self._visual_service
+
+    def apply_visual(self, project_id: UUID, result: ExecutionResult, raw, *, enabled: bool | None = None,
+                     background_tasks=None):
+        """Spec 0013, AC-1, AC-2, AC-5: the batch and workspace twin of
+        VisualRegressionAgent. Compares, saves, and then triages changed pages
+        after the response (or on a daemon thread). Never raises."""
+        try:
+            report = self.visual_service.process(project_id, result, raw, enabled=enabled)
+        except Exception:
+            logger.exception("Visual regression processing failed: execution_id=%s", result.id)
+            return None
+        if report is None or not report.counts.get("changed"):
+            return report
+        if background_tasks is not None:
+            background_tasks.add_task(self.visual_service.triage_saved, report.id)
+        else:
+            import threading
+
+            from backend.services.llm_context import run_in_context
+
+            threading.Thread(
+                target=run_in_context(lambda: self.visual_service.triage_saved(report.id)),
+                name=f"visual-triage-{report.id}",
+                daemon=True,
+            ).start()
+        return report
+
+    @staticmethod
+    def _echoed_visual_decision(payload: dict) -> bool | None:
+        """The engine's own capture decision (`visual_settings.enabled`), or None to use the snapshot."""
+        echo = payload.get("visual_settings")
+        if isinstance(echo, dict) and isinstance(echo.get("enabled"), bool):
+            return echo["enabled"]
+        return None
+
     def _enrich_and_draft_accessibility(self, project_id: UUID, report, result: ExecutionResult, test_case) -> None:
         """The after response half of `apply_accessibility`. Never raises."""
         report = self.accessibility_service.enrich_saved(report, result)
@@ -130,6 +175,10 @@ class ExecutionService:
         except ProjectConfigurationError:
             logger.warning("Project not ready at finalize, snapshot taken without checks: project_id=%s", project_id)
             snapshot = capture_project_snapshot(project, require_ready=False)
+
+        visual_echo = payload.get("visual_settings")
+        if isinstance(visual_echo, dict) and visual_echo.get("gate_mode") in ("off", "warn", "block"):
+            snapshot["visual_gate_mode"] = visual_echo["gate_mode"]
 
         echo = payload.get("a11y_settings")
         if not isinstance(echo, dict):
@@ -345,6 +394,8 @@ class ExecutionService:
                     )
                 # Spec 0011, AC-1: batch runs scan like graph runs, from the run snapshot.
                 runner = PlaywrightRunner(a11y_scan=self.accessibility_service.scan_enabled(project_config))
+                # Spec 0013, AC-1: and screenshot them for visual regression.
+                runner.visual_settings = self.visual_service.runner_settings(project_config)
                 manager = BatchQueueManager(repo=self.repo, runner=runner, on_log=on_runner_log)
                 manager.run_batch(context)
 
@@ -410,6 +461,12 @@ class ExecutionService:
                         ARTIFACTS_ROOT / str(item.testcase_id)
                     )
                     self.apply_accessibility(project_id, saved, raw, test_case=case)
+                    if result.status != ExecutionStatus.SKIPPED:
+                        from backend.services.visual_regression_service import read_visual_file
+
+                        self.apply_visual(
+                            project_id, saved, read_visual_file(ARTIFACTS_ROOT / str(item.testcase_id)),
+                        )
                     report_service.compile_reports_with_engine_selection(project_id, result)
 
                     from backend.services.jira_sync_service import sync_execution_finished
@@ -723,6 +780,15 @@ class ExecutionService:
                 payload.get("a11y"),
                 enabled=self._echoed_scan_decision(payload, exec_id),
                 test_case=tc,
+                background_tasks=background_tasks,
+            )
+            # 1e. Visual regression report (spec 0013). The engine posts page
+            #     metadata only; the screenshots are in its run folder.
+            self.apply_visual(
+                project_id,
+                saved,
+                payload.get("visual"),
+                enabled=self._echoed_visual_decision(payload),
                 background_tasks=background_tasks,
             )
             result = saved

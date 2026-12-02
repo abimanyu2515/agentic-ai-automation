@@ -1,0 +1,52 @@
+{# Spec 0013, AC-11: the run's visual regression gate, counts, and pages; hidden without a report. #}
+{% set visual = context.visual %}
+{% if visual %}
+<div class="card visual-section" id="visual-regression" style="margin-top: 32px;">
+    <div class="section-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid #e2e8f0;">
+        <h2 style="margin: 0;">Visual Regression</h2>
+        <div>
+            <span style="background: {{ visual.gate_color }}; color: #0f172a; font-weight: 700; padding: 4px 12px; border-radius: 6px; font-size: 13px;">{{ visual.gate_status }}</span>
+            <span style="color: #475569; font-size: 13px; margin-left: 8px;">gate mode: {{ visual.gate_mode }}</span>
+        </div>
+    </div>
+
+    {% if not visual.captured %}
+    <p style="color: #334155;">{{ visual.not_captured_text }}</p>
+    {% else %}
+    <p style="color: #334155;">
+        {{ visual.counts.changed }} changed · {{ visual.counts.new }} new · {{ visual.counts.unchanged }} unchanged ·
+        {{ visual.counts.error + visual.counts.skipped }} not compared. Viewport {{ visual.viewport }}, threshold {{ visual.threshold_percent }}% of pixels.
+    </p>
+    {% if visual.pages %}
+    <table class="business-rule-table" style="width: 100%;">
+        <caption style="text-align: left; color: #475569; padding-bottom: 8px;">Captured pages</caption>
+        <thead>
+            <tr>
+                <th scope="col">Page</th>
+                <th scope="col">Result</th>
+                <th scope="col">Change</th>
+                <th scope="col">AI triage</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in visual.pages %}
+            <tr>
+                <td style="word-break: break-all;"><code>{{ row.path }}</code></td>
+                <td>{{ row.status }}{% if row.review %} ({{ row.review }}){% endif %}</td>
+                <td>{{ row.change or row.error }}</td>
+                <td>
+                    {{ row.verdict }}
+                    {% if row.summary %}<div style="color: #475569; margin-top: 4px;">{{ row.summary }}</div>{% endif %}
+                    {% if row.diff_data_uri %}<img src="{{ row.diff_data_uri }}" alt="Changed pixels of {{ row.path }}" style="max-width: 320px; margin-top: 6px; border: 1px solid #e2e8f0;">{% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% if visual.more_pages %}<p style="color: #475569; font-size: 13px;">{{ visual.more_pages }} more page(s) are listed in the application.</p>{% endif %}
+    {% endif %}
+    {% endif %}
+
+    <p style="color: #475569; font-size: 13px; margin: 16px 0 0;">{{ visual.note }}</p>
+</div>
+{% endif %}
