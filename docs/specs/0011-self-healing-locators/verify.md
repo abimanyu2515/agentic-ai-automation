@@ -138,3 +138,41 @@ _Steps for the three follow-ups built after the store and route update: the heal
 ### Manual
 - [ ] Make the test case save fail during a stage 2 apply (for example, stop PostgreSQL right after the repair is generated). The test case keeps its old script, the heal shows as `Script suggestion` with a reason saying the script could not be saved, no rerun starts, and the failure goes on to bug reporting. → AC-21 (apply order), AC-15
 - [ ] With the JSON provider, break `backend/database/script_heal_store.json` (cut off its last characters), then open the Test Cases view and list script heals. The list route returns an error, the test case rows still load (with no script badges), and the file is unchanged afterwards. → AC-17, Value sourcing `latest_script_heal`
+
+## Summary email, weekly digest (amendments, 2026-11-30 and 2026-12-01)
+
+### Commands
+- [ ] `python -m pytest -q backend/tests/test_healing_report.py` passes. → AC-22, AC-22a, AC-23, AC-24
+- [ ] `python -m pytest -q backend/tests/test_self_healing.py -k summary` passes: a heal and rerun queue exactly one summary and send nothing until the weekly slot. → AC-22, AC-22a
+
+### Manual
+- [ ] Start a local mail catcher (for example `python -m aiosmtpd -n -l localhost:1025`). Set `HEAL_REPORT_EMAIL_ENABLED=true`, `SMTP_HOST=localhost`, `SMTP_PORT=1025`, `SMTP_USE_TLS=false`, and `SMTP_FROM=qa@example.test` in `.env`, then restart the backend. → AC-24
+- [ ] Set `HEAL_REPORT_DAY` to today and `HEAL_REPORT_TIME` to about 10 minutes from now, delete `backend/database/healing_digest_store.json` if it exists, and restart the backend. → AC-22a
+- [ ] As a user who is not the project owner, run a test case whose button label changed. No email is sent. The live log shows `Queued for the weekly healing summary`, and the store file holds one entry. Heal a second test case. → AC-22, AC-23
+- [ ] Run a test case that passes. Nothing is queued. → AC-22
+- [ ] After the set time (within 5 minutes), one digest reaches you and one reaches the owner. Each lists both runs, oldest first, with totals at the top, and the heal shows as `kept (rerun passed)`. The store file has no entries left. → AC-22a, AC-23
+- [ ] Stop the mail catcher, heal another run, and move the slot again. The failure is logged, the run stays in the store, and it goes out with the next week's digest. → AC-24
+
+## Manual healing only (2026-12-01, reverts the saved workspace and batch runs amendment)
+
+### Commands
+- [ ] `python -m pytest -q backend/tests/test_self_healing.py backend/tests/test_script_repair.py backend/tests/test_workflow_service_langgraph.py backend/tests/test_execution_service.py` passes. → AC-11
+
+### Manual
+- [ ] An approved test case with a script shows **Run with self healing** next to **Edit Script** on the Test Cases page. Clicking it opens the live run, and a broken locator is healed and rerun once. → AC-1 to AC-11
+- [ ] Break a stored element and run the test case from **Open in Workspace**. The run fails and is triaged, but nothing is healed or rerun, and the renamed button is added to the object repository as a new element.
+- [ ] Run the same test case in a batch. The batch stream ends with `Batch execution complete.` and shows no self healing lines.
+- [ ] A suggestion from the manual run can still be accepted or rejected in the object repository drawer, and a script fix can be accepted, rejected, or reverted on the test case card. → AC-12, AC-14
+
+## Live status indicator (2026-12-02)
+
+### Commands
+- [ ] `python -m pytest -q backend/tests/test_self_healing.py -k healing_status backend/tests/test_workflow_service_langgraph.py -k run_execution_and_stream` passes.
+
+### Manual
+- [ ] Click **Run with self healing** on a test case whose button label changed. The **Self healing** card goes `Waiting` → `Waiting for analysis` → `Running` (pulsing dot, current step) → `Healed`, lists the locator key with its new main locator, and shows **Open Object Repository**.
+- [ ] In the Object Repository, the **Healed by self healing** card counts the heal; clicking it opens the element with old and new locators.
+- [ ] Run a test case that fails for an environment reason (target unreachable). The card ends at `Skipped` and says the run was triaged as a Test Environment Issue.
+- [ ] Run a passing test case. The card ends at `Not needed`. Turn the project switch off: the card shows `Off` from the start.
+- [ ] Refresh the page mid run. The card rebuilds its state from the replayed stream.
+

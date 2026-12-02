@@ -264,7 +264,7 @@ def full(world, monkeypatch):
 
     world.started = []
 
-    def fake_single(self, project_id, test_case_id, background_tasks=None, workflow_service=None):
+    def fake_single(self, project_id, test_case_id, background_tasks=None, workflow_service=None, requested_by_user_id=None):
         world.started.append(("single", project_id, test_case_id))
         return uuid4()
 

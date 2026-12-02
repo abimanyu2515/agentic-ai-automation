@@ -387,6 +387,11 @@ def on_startup():
     import asyncio
     asyncio.create_task(jira_retry_worker())
 
+    # Self healing (spec 0011 amendment): one weekly digest email of every
+    # healed run, Friday evening by default (notifications.heal_report_schedule).
+    from backend.services.healing_report_service import healing_digest_worker
+    asyncio.create_task(healing_digest_worker())
+
 # Initialize application services
 project_service = ProjectService()
 workflow_service = WorkflowService()
@@ -2362,6 +2367,7 @@ def execute_test_case(
     try:
         execution_id = ExecutionService().start_test_case_run(
             project_id, test_case_id, background_tasks, workflow_service=workflow_service,
+            requested_by_user_id=user.id,
         )
     except ProjectConfigurationError as exc:
         # Spec 0001, AC-3: an unready project is refused before anything is queued.

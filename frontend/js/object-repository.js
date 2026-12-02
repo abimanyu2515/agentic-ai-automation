@@ -1,7 +1,7 @@
 // Object Repository view (spec 0004): pages, elements, locator editing, and scans.
 // Self healing (spec 0011): heal badges, the suggestion count, and the drawer Healing section.
 import { API } from './api.js?v=30';
-import { escapeHTML } from './components.js?v=10';
+import { escapeHTML } from './components.js?v=12';
 
 const STRATEGIES = ['role', 'label', 'placeholder', 'text', 'test_id', 'css', 'xpath'];
 const ELEMENT_TYPES = ['button', 'link', 'input', 'select', 'checkbox', 'radio', 'textarea', 'nav'];
@@ -43,6 +43,7 @@ const ICONS = {
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>',
   page: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8l-5-5zM14 3v5h5M12 11v6M9 14h6"/></svg>',
   alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 3.9L2.4 17.5A2 2 0 004.1 20.5h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg>',
+  heal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 21s-7-4.35-7-10a4 4 0 017-2.65A4 4 0 0119 11c0 5.65-7 10-7 10zM9 12h6M12 9v6"/></svg>',
   scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3M4 12h16"/></svg>'
 };
 
@@ -97,7 +98,7 @@ function healLocatorList(locators) {
   if (!locators || !locators.length) return '<p class="objrepo-heal-note">None</p>';
   return `<ol class="objrepo-locator-list">${locators.map((loc, index) => `
     <li>
-      <span class="objrepo-locator-rank">${index === 0 ? 'Main' : `Backup ${index}`}</span>
+      <span class="objrepo-locator-rank">${index === 0 ? 'Main' : `Option ${index}`}</span>
       <code class="objrepo-pw" title="${esc(locatorText(loc))}">${esc(playwrightCall(loc))}</code>
     </li>`).join('')}</ol>`;
 }
@@ -209,6 +210,8 @@ export class ObjectRepositoryView {
     this.actions = [];
     // Pending self healing suggestions for the project (spec 0011); null when they could not load.
     this.suggestions = [];
+    // Heals self healing applied and kept (status applied); null when they could not load.
+    this.appliedHeals = [];
   }
 
   // Permissions come from the backend for this project, so project roles apply.
@@ -255,6 +258,11 @@ export class ObjectRepositoryView {
           <span class="objrepo-action-icon">${ICONS.alert}</span>
           <span class="objrepo-action-title">Review elements that need attention</span>
           <span class="objrepo-action-text" id="objrepo-review-text">Checking element health...</span>
+        </button>
+        <button type="button" class="objrepo-action-card" id="objrepo-healed-btn">
+          <span class="objrepo-action-icon">${ICONS.heal}</span>
+          <span class="objrepo-action-title">Healed by self healing</span>
+          <span class="objrepo-action-text" id="objrepo-healed-text">Checking for healed locators...</span>
         </button>
       </div>
       ${canCreate ? `
@@ -317,6 +325,7 @@ export class ObjectRepositoryView {
     root.querySelector('#objrepo-page-cancel')?.addEventListener('click', () => this.togglePageForm(false));
     root.querySelector('#objrepo-page-form')?.addEventListener('submit', (e) => this.createPage(e));
     root.querySelector('#objrepo-review-btn').addEventListener('click', () => this.reviewAttention());
+    root.querySelector('#objrepo-healed-btn').addEventListener('click', () => this.showLatestHealed());
     root.querySelector('#objrepo-drawer-backdrop').addEventListener('click', () => this.closeDrawer());
     root.querySelector('#objrepo-page-search').addEventListener('input', (e) => {
       this.pageQuery = e.target.value;
@@ -352,12 +361,14 @@ export class ObjectRepositoryView {
     const list = this.root?.querySelector('#objrepo-page-list');
     if (!list) return;
     try {
-      const [data, suggestions] = await Promise.all([
+      const [data, suggestions, applied] = await Promise.all([
         API.getObjectPages(this.project.id),
-        API.getObjectHeals(this.project.id, 'suggested').catch(() => null)
+        API.getObjectHeals(this.project.id, 'suggested').catch(() => null),
+        API.getObjectHeals(this.project.id, 'applied').catch(() => null)
       ]);
       this.pages = data.pages || [];
       this.suggestions = Array.isArray(suggestions) ? suggestions : null;
+      this.appliedHeals = Array.isArray(applied) ? applied : null;
     } catch (err) {
       list.innerHTML = `<p class="objrepo-error" role="alert">Could not load pages: ${esc(err.message)}</p>`;
       return;
@@ -370,6 +381,7 @@ export class ObjectRepositoryView {
     window.dispatchEvent(new CustomEvent('chat:context-changed'));
     this.renderPageList();
     this.renderAttentionCard();
+    this.renderHealedCard();
     await this.loadElements();
   }
 
@@ -394,6 +406,40 @@ export class ObjectRepositoryView {
       : 'Every element is healthy or missing, and no self healing suggestion is waiting. Nothing to review right now.';
     if (this.suggestions === null) message += ' Self healing suggestions could not be counted.';
     text.textContent = message;
+  }
+
+  // Spec 0011: locators self healing replaced and kept. Without this card an
+  // applied heal only shows on its element row, on whichever page is open.
+  renderHealedCard() {
+    const text = this.root?.querySelector('#objrepo-healed-text');
+    const card = this.root?.querySelector('#objrepo-healed-btn');
+    if (!text || !card) return;
+    if (this.appliedHeals === null) {
+      card.disabled = true;
+      text.textContent = 'Healed locators could not be loaded.';
+      return;
+    }
+    const heals = this.appliedHeals.filter((heal) => this.pageForHeal(heal));
+    card.disabled = heals.length === 0;
+    if (!heals.length) {
+      text.textContent = 'No locator has been healed automatically yet.';
+      return;
+    }
+    const latest = heals[0];
+    const count = `${heals.length} element${heals.length === 1 ? '' : 's'} healed automatically`;
+    text.textContent = `${count}. Latest: ${latest.key}, ${formatRelative(latest.created_at)}. Opens it with old and new locators.`;
+  }
+
+  // Opens the newest healed element's page with its Healing section expanded.
+  showLatestHealed() {
+    const heal = (this.appliedHeals || []).find((item) => this.pageForHeal(item));
+    if (!heal) return;
+    const pageId = this.pageForHeal(heal).id;
+    const samePage = pageId === this.selectedPageId && !this.healthFilter;
+    this.openPage(pageId);
+    this.expandedElementIds.add(heal.element_id);
+    // openPage reloads only when the page or filter changed; redraw to show the expansion.
+    if (samePage) this.loadElements();
   }
 
   // The page of a heal, from its element key (page_name.element_name).
@@ -595,7 +641,7 @@ export class ObjectRepositoryView {
       target.innerHTML = `Locator detection: ${scoreChip(score)} <span class="objrepo-page-score-detail">The score appears after a test run uses this page's elements.</span>`;
       return;
     }
-    target.innerHTML = `Locator detection: ${scoreChip(score)} <span class="objrepo-page-score-detail">${esc(score.successes)} of ${esc(score.lookups)} lookups in test runs found the element (main or backup locator).</span>`;
+    target.innerHTML = `Locator detection: ${scoreChip(score)} <span class="objrepo-page-score-detail">${esc(score.successes)} of ${esc(score.lookups)} lookups in test runs found the element (main locator or an option).</span>`;
   }
 
   renderHealthChips() {
@@ -686,7 +732,7 @@ export class ObjectRepositoryView {
                 <td><span class="objrepo-badges">${healthBadge(element.health)}${healBadge(element.latest_heal)}</span></td>
                 <td class="objrepo-locator">
                   <code class="objrepo-pw" title="${esc(locatorText(element.locators[0]))}">${esc(playwrightCall(element.locators[0]))}</code>
-                  ${backups > 0 ? `<span class="objrepo-more">+${backups} backup${backups > 1 ? 's' : ''}</span>` : ''}
+                  ${backups > 0 ? `<span class="objrepo-more">+${backups} option${backups > 1 ? 's' : ''}</span>` : ''}
                 </td>
                 <td class="objrepo-last-used"><span title="${esc(formatDate(element.last_used_at))}">${esc(formatRelative(element.last_used_at))}</span></td>
                 ${hasActions ? `<td class="objrepo-row-actions">
@@ -701,7 +747,7 @@ export class ObjectRepositoryView {
                     <ol class="objrepo-locator-list">
                       ${element.locators.map((loc, index) => `
                         <li>
-                          <span class="objrepo-locator-rank">${index === 0 ? 'Main' : `Backup ${index}`}</span>
+                          <span class="objrepo-locator-rank">${index === 0 ? 'Main' : `Option ${index}`}</span>
                           <code class="objrepo-pw">${esc(playwrightCall(loc))}</code>
                         </li>`).join('')}
                     </ol>
@@ -968,7 +1014,7 @@ export class ObjectRepositoryView {
         <fieldset class="objrepo-locators">
           <legend>Locators <span class="objrepo-legend-note">tried in order, ${draft.locators.length} of ${MAX_LOCATORS}</span></legend>
           ${draft.locators.map((locator, index) => this.locatorRow(locator, index, draft.locators.length)).join('')}
-          <button type="button" class="btn btn-secondary objrepo-small objrepo-btn-icon" id="objrepo-add-locator" ${draft.locators.length >= MAX_LOCATORS ? 'disabled' : ''}>${ICONS.plus}<span>Add backup locator</span></button>
+          <button type="button" class="btn btn-secondary objrepo-small objrepo-btn-icon" id="objrepo-add-locator" ${draft.locators.length >= MAX_LOCATORS ? 'disabled' : ''}>${ICONS.plus}<span>Add locator option</span></button>
         </fieldset>
         <p class="objrepo-error" id="objrepo-element-error" role="alert"></p>
         <div class="form-actions">
@@ -1025,7 +1071,7 @@ export class ObjectRepositoryView {
     const options = locator.options || {};
     const showName = locator.strategy === 'role';
     const showExact = ['role', 'label', 'text'].includes(locator.strategy);
-    const label = index === 0 ? 'Main locator' : `Backup ${index}`;
+    const label = index === 0 ? 'Main locator' : `Option ${index}`;
     return `
       <div class="objrepo-locator-row${index === 0 ? ' is-main' : ''}" data-locator-row="${index}" role="group" aria-label="${label}">
         <div class="objrepo-locator-head">

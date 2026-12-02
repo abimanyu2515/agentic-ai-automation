@@ -391,7 +391,9 @@ class LocatorHealingService:
         if self._llm_service is None:
             from backend.services.llm import LLMService
 
-            self._llm_service = LLMService(role="analysis", agent="self_healing_agent")
+            # Both healing stages use the generation role (Gemini); script repair
+            # reaches it through PlaywrightAgent.
+            self._llm_service = LLMService(role="generation", agent="self_healing_agent")
         return self._llm_service
 
     # ----------------------------------------------------------- heal phase

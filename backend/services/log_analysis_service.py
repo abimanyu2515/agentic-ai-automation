@@ -33,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 PRODUCT_BUG = "Product Bug"
 ENVIRONMENT_ISSUE = "Test Environment Issue"
+# The fallback triage starts its summary with this when the LLM call fails.
+ANALYSIS_FAILED_PREFIX = "Analysis agent failed:"
 FLAKY_ISSUE = "Flaky Test / Automation Issue"
 FAILURE_CATEGORIES = (PRODUCT_BUG, ENVIRONMENT_ISSUE, FLAKY_ISSUE)
 
@@ -231,7 +233,7 @@ class LogAnalysisService:
     def _apply_fallback(result: ExecutionResult, evidence: LogEvidence, exc: Exception) -> None:
         failure_msg = result.error_message or "Unknown failure"
         result.failure_category = ENVIRONMENT_ISSUE
-        result.root_cause_summary = f"Analysis agent failed: {exc}. Execution error: {failure_msg}"
+        result.root_cause_summary = f"{ANALYSIS_FAILED_PREFIX} {exc}. Execution error: {failure_msg}"
         result.trace_analysis = evidence.error_details or failure_msg
         result.screenshot_findings = "Unknown"
         result.suggest_retry = True

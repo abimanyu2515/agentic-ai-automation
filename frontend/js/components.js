@@ -662,7 +662,7 @@ export const Components = {
                     ${tc.evaluation_status === 'approved' ? `
                       ${hasScript ? `
                         <button class="btn btn-secondary" style="padding: 6px 12px; font-size: 0.8rem;" onclick="window._testCaseActions.onViewScript('${tc.id}')">Edit Script</button>
-                        <button data-requires="Executions.create" class="btn btn-primary" style="padding: 6px 12px; font-size: 0.8rem;" title="Runs the stored script through the backend workflow: log analysis, self healing, one rerun, and bug drafting. Workspace runs skip self healing." onclick="window._testCaseActions.onRunWithHealing('${tc.id}', this)">Run with self healing</button>
+                        <button data-requires="Executions.create" class="btn btn-primary" style="padding: 6px 12px; font-size: 0.8rem;" title="Runs the stored script through the backend workflow: log analysis, self healing, one rerun, and bug drafting. Workspace and batch runs skip self healing." onclick="window._testCaseActions.onRunWithHealing('${tc.id}', this)">Run with self healing</button>
                       ` : `
                         <select id="framework-select-${tc.id}" class="form-control" style="width: 140px; padding: 4px 8px; font-size: 0.85rem; height: 32px; display: inline-block;">
                           <option value="playwright" selected>Playwright</option>

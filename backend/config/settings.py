@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CONFIG_DIR = Path(__file__).parent
@@ -255,6 +255,56 @@ class WebhookConfig(BaseModel):
     jira_secret: str = ""
 
 
+class SmtpConfig(BaseModel):
+    """Outgoing mail server. The password is read only from .env (SMTP_PASSWORD)."""
+    host: str = ""
+    port: int = Field(default=587, ge=1, le=65535)
+    username: str = ""
+    password: str = ""
+    from_address: str = ""
+    use_tls: bool = True
+    timeout_seconds: float = Field(default=15, gt=0)
+
+
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+class HealReportScheduleConfig(BaseModel):
+    """When the weekly self healing digest goes out. Friday 18:00 server local
+    time by default; `timezone` takes an IANA name such as "Asia/Kolkata"."""
+    day: str = "friday"
+    time: str = "18:00"
+    timezone: str = ""
+    check_interval_seconds: int = Field(default=300, ge=30)
+
+    @field_validator("day")
+    @classmethod
+    def _valid_day(cls, value: str) -> str:
+        day = value.strip().lower()
+        if day not in _WEEKDAYS:
+            raise ValueError(f"day must be one of {', '.join(_WEEKDAYS)}")
+        return day
+
+    @field_validator("time")
+    @classmethod
+    def _valid_time(cls, value: str) -> str:
+        hour, _, minute = value.strip().partition(":")
+        if not (hour.isdigit() and minute.isdigit() and 0 <= int(hour) < 24 and 0 <= int(minute) < 60):
+            raise ValueError("time must be HH:MM (24 hour)")
+        return f"{int(hour):02d}:{int(minute):02d}"
+
+    @property
+    def weekday(self) -> int:
+        return _WEEKDAYS.index(self.day)
+
+
+class NotificationConfig(BaseModel):
+    """Email notifications. The weekly self healing digest is off by default."""
+    heal_report_enabled: bool = False
+    heal_report_schedule: HealReportScheduleConfig = HealReportScheduleConfig()
+    smtp: SmtpConfig = SmtpConfig()
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_nested_delimiter="__", extra="ignore")
 
@@ -277,6 +327,7 @@ class Settings(BaseSettings):
     chat: ChatConfig = ChatConfig()
     token_usage: TokenUsageConfig = TokenUsageConfig()
     webhooks: WebhookConfig = WebhookConfig()
+    notifications: NotificationConfig = NotificationConfig()
     # Read only from .env (never override.yaml); filled from llm.* when unset.
     llm_roles: dict[str, LLMRoleConfig] = {}
 
@@ -387,6 +438,32 @@ class Settings(BaseSettings):
             "workspace_secret": (_env("WORKSPACE_WEBHOOK_SECRET") or "").strip(),
             "jira_secret": (_env("JIRA_WEBHOOK_SECRET") or "").strip(),
         }
+
+        # Email notifications (self healing summary report). The password is .env only.
+        notifications = raw.setdefault("notifications", {}) or {}
+        raw["notifications"] = notifications
+        smtp = notifications.setdefault("smtp", {}) or {}
+        notifications["smtp"] = smtp
+        heal_report_enabled = _env("HEAL_REPORT_EMAIL_ENABLED")
+        if heal_report_enabled is not None:
+            notifications["heal_report_enabled"] = _bool(heal_report_enabled)
+        schedule = notifications.setdefault("heal_report_schedule", {}) or {}
+        notifications["heal_report_schedule"] = schedule
+        for field, env_key in (
+            ("day", "HEAL_REPORT_DAY"), ("time", "HEAL_REPORT_TIME"), ("timezone", "HEAL_REPORT_TIMEZONE"),
+        ):
+            value = _env(env_key)
+            if value is not None:
+                schedule[field] = value.strip()
+        for field, env_key, cast in (
+            ("host", "SMTP_HOST", str), ("port", "SMTP_PORT", int), ("username", "SMTP_USERNAME", str),
+            ("from_address", "SMTP_FROM", str), ("use_tls", "SMTP_USE_TLS", _bool),
+            ("timeout_seconds", "SMTP_TIMEOUT_SECONDS", float),
+        ):
+            value = _env(env_key)
+            if value is not None:
+                smtp[field] = cast(value.strip())
+        smtp["password"] = _env("SMTP_PASSWORD") or ""
 
         return cls(**raw)
 

@@ -1,4 +1,4 @@
-import { showToast } from './components.js?v=10';
+import { showToast } from './components.js?v=12';
 
 const API_BASE = '/api/v1';
 const TEST_CASE_GENERATION_TIMEOUT_MS = 20 * 60 * 1000;

@@ -52,3 +52,9 @@ def main():
  
 if __name__ == "__main__":
     main()
+
+
+
+
+
+# INSERT INTO users (id, email, password_hash, full_name, role, is_active, created_at, updated_at) VALUES ( gen_random_uuid(), 'bmw250406@gmail.com', '$2a$12$hVf7pE89Ge68hAR0P3fjW.TCpOa4a0Ea.WPJ9lDgQ54xZcatYMDv6', 'Abimanyu','Superadmin', true, now(),now());

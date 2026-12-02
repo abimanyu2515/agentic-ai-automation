@@ -3,7 +3,7 @@
 // violations and as needs human review. Every control is a native element
 // (details and summary, buttons, links), so it works by keyboard.
 import { API } from './api.js?v=30';
-import { escapeHTML, showToast } from './components.js?v=10';
+import { escapeHTML, showToast } from './components.js?v=12';
 
 const esc = (value) => escapeHTML(value === null || value === undefined ? '' : String(value));
 

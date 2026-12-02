@@ -35,6 +35,9 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/object_repository_harvest.py` | Shared extractor loading, harvest parsing, redaction, and path normalization |
 | `backend/services/object_repository_matcher.py` | `ObjectKeyResolver`: matches a recorded selector to a stored element by DOM node during generation |
 | `backend/services/object_repository_scan.py` | In memory Scan now jobs |
+| `backend/services/email_service.py` | Outgoing email; the only `smtplib` importer (`SmtpEmailSender`, `EmailSender` protocol) |
+| `backend/services/healing_report_service.py` | Self healing summary: build, render, recipients (the user who ran it and the project owner), `queue` per healed run, and the weekly digest (`send_weekly_digest`, `healing_digest_worker`, Friday 18:00 by default); never raises |
+| `backend/services/healing_status.py` | `summarize_healing(state)`: the self healing outcome (running, healed, reverted, suggested, skipped with a reason, not needed, off) sent on the single test case execution stream for the live indicator |
 | `backend/services/knowledge_service.py` | Per project knowledge base upload and search (spec 0006) |
 | `backend/services/knowledge_indexer.py` | Background worker that indexes project knowledge into RAGFlow |
 | `backend/services/retrieval/` | Retriever interface, RAGFlow implementation, and test doubles |
@@ -60,6 +63,7 @@ Services contain backend business behavior that supports API routes and workflow
 * Stored scripts hold object repository keys only. Strip happens only in `project_service`'s test case script update; render happens in the `TestCase` response mapper, the workspace responses, and `ExecutionAgent`. Never save a rendered script.
 * Only `ExecutionService.finalize_execution` applies `[OBJREPO]` markers, and only `ExecutionService.apply_object_repository_harvest` ingests harvests. A harvest error must never change a run's result or fail a webhook.
 * Heals change locators only through `LocatorHealingService`, inside one `ObjectRepositoryStore.mutate`, and never touch a stored script. `locators_version` changes only on tester edits, heals, accepts, and reverts (spec 0011).
+* Self healing runs only on the backend run of one test case (`run_execution_and_stream`, started by **Run with self healing** or chat). Workspace and batch runs never heal; the automatic saved run path (spec 0011, AC-25 to AC-28) was reverted.
 * Self healing changes a stored script only through `ScriptRepairService`, and only after an automation issue RCA. A `Product Bug` RCA never changes a script. A saved repair holds keys only, and a script whose rerun fails is restored. Script heals live in their own store (`script_heal_store.py`), never inside the test case record, so a test case save can't drop them. `WorkflowService` takes the script fields from the store before its post run test case save (spec 0011 amendment).
 * The `orx` strategy mapping exists in three places that must agree: the injected block in `object_repository_script.py`, `playwright_locator` in `object_repository_matcher.py`, and the in page match table in `backend/playwrightt/lib/object-harvest.js`.
 * Get the retriever with `get_retriever()`. With RAG off it is a `NullRetriever`.

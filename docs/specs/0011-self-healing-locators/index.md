@@ -1,6 +1,6 @@
 # 0011. Heal broken object repository locators after a run, repair the script from the RCA, and rerun
 
-**Date**: 2026-11-25 (amended 2026-11-26: RCA driven script repair, AC-18 to AC-21, two stage verify in AC-10; updated 2026-11-26 to record the built script heal store and the `/testcases` route path)
+**Date**: 2026-11-25 (amended 2026-11-26: RCA driven script repair, AC-18 to AC-21, two stage verify in AC-10; updated 2026-11-26 to record the built script heal store and the `/testcases` route path; amended 2026-11-30: self healing summary email, AC-22 to AC-24; amended 2026-11-30: healing of saved workspace and batch runs, AC-25 to AC-28; amended 2026-12-01: the summary email becomes a weekly digest, AC-22 to AC-24)
 **Status**: In Progress
 
 ## Summary
@@ -15,6 +15,12 @@ A confident match is applied to the object repository right away, and the test c
 
 A script fix whose rerun fails is restored and kept as a suggestion. Any locator heal still waiting on that rerun becomes a suggestion too. A `Product Bug` or `Test Environment Issue` RCA never changes a script. When every result passed, nothing is processed. There are at most 2 reruns per graph run.
 
+**Amendment (2026-11-30): summary email.** When the self healing agent finishes a run in which it recorded at least one locator heal or script repair, it emails a summary report (AC-22 to AC-24) to the user who started the run and to the project owner. The report lists each test case's first and final result, and each heal and script fix with its outcome. The email is off by default and is sent through SMTP settings in `.env`.
+
+**Amendment (2026-12-01): weekly digest.** The summary is no longer emailed when a run finishes. Each healed run's summary is queued, and once a week (Friday 18:00 server local time by default) each recipient gets one digest email covering every run queued for them that week. One email per healed run was too noisy for busy projects.
+
+**Amendment (2026-11-30), reverted 2026-12-01: saved workspace and batch runs heal too.** This amendment made failed Execution Workspace and batch runs heal automatically after triage (AC-25 to AC-28), and removed the **Run with self healing** button. It was reverted: healing starts only manually, from **Run with self healing** on the Test Cases page or a chat run, so a tester chooses when a run may change locators and scripts. Workspace and batch runs never heal. AC-25 to AC-28 are withdrawn.
+
 ## Requirements
 
 **User stories**:
@@ -25,7 +31,7 @@ A script fix whose rerun fails is restored and kept as a suggestion. Any locator
 - As a tester, I want a script whose step or assertion broke for an automation reason (not a product bug) repaired from the failure analysis, so that one stale step doesn't fail every run.
 - As a tester, I want a script fix that doesn't pass on rerun restored and held as a suggestion, so that a failed repair never stays in the test case.
 
-**Scope note**: the graph EXECUTE path (`WorkflowService`, around `workflow_service.py:1092`) runs exactly one test case per invocation. Every rule below is written for that case. Where a rule mentions several test cases, it applies only to direct graph use (unit and graph tests). The batch and webhook paths don't heal in this slice.
+**Scope note**: the graph EXECUTE path (`WorkflowService`, around `workflow_service.py:1092`) runs exactly one test case per invocation. Every rule below is written for that case. Where a rule mentions several test cases, it applies only to direct graph use (unit and graph tests). Saved workspace and batch runs enter the same graph one test case at a time (AC-25 to AC-28).
 
 **Acceptance criteria**:
 - **AC-1 (trigger)**: `WorkflowService` sets the runtime field `state.healing_enabled` before it invokes the graph. It is true only when `object_repository.healing.enabled` is true and the project's `self_healing_enabled` is true.
@@ -197,6 +203,12 @@ A script fix whose rerun fails is restored and kept as a suggestion. Any locator
   - **Revert** (a failed stage 2 rerun, AC-10): restore `old_script` when the stored script still equals `new_script`. The heal becomes `suggested`. If a tester changed the script meanwhile, the script is left alone and a warning is logged.
   - **Accept a suggestion**: save `new_script` with the race check against `old_script`, and set `accepted`. Nothing is rerun.
   - An element has at most one `suggested` heal (AC-8), and a test case has at most one `suggested` script heal. A newer one rejects the older one with `reason = "replaced by a newer suggestion"`.
+- **AC-22 (summary trigger)**: `SelfHealingAgent` queues the summary once per run (`HealingReportService.queue`), on the first visit that ends with `heal_rerun_test_case_ids` empty, when healing is on and `heal_results` or `script_heal_results` is not empty. A run that healed nothing queues nothing. The outcome (`queued for the weekly summary (<n> recipient(s))`) is stored in `state.heal_report_status` and logged as `Self Healing Agent: summary report <outcome>`. Queued summaries live in `backend/database/healing_digest_store.json` (`backend/repository/healing_digest_repository.py`, JSON for every provider).
+- **AC-22a (weekly send)**: `healing_digest_worker`, started with the app, calls `HealingReportService.send_weekly_digest` every `check_interval_seconds` (300). When the latest scheduled slot (`notifications.heal_report_schedule`: `day` friday, `time` 18:00, `timezone` empty for server local time or an IANA name) is later than the stored `last_sent_slot`, each recipient gets one email holding every run queued for them at or before that slot, oldest first. Delivered recipients are removed from each queued run, and a run is dropped once no recipient is left. A failed recipient keeps their runs for next week. A slot missed while the server was down is sent on the first check after it is back. The first check on a new store only records the current slot and sends nothing. Runs queued after the slot wait for the next week.
+- **AC-23 (recipients and contents)**: the recipients are the user who started the run (`requested_by_user_id`, from the execute route or the chat run action) and `project.owner_id`, resolved when the run is queued. Each is resolved to an active `users.email`, and duplicates are removed ignoring case. The digest subject is `[Self Healing] Weekly summary, week ending <dd Mon yyyy>: <n> healed run(s), <h> heal(s) and <f> script fix(es) kept`. The body opens with totals for the week, then for each run (with the time it was healed) lists each test case's first and final status and run count, each locator heal (key, outcome, method, confidence, old and new main locator), and each script fix (test case, outcome, RCA category, root cause). It holds no scripts, credentials, or passwords.
+- **AC-24 (config and failure)**: runs are queued and the digest is sent only when `notifications.heal_report_enabled` (`HEAL_REPORT_EMAIL_ENABLED`) is on and `SMTP_HOST` and `SMTP_FROM` are set. While mail is off at send time, nothing is sent and queued runs stay queued. `HEAL_REPORT_DAY`, `HEAL_REPORT_TIME`, and `HEAL_REPORT_TIMEZONE` override the schedule. `SMTP_PASSWORD` is read from `.env` only. A queue, lookup, or mail error is logged and recorded as `failed (<error type>)`, and it never changes the run, stops the worker, or raises (AC-15).
+
+**Saved workspace and batch runs (amendment 2026-11-30)**: withdrawn 2026-12-01 with the amendment (AC-25 to AC-28). `SavedRunHealingService`, `WorkflowOperation.HEAL_SAVED_RUN`, and `object_repository.healing.saved_runs` are removed. `persist_graph_execution` stays as the backend run's save step.
 
 ## Decision
 
@@ -364,7 +376,7 @@ all passed, or no target and no trigger → bug_reporting_agent (nothing process
 - `object_repository.healing.auto_apply_threshold: 0.85`
 - `object_repository.healing.suggest_threshold: 0.5`
 - `object_repository.healing.min_margin: 0.15`
-- `object_repository.healing.llm_enabled: true` (uses the `analysis` LLM role, `agent="self_healing_agent"`)
+- `object_repository.healing.llm_enabled: true` (uses the `generation` LLM role, `agent="self_healing_agent"`, the same role as script repair; changed from `analysis` on 2026-12-02)
 - `object_repository.healing.max_attempts_per_run: 1`
 - `object_repository.healing.max_candidates_for_llm: 5`
 - `object_repository.healing.script_repair.enabled: true` (amendment)
@@ -509,14 +521,30 @@ Ordered as Tracer Bullet: a thin end to end heal first (one deterministic heal f
 
 **Neutral**:
 - One additive migration with nullable or defaulted columns, so rollback is a downgrade.
-- The batch and webhook execution paths (`ExecutionService.finalize_execution`) don't heal in this slice.
+- Healing starts only from the backend run of one test case (**Run with self healing** or chat). Workspace and batch runs never heal; the automatic path (AC-25 to AC-28) was reverted on 2026-12-01.
 - An applied heal leaves `needs_review` until the rerun's markers set `healthy`. The `Healed` badge comes from the heal row, so it stays visible.
+
+## Live status indicator (2026-12-02 amendment)
+
+The live view of a single test case run shows a **Self healing** card. It reads the `Self Healing` events of `GET /api/v1/projects/{id}/testcases/{tc}/execution-stream`, which now carry an optional `healing` object built by `backend/services/healing_status.py` (`summarize_healing`):
+
+| `outcome` | Meaning |
+|---|---|
+| `running` | A heal, script repair, verify, or rerun is in progress (`phase` names which) |
+| `healed` | A change was kept because its rerun passed |
+| `reverted` | A change was applied, the rerun failed, and it went back as a suggestion |
+| `suggested` | A fix was found but not applied; it waits for review |
+| `skipped` | The run failed, but nothing could be healed. `message` says why, for example a `Test Environment Issue` or `Product Bug` triage, low RCA confidence, or a data driven test case |
+| `not_needed` | The run passed |
+| `off` | Healing is off globally or for the project |
+
+The final outcome is sent once, when bug reporting starts (or at the end of a run with no bug reporting), and again on the `Completed` event. It lists the changed locator keys and scripts and links to the Object Repository and Test Cases views. The Object Repository has a **Healed by self healing** card that counts `applied` heals and opens the newest one's element with its Healing section expanded. A run that self healing changed shows a **Self Healing** stage in the execution detail.
 
 ## Follow-up
 
 - [ ] Add aria snapshot evidence (suggest only: role and name candidates can't reach the auto apply bar and have no fingerprint).
 - [ ] Add live inspect evidence. It needs the run's saved login session, because the scan inspector never logs in and would see the login page.
-- [ ] Heal on the batch and webhook paths, possibly suggest only with no rerun.
+- [ ] Heal on the batch and webhook paths (built 2026-11-30 as AC-25 to AC-28, reverted 2026-12-01; healing stays manual for now).
 - [ ] Merge a healed element with a duplicate element that already holds the candidate's fingerprint, instead of excluding that candidate.
 - [ ] Tune the score weights and thresholds from the accepted and rejected heal history.
 - [ ] Consider a time cap on heal and rerun per execution.
@@ -524,7 +552,8 @@ Ordered as Tracer Bullet: a thin end to end heal first (one deterministic heal f
 - [ ] Selenium scripts.
 - [ ] Decide whether to delete the unused `LocatorResolver` (still open from spec 0004).
 - [ ] Script repair for data driven templates (`test_data_sets`).
-- [ ] Script repair and locator heals on the batch and webhook paths, and an option to rerun the whole suite after healing.
+- [ ] Script repair and locator heals on the batch and webhook paths (reverted 2026-12-01 with AC-25 to AC-28).
+- [ ] An option to rerun the whole suite after healing.
 - [ ] Tune `min_rca_confidence` from the accepted and rejected script heal history.
 - [ ] Hide or clean up script heals whose test case is soft deleted (both backends), so the list route stops showing heals no one can decide.
 - [x] Write the heal record before the script on apply (for example as `applied`, then mark it `suggested` if the script save fails), so a crash between the two never leaves a script change with no record.

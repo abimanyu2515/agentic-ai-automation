@@ -268,6 +268,57 @@ def test_renamed_element_heals_reruns_once_and_passes_after_heal(repo, project, 
     assert first.trace_path == str(heal_dir / "test-results" / "trace.zip")
 
 
+def test_a_finished_heal_queues_one_summary_for_the_weekly_digest(repo, project, objrepo, artifacts):
+    from datetime import datetime, timedelta, timezone
+
+    from backend.config.settings import NotificationConfig, SmtpConfig
+    from backend.repository.healing_digest_repository import InMemoryHealingDigestStore
+    from backend.services.healing_report_service import HealingReportService
+
+    _seed(objrepo, project.id)
+    requirement, case = _test_case(repo, project)
+    sent, asked = [], []
+    store = InMemoryHealingDigestStore()
+    report_service = HealingReportService(
+        project_repo=repo,
+        sender=SimpleNamespace(send=lambda to, subject, text, html=None: sent.append((to, subject, text))),
+        recipient_resolver=lambda ids: asked.append(list(ids)) or ["tester@x.test", "owner@x.test"],
+        config=NotificationConfig(heal_report_enabled=True, smtp=SmtpConfig(host="smtp.test", from_address="qa@x.test")),
+        digest_store=store,
+    )
+    graph = build_graph(
+        execution_agent=ExecutionAgent(runner=RenderAwareRunner(artifacts, [RENAMED]), project_id=project.id, repo=repo),
+        execution_analysis_agent=Triage(),
+        bug_reporting_agent=BugReportingAgent(bug_report_service=SimpleNamespace(
+            draft_from_execution=lambda *a, **k: None, draft_from_accessibility=lambda *a, **k: [],
+        )),
+        report_agent=QuietReportAgent(),
+        self_healing_agent=SelfHealingAgent(
+            project_id=project.id, repo=repo, healing_service=_healing(objrepo, artifacts), report_service=report_service,
+        ),
+    )
+    runner_id = uuid4()
+    state = WorkflowState(
+        project_id=project.id, requirement=requirement, generated_test_cases=[case],
+        healing_enabled=True, requested_by_user_id=runner_id,
+    )
+    final = _invoke(graph, state)
+
+    # Heal visit schedules the rerun, verify visit finishes and queues once. No mail yet.
+    assert sent == [] and final.heal_report_status == "queued for the weekly summary (2 recipient(s))"
+    assert asked == [[runner_id]]  # the JSON test project has no owner
+    assert len(store.entries) == 1
+
+    # The weekly slot passes: each recipient gets one digest.
+    store.last_sent_slot = datetime.now(timezone.utc) - timedelta(days=8)
+    assert report_service.send_weekly_digest(datetime.now(timezone.utc) + timedelta(days=7)) == "sent to 2 recipient(s)"
+    assert [to for to, _, _ in sent] == [["tester@x.test"], ["owner@x.test"]]
+    to, subject, text = sent[0]
+    assert subject.startswith("[Self Healing] Weekly summary, week ending ")
+    assert "Login works: failed -> passed (2 run(s))" in text
+    assert f"{KEY}: kept (rerun passed)" in text
+
+
 def test_healing_off_goes_straight_to_bug_reporting(repo, project, objrepo, artifacts):
     _seed(objrepo, project.id)
     requirement, case = _test_case(repo, project)
@@ -783,3 +834,65 @@ def test_heal_api_routes_permissions_and_latest_heal(sign_in, repo, project, obj
     admin = sign_in("Admin", projects=[other.id]).headers
     other_base = f"/api/v1/projects/{other.id}/object-repository"
     assert client.post(f"{other_base}/heals/{suggestion.id}/accept", headers=admin).status_code == 404
+
+
+# ------------------------------------------------------------------ live status (indicator)
+
+def _status_state(category=None, status=ExecutionStatus.FAILED, enabled=True, confidence=0.9):
+    case = TestCase(scenario_id=uuid4(), title="t", description="d", steps=["s"], expected_result="e", playwright_script=SCRIPT)
+    result = ExecutionResult(test_case_id=case.id, status=status, failure_category=category, confidence=confidence)
+    return WorkflowState(generated_test_cases=[case], execution_results=[result], healing_enabled=enabled)
+
+
+def test_healing_status_explains_why_it_was_skipped():
+    from backend.services.healing_status import summarize_healing
+
+    env = summarize_healing(_status_state("Test Environment Issue"))
+    assert env["outcome"] == "skipped" and "Test Environment Issue" in env["message"]
+    bug = summarize_healing(_status_state("Product Bug"))
+    assert bug["outcome"] == "skipped" and "Product Bug" in bug["message"]
+    low = summarize_healing(_status_state("Flaky Test / Automation Issue", confidence=0.2))
+    assert low["outcome"] == "skipped" and "confidence" in low["message"]
+    assert summarize_healing(_status_state(status=ExecutionStatus.PASSED))["outcome"] == "not_needed"
+    assert summarize_healing(_status_state("Product Bug", enabled=False))["outcome"] == "off"
+
+
+def test_healing_status_reports_kept_and_reverted_changes():
+    from backend.services.healing_status import summarize_healing
+
+    state = _status_state("Flaky Test / Automation Issue")
+    state.heal_results = [{"heal_id": "h1", "key": KEY, "status": "applied", "verified": "passed", "new_main_locator": "x"}]
+    kept = summarize_healing(state)
+    assert kept["outcome"] == "healed" and "Object Repository" in kept["message"]
+    assert kept["locator_heals"][0]["key"] == KEY
+
+    state.heal_results = []
+    state.script_heal_results = [{"script_heal_id": "s1", "test_case_id": "t", "status": "applied", "verified": "failed"}]
+    reverted = summarize_healing(state)
+    assert reverted["outcome"] == "reverted" and "Test Cases view" in reverted["message"]
+
+    state.script_heal_results = [{"script_heal_id": "s1", "test_case_id": "t", "status": "suggested", "verified": None}]
+    assert summarize_healing(state)["outcome"] == "suggested"
+
+
+def test_healing_status_after_a_real_heal_names_the_locator(repo, project, objrepo, artifacts):
+    from backend.services.healing_status import summarize_healing
+
+    _seed(objrepo, project.id)
+    requirement, case = _test_case(repo, project)
+    state = WorkflowState(project_id=project.id, requirement=requirement, generated_test_cases=[case], healing_enabled=True)
+    final = _invoke(_graph(objrepo, project, RenderAwareRunner(artifacts, [RENAMED, CANCEL]), _healing(objrepo, artifacts), []), state)
+
+    summary = summarize_healing(final)
+    assert summary["outcome"] == "healed"
+    assert [h["key"] for h in summary["locator_heals"]] == [KEY]
+    assert summary["locator_heals"][0]["verified"] == "passed"
+
+
+def test_healing_status_says_when_the_failure_analysis_itself_failed():
+    from backend.services.healing_status import summarize_healing
+
+    state = _status_state("Test Environment Issue", confidence=0.0)
+    state.execution_results[0].root_cause_summary = "Analysis agent failed: 403 Forbidden. Execution error: x"
+    summary = summarize_healing(state)
+    assert summary["outcome"] == "skipped" and "could not run" in summary["message"]
