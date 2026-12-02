@@ -4282,6 +4282,7 @@ class App {
       const statusText = passedCount === execs.length ? 'passed' : 'failed';
       optionsList.push({
         value: `batch:${batchId}`,
+        ts: latestDate.getTime(),
         label: `📦 Batch Run: ${latestDate.toLocaleString()} (${execs.length} Cases - ${passedCount} Passed) - Status: ${statusText}`
       });
     });
@@ -4292,9 +4293,13 @@ class App {
       const tcTitle = this.testCases?.find(t => t.id === ex.test_case_id)?.title || 'Test Case';
       optionsList.push({
         value: ex.id,
+        ts: new Date(ex.executed_at).getTime() || 0,
         label: `${date} - Case: ${tcTitle} - Status: ${ex.status}`
       });
     });
+
+    // Newest run first, across batch and individual runs.
+    optionsList.sort((a, b) => (b.ts || 0) - (a.ts || 0));
 
     const optionsHtml = optionsList.map(opt => `<option value="${opt.value}">${escapeHTML(opt.label)}</option>`).join('');
 
