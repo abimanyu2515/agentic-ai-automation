@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Agentic AI Automation</title>
-  <link rel="stylesheet" href="/css/styles.css?v=10">
+  <link rel="stylesheet" href="/css/styles.css?v=11">
   <link rel="stylesheet" href="/css/token-utilization.css">
   <!-- Chart.js (dashboard and Token Utilization) and the chat assistant's Markdown
        rendering (spec 0005): pinned versions, the Markdown sanitized before use.
@@ -649,6 +649,11 @@
           <h1>Executions History</h1>
         </div>
         <p class="page-description">Chronological log of test automation executions, statuses, timing parameters, and test replays.</p>
+        <section id="healing-runs-section" class="section-card" aria-labelledby="healing-runs-title" style="margin-bottom: 24px;">
+          <h2 id="healing-runs-title">Self healing runs</h2>
+          <p class="heal-indicator-text" style="margin-bottom: 16px;">Runs started with <strong>Run with self healing</strong>. Open a running one to follow it live, or a finished one to see what was healed.</p>
+          <div id="healing-runs-list"></div>
+        </section>
         <div id="executions-list-container">
           <!-- Table loaded dynamically -->
         </div>
@@ -1589,7 +1594,7 @@
     </div>
   </div>
 
-  <script type="module" src="/js/app.js?v=46"></script>
+  <script type="module" src="/js/app.js?v=48"></script>
   <script>
     document.getElementById('login-form').addEventListener('submit', async function(e) {
       e.preventDefault();

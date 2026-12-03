@@ -15,6 +15,9 @@ This workspace is a Next.js application and a local Playwright test runner used 
 | `backend/playwrightt/components/` | Execution results and artifact presentation |
 | `backend/playwrightt/lib/object-harvest.js` | Shared element extractor used by reconnaissance, the engine, and the Python runner |
 | `backend/playwrightt/lib/object-harvest-session.ts` | Harvest timing during a run: settle rule, once per path, deadline, redaction |
+| `backend/playwrightt/lib/a11y-scan-session.ts` / `a11y-standalone-scan.ts` | Accessibility scans after a run, and standalone scans (spec 0011) |
+| `backend/playwrightt/lib/visual-capture.ts` / `visual-standalone-scan.ts` | Visual regression screenshots after a run, and standalone checks (spec 0013) |
+| `backend/playwrightt/lib/backend-auth.ts` | Webhook secret header for calls to FastAPI. Server side only: never import it from a client component |
 | `backend/services/playwright_runner.py` | Python side that creates and invokes generated Playwright tests |
 
 ## Commands
@@ -28,9 +31,6 @@ pnpm dev
 
 # Build the workspace
 pnpm build
-
-# Run the workspace linter
-pnpm lint
 ```
 
 ## Conventions

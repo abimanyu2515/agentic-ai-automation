@@ -26,6 +26,31 @@ HEALED = "healed"            # a change was kept: its rerun passed
 SUGGESTED = "suggested"      # changes wait in review, nothing kept automatically
 REVERTED = "reverted"        # changes were tried, the rerun failed, they went back as suggestions
 
+# How far a run is at each stage, in percent, for the live progress bar. The stages
+# are the ones of the saved `HealingRun`, plus the two that close a run.
+STAGE_PROGRESS = {
+    "queued": 5,
+    "running_test": 15,
+    "analyzing": 40,
+    "heal_locators": 55,
+    "repair_script": 60,
+    "rerun": 70,
+    "verify_locators": 85,
+    "verify_script": 85,
+    "reporting": 90,
+    "completed": 100,
+}
+
+
+def count_results(state: WorkflowState) -> dict:
+    """Passed, failed and skipped tests by their latest result, so a passing rerun replaces the failure."""
+    statuses = [_status(result) for result in state.latest_results()]
+    return {
+        "passed_count": statuses.count("passed"),
+        "failed_count": sum(status in _FAILED for status in statuses),
+        "skipped_count": statuses.count("skipped"),
+    }
+
 
 def _status(result) -> str:
     return str(getattr(result.status, "value", result.status) or "").lower()

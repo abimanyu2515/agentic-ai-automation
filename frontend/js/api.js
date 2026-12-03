@@ -685,6 +685,15 @@ export const API = {
     return request(`/projects/${projectId}/executions`);
   },
 
+  // Spec 0011: saved self healing runs, running ones first. The run id is the execution id.
+  async getHealingRuns(projectId) {
+    return request(`/projects/${projectId}/healing-runs`);
+  },
+
+  async getHealingRun(projectId, executionId) {
+    return request(`/projects/${projectId}/healing-runs/${executionId}`);
+  },
+
   async getExecutionDetail(projectId, executionId) {
     return request(`/projects/${projectId}/executions/${executionId}`);
   },

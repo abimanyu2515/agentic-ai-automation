@@ -3771,6 +3771,22 @@ body.light-theme .a11y-scan-error {
 .heal-indicator[data-state="reverted"] .heal-indicator-dot { background: var(--color-warning); }
 .heal-indicator[data-state="skipped"] .heal-indicator-dot { background: var(--text-secondary); }
 
+.heal-indicator[data-state="interrupted"] { border-left-color: var(--color-warning); }
+.heal-indicator[data-state="interrupted"] .heal-indicator-dot { background: var(--color-warning); }
+
+/* Healing status in the Self healing runs table. */
+.heal-run-state {
+  display: inline-block; font-size: 0.75rem; font-weight: 600; white-space: nowrap;
+  padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border-color);
+  background: var(--bg-tertiary); color: var(--text-secondary);
+}
+.heal-run-state[data-state="running"] { border-color: var(--accent-primary); color: var(--accent-primary); }
+.heal-run-state[data-state="healed"] { border-color: var(--color-success); color: var(--color-success); }
+.heal-run-state[data-state="suggested"],
+.heal-run-state[data-state="reverted"],
+.heal-run-state[data-state="interrupted"] { border-color: var(--color-warning); color: var(--color-warning); }
+#healing-runs-list [data-heal-runs-toggle] { margin-top: 12px; }
+
 @keyframes heal-indicator-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.35; transform: scale(0.75); }

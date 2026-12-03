@@ -2,7 +2,7 @@
 
 ## Overview
 
-You are in the workflow agent area when you change how requirements become scenarios, test cases, scripts, results, or reports. This area owns the 18 agents in `backend/agents/` and their prompts in `backend/prompts/agents/`. You may start with `backend/graph/workflow.py` to see the order, then open the one agent you need.
+You are in the workflow agent area when you change how requirements become scenarios, test cases, scripts, results, or reports. This area owns the 22 agents in `backend/agents/` and their prompts in `backend/prompts/agents/`. You may start with `backend/graph/workflow.py` to see the order, then open the one agent you need.
 
 ## Key files
 
@@ -19,6 +19,9 @@ You are in the workflow agent area when you change how requirements become scena
 | `backend/agents/execution_agent.py` | Browser run and result capture |
 | `backend/agents/execution_analysis_agent.py` | Log analyser: triages every failed result through `LogAnalysisService` |
 | `backend/agents/bug_reporting_agent.py` | Bug report drafts for Product Bug failures (logic in `BugReportService`) |
+| `backend/agents/accessibility_agent.py` | One accessibility report per run (logic in `AccessibilityService`); never raises or changes a run's result |
+| `backend/agents/visual_regression_agent.py` | One visual regression report per run (logic in `VisualRegressionService`); never raises or changes a run's result |
+| `backend/agents/knowledge_retrieval_agent.py` | Searches and grades project knowledge before an LLM agent runs (spec 0006); any problem ends as `skipped`, never a failed workflow |
 | `backend/agents/report_agent.py` | Execution reports in JSON and JUnit form |
 | `backend/agents/self_healing_agent.py` | Verifies locator heals, repairs automation issue scripts, reruns failed test cases, and queues the summary for the weekly digest email when it finishes. Runs only on the backend run of one test case (**Run with self healing** or chat), never on workspace or batch runs |
 | `backend/agents/test_data_agent.py` | Row by row test data for each test case |
