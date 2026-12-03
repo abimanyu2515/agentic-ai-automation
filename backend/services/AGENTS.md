@@ -44,6 +44,9 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/visual_regression_service.py` | Visual regression (spec 0013): baselines, diffs, review, live gate, guarded image reads |
 | `backend/services/visual_diff.py` | Pure pixel diff and triage crops (Pillow and numpy) |
 | `backend/services/visual_scan_service.py` | Standalone visual checks, mirroring `AccessibilityScanService` |
+| `backend/services/accessibility_service.py` | Turns raw axe results into a stored accessibility report and release gate (spec 0011); `process` never raises |
+| `backend/services/accessibility_scan_service.py` | Standalone accessibility scans: same origin paths, one active scan per project, login only on safe test environments |
+| `backend/services/redaction.py` | Secret redaction shared by bug reports and accessibility reports |
 
 ## Conventions
 

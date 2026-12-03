@@ -18,6 +18,7 @@ This area provides the common persistence interface and its JSON and PostgreSQL 
 | `backend/repository/healing_digest_repository.py` | Weekly self healing digest queue and last sent slot (`backend/database/healing_digest_store.json`, JSON for every provider) |
 | `backend/repository/bug_report_repository.py` / `postgres_bug_report_repository.py` | Bug reports (`backend/database/bug_report_store.json` or the `bug_reports` table) |
 | `backend/repository/visual_repository.py` / `postgres_visual_repository.py` | Visual reports and baselines (`backend/database/visual_store.json` or the `visual_reports` and `visual_baselines` tables); images live on disk |
+| `backend/repository/accessibility_repository.py` / `postgres_accessibility_repository.py` | Accessibility reports, JSON (`backend/database/accessibility_report_store.json`) and SQL |
 
 ## Conventions
 
