@@ -19,6 +19,7 @@ The frontend is a vanilla HTML, CSS, and JavaScript single page application serv
 | `frontend/js/bug-reports.js` | Bugs view: review, edit, and submit bug report drafts to Jira |
 | `frontend/js/accessibility.js` / `frontend/js/visual.js` | Accessibility and visual regression sections of execution details, and their scan panels on the project page |
 | `frontend/js/sidebar-toggle.js` | Sidebar open/close button, Ctrl+B shortcut, and the collapsed state hint in `localStorage` |
+| `frontend/js/healing-runs.js` | Self healing runs section of the Execution Workspace page, and the healing card of the live and finished run views |
 | `frontend/css/styles.css` | Global layout, themes, forms, tables, and dashboard styling |
 
 ## Conventions

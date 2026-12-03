@@ -540,6 +540,18 @@ The live view of a single test case run shows a **Self healing** card. It reads 
 
 The final outcome is sent once, when bug reporting starts (or at the end of a run with no bug reporting), and again on the `Completed` event. It lists the changed locator keys and scripts and links to the Object Repository and Test Cases views. The Object Repository has a **Healed by self healing** card that counts `applied` heals and opens the newest one's element with its Healing section expanded. A run that self healing changed shows a **Self Healing** stage in the execution detail.
 
+Every event of that stream also carries `stage`, `progress` (percent, from `STAGE_PROGRESS`, never going down), `passed_count`, `failed_count`, and `skipped_count`. They drive the **Self healing progress** bar and the counters below it. The counts use the latest result of the test case, so a rerun that passes moves it from failed to passed. An `error` result counts as failed.
+
+## Saved healing runs (2026-12-03 amendment)
+
+The live indicator alone was lost when the tester left the page, and its outcome was never saved. Every backend run of one test case (**Run with self healing** or chat) now has a saved `HealingRun`, whose id is the execution id.
+
+- **Written** by `HealingRunService`: created in `ExecutionService.start_test_case_run` before the run is queued, updated when the stage changes, and finished with the `summarize_healing` payload just before the `Completed` event. These writes never raise.
+- **Status**: `running`, `finished`, or `interrupted`. At startup, every run the last process left `running` becomes `interrupted`.
+- **Stored** in `backend/database/healing_run_store.json` or the `healing_runs` table (migration `b6d1e8f3a274`). Each project keeps its newest 200 ended runs. Deleting an execution deletes its healing run.
+- **UI**: the Execution Workspace page has a **Self healing runs** section, running runs first. It refreshes every 5 seconds while a run is going. Each row opens `#/execution/<execution id>`: the live view for a running run, or the saved healing card above the execution details for an ended one.
+- The saved outcome is the one at the end of the run. Accepting or rejecting a suggestion later does not change it. Runs from before this amendment are not listed.
+
 ## Follow-up
 
 - [ ] Add aria snapshot evidence (suggest only: role and name candidates can't reach the auto apply bar and have no fingerprint).

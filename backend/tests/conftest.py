@@ -319,6 +319,18 @@ def offline_accessibility_reports():
 
 
 @pytest.fixture(autouse=True)
+def offline_healing_runs():
+    """Every test gets an empty in memory healing run store (spec 0011), so runs
+    started in tests never show up in the dev Execution Workspace. Yields the store."""
+    from backend.repository.healing_run_store import InMemoryHealingRunStore, set_healing_run_store
+
+    store = InMemoryHealingRunStore()
+    set_healing_run_store(store)
+    yield store
+    set_healing_run_store(None)
+
+
+@pytest.fixture(autouse=True)
 def offline_visual_store(tmp_path):
     """Every test gets an empty in memory visual regression store (spec 0013) and
     an image folder under tmp_path, so no test writes baselines to the dev

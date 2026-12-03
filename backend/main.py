@@ -150,6 +150,9 @@ from backend.services.object_repository_scan import ObjectRepositoryScanService
 from backend.models.object_repository import HEAL_STATUSES
 from backend.services.object_repository_healing import LocatorHealingService
 from backend.services.script_repair_service import ScriptRepairService
+from backend.services.healing_run_service import HealingRunService
+from backend.repository.healing_run_store import HealingRunStoreCorrupt
+from backend.schemas.healing_run_dto import HealingRunResponse
 from backend.models.script_heal import SCRIPT_HEAL_STATUSES
 from backend.services.knowledge_service import (
     KnowledgeService,
@@ -392,6 +395,11 @@ def on_startup():
         VisualScanService().expire_stale()
     except Exception:
         logging.getLogger(__name__).exception("Closing stale visual checks failed")
+    # Self healing (spec 0011): runs the last process left running can't finish.
+    try:
+        healing_run_service.interrupt_running()
+    except Exception:
+        logging.getLogger(__name__).exception("Closing interrupted healing runs failed")
 
     # Knowledge base (spec 0006): the one time old document migration, the
     # indexer worker, and the sweep of documents a restart left behind.
@@ -431,6 +439,7 @@ knowledge_service = KnowledgeService()
 object_repository_scan_service = ObjectRepositoryScanService(object_repository_service)
 locator_healing_service = LocatorHealingService()
 script_repair_service = ScriptRepairService()
+healing_run_service = HealingRunService()
 
 
 def _script_heal_response(heal) -> ScriptHealResponse:
@@ -1983,6 +1992,7 @@ def delete_failed_executions(
         and not repo.is_execution_deleted(project_id, ex.id)
     ]
     count = project_service.delete_failed_executions(project_id)
+    healing_run_service.delete_runs(project_id, [ex.id for ex in failed])
     for ex in failed:
         queue_knowledge_source(project_id, "execution_failure", ex.id, remove=True)
     # Bug keys of the deleted rows, captured in the same pass (AC-14a).
@@ -2007,6 +2017,7 @@ def delete_execution(
     success = project_service.delete_execution(execution_id)
     if not success:
         raise HTTPException(status_code=404, detail="Execution not found")
+    healing_run_service.delete_runs(project_id, [execution_id])
     queue_knowledge_source(project_id, "execution_failure", execution_id, remove=True)
     queue_defect_keys(project_id, [getattr(existing, "jira_bug_id", None)])
     return {"detail": "Execution deleted successfully"}
@@ -2515,6 +2526,39 @@ def get_batch_stream(project_id: UUID, batch_id: str):
             await asyncio.sleep(0.4)
     return StreamingResponse(batch_event_generator(), media_type="text/event-stream")
 
+
+
+# Saved healing runs (spec 0011): running and finished runs started with self healing.
+
+def _healing_run_response(run) -> HealingRunResponse:
+    return HealingRunResponse(**run.model_dump(exclude={"project_id", "requested_by_user_id"}))
+
+
+@app.get("/api/v1/projects/{project_id}/healing-runs", response_model=list[HealingRunResponse])
+def list_healing_runs(
+    project_id: UUID,
+    limit: int = Query(50, ge=1, le=200),
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+):
+    try:
+        return [_healing_run_response(run) for run in healing_run_service.list_runs(project_id, limit)]
+    except HealingRunStoreCorrupt as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/projects/{project_id}/healing-runs/{execution_id}", response_model=HealingRunResponse)
+def get_healing_run(
+    project_id: UUID,
+    execution_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+):
+    try:
+        run = healing_run_service.get_run(project_id, execution_id)
+    except HealingRunStoreCorrupt as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    if run is None:
+        raise HTTPException(status_code=404, detail="Healing run not found")
+    return _healing_run_response(run)
 
 
 @app.get("/api/v1/projects/{project_id}/executions", response_model=list[ExecutionResult])

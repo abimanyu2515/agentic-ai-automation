@@ -678,6 +678,17 @@ A heal is one proposed or applied fix for an element's locators, written by self
 * `404`: an unknown heal, a heal from another project, or one whose element or page is deleted. `409 heal is <status>`: the heal is in the wrong status. `409 element changed, review again`: a tester edited the element (or another heal changed it) since the heal was computed or applied, so review it again.
 * Each element keeps its pending suggestion, its latest applied or accepted heal, and its last 10 other decided heals.
 
+### Healing runs (spec 0011 amendment)
+
+A healing run is the saved record of one test case run started with self healing. Its `id` is the `execution_id` that `POST /testcases/{test_case_id}/execute` returns, and it exists as soon as the run is accepted.
+
+| Path | Method | Permission | Inputs | Returns | Errors |
+|---|---|---|---|---|---|
+| `/api/v1/projects/{project_id}/healing-runs` | GET | `Executions` view | `limit` (1 to 200, default 50) | list of healing runs, running ones first, then newest first | 403, 404, 422 |
+| `/api/v1/projects/{project_id}/healing-runs/{execution_id}` | GET | `Executions` view | none | healing run | 403, 404 |
+
+**Healing run** fields: `id`, `test_case_id`, `test_case_title`, `status` (`running`, `finished`, `interrupted`), `stage` (`queued`, `running_test`, `analyzing`, `heal_locators`, `verify_locators`, `repair_script`, `verify_script`, `rerun`), `outcome` (`healed`, `reverted`, `suggested`, `skipped`, `not_needed`, `off`, `interrupted`, or `null` while running), `message`, `locator_heals`, `script_heals`, `test_status`, `started_at`, `updated_at`, `finished_at`.
+
 ### Script heals (spec 0011 amendment)
 
 A script heal is one repair of a test case's Playwright script, made by self healing from the log analyser's RCA after an automation issue failure. `latest_script_heal` on every `TestCaseResponse` is the test case's newest script heal, or `null`. Scripts in a script heal hold object repository keys, like stored scripts.
