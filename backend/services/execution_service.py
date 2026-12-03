@@ -408,6 +408,7 @@ class ExecutionService:
                 from backend.agents.execution_agent import _STATUS_MAP
                 from backend.models.test_case import TestCaseStatus
                 from backend.services.accessibility_service import read_a11y_file
+                from backend.services.artifact_manager import publish_screenshots
                 from backend.services.object_repository_harvest import read_harvest_file
                 from backend.services.playwright_runner import ARTIFACTS_ROOT
                 from backend.services.report_service import ReportService
@@ -436,6 +437,7 @@ class ExecutionService:
                         project_config_snapshot=project_config,
                         timeline=artifacts.get("timeline", []),
                     )
+                    publish_screenshots(result, artifacts.get("step_screenshots"))
                     result._raw_payload = {
                         "timeline": artifacts.get("timeline", []),
                         "logs": artifacts.get("logs", []),

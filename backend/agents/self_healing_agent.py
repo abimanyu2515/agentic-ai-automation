@@ -18,17 +18,17 @@ Workflow Position:
 
 Phases, checked in this order on every visit:
     1. Script verify (after a stage 2 rerun): keep a script fix whose rerun
-       passed, restore the old script otherwise. Heals that waited for stage 2
-       follow the same outcome.
+       passed, restore the old script otherwise and go on to stage 2 again while
+       an attempt is left. Heals that waited for stage 2 follow the last outcome.
     2. Locator verify (after a stage 1 rerun): keep a heal whose rerun passed;
        a heal whose key resolved while the test still failed for an automation
-       reason waits for stage 2; put back the others as suggestions. When a heal
-       waits, stage 2 runs in the same visit.
+       reason waits for stage 2; put back the others as suggestions. Stage 2
+       runs in the same visit for what still fails.
     3. Stage 1, locator heal: find targets in `run_marker_lines`, score
        harvested candidates, apply confident matches, save unsure ones as
-       suggestions, then rerun.
-    4. Stage 2, script repair (AC-18 to AC-21): regenerate the script from the
-       RCA, apply it when the gates pass, then rerun.
+       suggestions, then rerun. With nothing applied, stage 2 runs in the same visit.
+    4. Stage 2, script repair (AC-18 to AC-21, AC-29 to AC-31): edit the failing
+       script from the RCA, data driven or not, apply it when the gates pass, then rerun.
     When every result passed there is nothing to do (AC-1).
     5. Summary (spec 0011 amendment): once a visit ends with nothing left to
        rerun, and the run recorded a heal or script repair, queue the summary
@@ -38,6 +38,7 @@ Phases, checked in this order on every visit:
 Owned outputs:
     - state.heal_results, state.heal_attempts, state.heal_rerun_test_case_ids
     - state.script_heal_results, state.script_repair_attempts
+    - state.locator_stage_done, state.healing_note
     - state.markers_applied_result_ids
     - the failed result's screenshot_path, video_path, trace_path (evidence copies)
     - the state's copy of a repaired test case's playwright_script
@@ -144,14 +145,18 @@ class SelfHealingAgent(BaseAgent):
             return self._verify_scripts(state)
 
         if pending_verification(state):
-            if not self._verify_locators(state):
-                return state
-            # A heal waits for stage 2: repair now, in the same visit.
+            self._verify_locators(state)
+            # What still fails goes to stage 2 now, in the same visit: a heal may wait
+            # for it, and a key that failed again needs another locator in the script.
+            state.locator_stage_done = True
             return self._repair_scripts(state)
 
         settings = self.healing_service.settings
         if state.heal_attempts < settings.max_attempts_per_run and self._new_heal_targets(state):
-            return self._heal_locators(state)
+            state = self._heal_locators(state)
+            if state.heal_rerun_test_case_ids:
+                return state
+            state.locator_stage_done = True  # no locator fix to rerun: the script is next
 
         return self._repair_scripts(state)
 
@@ -161,7 +166,6 @@ class SelfHealingAgent(BaseAgent):
         state.add_log(f"{self.name} started script verify phase")
         passed, restored = self.script_repair_service.verify(state)
         self.healing_service.finish_pending(state, passed, passed=True)
-        reverted = self.healing_service.finish_pending(state, restored, passed=False)
         for test_case_id in passed:
             state.add_log(f"{self.name}: script fix for test case {test_case_id} kept, the rerun passed")
             record_activity(
@@ -173,21 +177,19 @@ class SelfHealingAgent(BaseAgent):
                 self.display_name,
                 f"{self.case_title(state, test_case_id)}: the rerun failed · old script restored, fix saved as a suggestion",
             )
-        for key in reverted:
-            self.report(state, f"Heal of {key} put back as a suggestion, the test never passed with it")
         state.add_log(f"{self.name} completed script verify phase")
-        return state
+        # Another attempt while one is left (AC-31). Locator heals that waited for
+        # this test are kept for it, and put back when no further fix is applied.
+        return self._repair_scripts(state) if restored else state
 
-    def _verify_locators(self, state: WorkflowState) -> bool:
-        """Locator verify after a stage 1 rerun. True when a heal now waits for stage 2."""
+    def _verify_locators(self, state: WorkflowState) -> None:
+        """Locator verify after a stage 1 rerun."""
         state.add_log(f"{self.name} started verify phase")
         reverted = self.healing_service.verify(state, defer=lambda heal: self._can_repair(state, heal))
-        waiting = False
         for heal in state.heal_results:
             if heal.get("verified") == "passed":
                 self.report(state, f"Heal of {heal['key']} kept, the rerun passed")
             elif heal.get("verified") == "pending_script_repair":
-                waiting = True
                 self.report(
                     state,
                     f"Heal of {heal['key']} resolved, but the test still failed; repairing the script"
@@ -195,7 +197,6 @@ class SelfHealingAgent(BaseAgent):
         for key in reverted:
             self.report(state, f"Heal of {key} put back as a suggestion, the rerun failed")
         state.add_log(f"{self.name} completed verify phase")
-        return waiting
 
     def _heal_locators(self, state: WorkflowState) -> WorkflowState:
         state.add_log(f"{self.name} started heal phase (attempt {state.heal_attempts + 1})")

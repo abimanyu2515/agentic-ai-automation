@@ -15,7 +15,7 @@ You are in the workflow agent area when you change how requirements become scena
 | `backend/agents/test_case_agent.py` | Test case detail from approved scenarios |
 | `backend/agents/evaluation_agent.py` | Duplicate and relevance checks for test cases |
 | `backend/agents/human_approval_agent.py` | Approval gates for scenarios and test cases |
-| `backend/agents/playwright_agent.py` | Script creation for UI and API paths |
+| `backend/agents/playwright_agent.py` | Script creation for UI and API paths, and in place script repair (`state.repair_source_script`) |
 | `backend/agents/execution_agent.py` | Browser run and result capture |
 | `backend/agents/execution_analysis_agent.py` | Log analyser: triages every failed result through `LogAnalysisService` |
 | `backend/agents/bug_reporting_agent.py` | Bug report drafts for Product Bug failures (logic in `BugReportService`) |

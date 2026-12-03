@@ -282,7 +282,7 @@ Executed {report_metrics['executed_count']} test cases with a {report_metrics['p
                 "status": entry.get("status"),
                 "rerun_outcome": _outcome.get(entry.get("verified"), "not rerun"),
             }
-            for entry in state.script_heal_results
+            for entry in state.latest_script_heals()
         ]
 
         # Collect stories

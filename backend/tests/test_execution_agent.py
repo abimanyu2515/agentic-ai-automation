@@ -130,3 +130,37 @@ def test_one_test_case_erroring_does_not_lose_others_in_the_batch():
     assert tc1_result.status == ExecutionStatus.ERROR
     assert tc2_result.status == ExecutionStatus.PASSED  # still ran despite tc1's failure
     assert tc1.status == TestCaseStatus.BLOCKED
+
+def test_screenshots_are_published_per_execution(tmp_path, offline_public_artifacts):
+    """The report reads screenshots by execution id; the runner's folder is
+    shared by every run of the test case."""
+    shots = []
+    for name in ("step-01-goto.png", "step-02-click.png", "test-failed-1.png"):
+        (tmp_path / name).write_bytes(name.encode())
+        shots.append(str(tmp_path / name))
+    state, _ = _state_with_approved_test_case()
+    runner = FakePlaywrightRunner(default_result=PlaywrightRunResult(
+        status="failed", error_message="expect failed", step_screenshots=shots[:2], screenshot_path=shots[2],
+    ))
+
+    result = ExecutionAgent(runner=runner).run(state).execution_results[0]
+
+    assert result.screenshots == ["step-01-goto.png", "step-02-click.png", "failure-screenshot.png"]
+    folder = offline_public_artifacts / str(result.id) / "screenshots"
+    assert {path.name for path in folder.iterdir()} == set(result.screenshots)
+
+    from uuid import uuid4
+
+    from backend.services.artifact_manager import relink_screenshots
+
+    execution_id = uuid4()
+    relink_screenshots(result.id, execution_id)
+    assert (offline_public_artifacts / str(execution_id) / "screenshots" / "step-01-goto.png").is_file()
+    assert not folder.exists()
+
+
+def test_run_without_screenshots_lists_none(offline_public_artifacts):
+    state, _ = _state_with_approved_test_case()
+    result = ExecutionAgent(runner=FakePlaywrightRunner()).run(state).execution_results[0]
+    assert not result.screenshots
+    assert not offline_public_artifacts.exists()

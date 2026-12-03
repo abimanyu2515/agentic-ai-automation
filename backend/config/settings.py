@@ -152,8 +152,8 @@ class RepositoryConfig(BaseModel):
 class ScriptRepairConfig(BaseModel):
     """Script repair from the RCA (spec 0011, AC-18), under `object_repository.healing.script_repair`."""
     enabled: bool = True
-    min_rca_confidence: float = Field(default=0.6, ge=0.0, le=1.0)
-    max_attempts: int = Field(default=1, ge=0)
+    min_rca_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    max_attempts: int = Field(default=2, ge=0)
 
 
 class HealingConfig(BaseModel):

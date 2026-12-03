@@ -1117,6 +1117,7 @@ def _run_execution(
     workflow_service, project_id, test_case_id, execution_id, background_tasks, project_config,
     requested_by_user_id, events,
 ) -> None:
+    from backend.services.artifact_manager import relink_screenshots
     from backend.services.healing_run_service import HealingRunService
     from backend.services.healing_status import STAGE_PROGRESS, count_results, summarize_healing
 
@@ -1350,6 +1351,7 @@ def _run_execution(
                 bug_reporting_agent.bug_report_service.relink_execution(result.bug_report_id, result.id, execution_id)
             accessibility_agent.accessibility_service.relink_execution(result.id, execution_id)
             visual_regression_agent.visual_service.relink_execution(result.id, execution_id)
+            relink_screenshots(result.id, execution_id)
             if result.id != execution_id:
                 # Spec 0011: accessibility bugs drafted in this run point at the run too.
                 a11y_bug_ids = {

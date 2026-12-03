@@ -136,6 +136,24 @@ class LogEvidenceCollector:
                 evidence.error_details = _cap(_strip_ansi(result.error_message))
         return self._redact(evidence, secrets or [])
 
+    def failure_snapshot(self, result: ExecutionResult, secrets: list | None = None) -> str:
+        """The whole redacted aria tree of the page at the failure, or "". Never raises.
+
+        Script repair reads it (spec 0011, AC-30), so unlike `page_snapshot` it is
+        not capped: a dialog is usually at the end of the page.
+        """
+        try:
+            trace = self._safe_path(result.trace_path, LogEvidence(), "trace")
+            context_file = trace.parent / "error-context.md" if trace is not None else None
+            if context_file is None or not context_file.is_file():
+                return ""
+            match = _YAML_BLOCK.search(context_file.read_text(encoding="utf-8", errors="replace"))
+            snapshot = _strip_ansi(match.group(1)) if match else ""
+            return self._redact(LogEvidence(page_snapshot=snapshot), secrets or []).page_snapshot
+        except Exception:
+            logger.exception("Failure snapshot could not be read: execution_id=%s", result.id)
+            return ""
+
     # ------------------------------------------------------------------
     # Path resolution
     # ------------------------------------------------------------------

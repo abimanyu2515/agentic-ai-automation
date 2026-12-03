@@ -21,6 +21,8 @@ A script fix whose rerun fails is restored and kept as a suggestion. Any locator
 
 **Amendment (2026-11-30), reverted 2026-12-01: saved workspace and batch runs heal too.** This amendment made failed Execution Workspace and batch runs heal automatically after triage (AC-25 to AC-28), and removed the **Run with self healing** button. It was reverted: healing starts only manually, from **Run with self healing** on the Test Cases page or a chat run, so a tester chooses when a run may change locators and scripts. Workspace and batch runs never heal. AC-25 to AC-28 are withdrawn.
 
+**Amendment (2026-12-03): data driven scripts and a second attempt.** Script repair now edits the failing script in place, including data driven scripts, and tries a second time when the first fix fails its rerun (AC-29 to AC-31). It also runs for an automation issue at any confidence, and for a broken locator that stage 1 could not heal. Where AC-10 and AC-18 to AC-21 differ from AC-29 to AC-31, the later ones apply.
+
 ## Requirements
 
 **User stories**:
@@ -175,11 +177,11 @@ A script fix whose rerun fails is restored and kept as a suggestion. Any locator
 - **AC-18 (script repair trigger)**: `route_after_execution_analysis` sends the graph to `self_healing_agent` for stage 2 only when all of these hold for the latest result of a test case:
   - `healing_enabled` is true and `object_repository.healing.script_repair.enabled` is true
   - the status is `failed` or `error`
-  - `failure_category` is `Flaky Test / Automation Issue` and `confidence >= script_repair.min_rca_confidence` (0.6)
-  - every `[OBJREPO]` marker for that result is `ok: true`, or each `ok: false` key has a heal that resolved in this rerun. A remaining locator failure is a stage 1 problem, so it is never sent to script repair.
+  - `failure_category` is `Flaky Test / Automation Issue` and `confidence >= script_repair.min_rca_confidence` (0.0 since 2026-12-03, was 0.6)
+  - every `[OBJREPO]` marker for that result is `ok: true`, or each `ok: false` key has a heal that resolved in this rerun. A remaining locator failure is a stage 1 problem, so it is sent to script repair only once stage 1 can do no more (`locator_stage_done`, or `heal_attempts` at its limit).
   - the test case has a `playwright_script` and the project framework is Playwright
-  - `test_data_sets` is empty. Data driven templates are a follow-up.
-  - `script_repair_attempts < script_repair.max_attempts` (1)
+  - Saved datasets make no difference: the script itself decides how it is edited (AC-29).
+  - `script_repair_attempts < script_repair.max_attempts` (2 since 2026-12-03, was 1)
 
   A first run with no `ok: false` markers that meets these rules goes straight to stage 2. `Product Bug` and `Test Environment Issue` never trigger a script change.
 - **AC-19 (script repair inputs)**: `ScriptRepairService` regenerates the script with `PlaywrightAgent.run` and `state.repair_feedback`, the same path that `GroundedPlaywrightService._validate_and_run_case` and `WorkflowService` script generation use.
@@ -203,6 +205,20 @@ A script fix whose rerun fails is restored and kept as a suggestion. Any locator
   - **Revert** (a failed stage 2 rerun, AC-10): restore `old_script` when the stored script still equals `new_script`. The heal becomes `suggested`. If a tester changed the script meanwhile, the script is left alone and a warning is logged.
   - **Accept a suggestion**: save `new_script` with the race check against `old_script`, and set `accepted`. Nothing is rerun.
   - An element has at most one `suggested` heal (AC-8), and a test case has at most one `suggested` script heal. A newer one rejects the older one with `reason = "replaced by a newer suggestion"`.
+- **AC-29 (in place edit, data driven scripts)**: `ScriptRepairService` gives `PlaywrightAgent` the failing script in `state.repair_source_script`, and the agent returns an edited copy instead of a new script.
+  - For a script that loops over dataset arrays, `data_driven_script.mask_datasets` replaces each array with `__DATASET_ROWS_n__` before the LLM call, and `restore_datasets` puts the same text back. The prompt names the dataset fields, never a dataset value.
+  - A script with no dataset loop is edited whole, even when the test case has `test_data_sets`.
+  - A dataset loop the code can't follow is left alone, and `healing_note` says so. An edit that loses a placeholder is never saved.
+- **AC-30 (edit gates)**: on top of AC-20, `data_driven_script.edit_issues` rejects an edit that changes the number of tests or the dataset loops, stops using a dataset field, branches on `row.id` or `row.type`, changes a dataset value, has fewer assertions in any one loop, or adds a skip, an early `return`, a constant assertion, or a swallowed assertion.
+  - A locator passes when the old script already used it, or when it is unique on at least one captured page (`validate_repaired_script`).
+  - The evidence is the run's harvest, with labels, placeholders, and selectors, plus the interactive controls in Playwright's snapshot of the page at the failure. Headings and text in that snapshot are shown to the model but don't count as observed, so an assertion can't be rewritten to whatever the page shows.
+  - A rejected edit is sent back once with the issues, so an attempt makes at most two LLM calls.
+- **AC-31 (second attempt)**: when a fix fails its rerun, the old script is restored first. While `script_repair_attempts < max_attempts`, and the rerun's RCA is still an automation issue, stage 2 runs again in the same visit.
+  - It edits the fix that failed, because the new RCA describes that script. `old_script` stays the tester's script, so a revert always returns to it.
+  - Applying a later fix rejects the earlier suggestion. Reports and the status indicator show only the latest fix of each test case (`WorkflowState.latest_script_heals`).
+  - A locator heal that waits for stage 2 is decided after the last attempt. A test case runs at most four times.
+  - A data driven fix is kept only when every scripted dataset passes in the rerun.
+
 - **AC-22 (summary trigger)**: `SelfHealingAgent` queues the summary once per run (`HealingReportService.queue`), on the first visit that ends with `heal_rerun_test_case_ids` empty, when healing is on and `heal_results` or `script_heal_results` is not empty. A run that healed nothing queues nothing. The outcome (`queued for the weekly summary (<n> recipient(s))`) is stored in `state.heal_report_status` and logged as `Self Healing Agent: summary report <outcome>`. Queued summaries live in `backend/database/healing_digest_store.json` (`backend/repository/healing_digest_repository.py`, JSON for every provider).
 - **AC-22a (weekly send)**: `healing_digest_worker`, started with the app, calls `HealingReportService.send_weekly_digest` every `check_interval_seconds` (300). When the latest scheduled slot (`notifications.heal_report_schedule`: `day` friday, `time` 18:00, `timezone` empty for server local time or an IANA name) is later than the stored `last_sent_slot`, each recipient gets one email holding every run queued for them at or before that slot, oldest first. Delivered recipients are removed from each queued run, and a run is dropped once no recipient is left. A failed recipient keeps their runs for next week. A slot missed while the server was down is sent on the first check after it is back. The first check on a new store only records the current slot and sends nothing. Runs queued after the slot wait for the next week.
 - **AC-23 (recipients and contents)**: the recipients are the user who started the run (`requested_by_user_id`, from the execute route or the chat run action) and `project.owner_id`, resolved when the run is queued. Each is resolved to an active `users.email`, and duplicates are removed ignoring case. The digest subject is `[Self Healing] Weekly summary, week ending <dd Mon yyyy>: <n> healed run(s), <h> heal(s) and <f> script fix(es) kept`. The body opens with totals for the week, then for each run (with the time it was healed) lists each test case's first and final status and run count, each locator heal (key, outcome, method, confidence, old and new main locator), and each script fix (test case, outcome, RCA category, root cause). It holds no scripts, credentials, or passwords.
@@ -380,8 +396,8 @@ all passed, or no target and no trigger → bug_reporting_agent (nothing process
 - `object_repository.healing.max_attempts_per_run: 1`
 - `object_repository.healing.max_candidates_for_llm: 5`
 - `object_repository.healing.script_repair.enabled: true` (amendment)
-- `object_repository.healing.script_repair.min_rca_confidence: 0.6`
-- `object_repository.healing.script_repair.max_attempts: 1`
+- `object_repository.healing.script_repair.min_rca_confidence: 0.0`
+- `object_repository.healing.script_repair.max_attempts: 2`
 - Script repair uses the LLM role `PlaywrightAgent` already uses for script generation. The per project `self_healing_enabled` switch covers both stages.
 
 **Critical test scenarios**:
@@ -404,12 +420,14 @@ all passed, or no target and no trigger → bug_reporting_agent (nothing process
 - Stage 1 rerun passes: the heal is kept and stage 2 never runs. Verifies **AC-10**.
 - Two stages: a renamed button plus a changed step. Stage 1 heals the key, the rerun resolves it but fails later, and the RCA (StubLLM) says automation issue. Stage 2 repairs the script with the healed key in the prompt, and the second rerun passes. Both are kept, and the report says `Passed after heal` with both rows. Verifies **AC-10**, **AC-11**, **AC-18**, **AC-19**, **AC-21**.
 - Script only: no `ok: false` markers and an automation issue RCA go straight to stage 2 with one rerun. Verifies **AC-18**.
-- Stage 2 rerun fails: the old script is back, the script heal and the pending locator heal are `suggested`, and no third rerun runs. Verifies **AC-10**, **AC-21**.
-- A Product Bug RCA, a Test Environment Issue RCA, or confidence under 0.6: no script change, and a bug report is filed for the Product Bug. Verifies **AC-18**.
-- The healed key fails again in the rerun: the heal is reverted and no script repair runs. Verifies **AC-10**.
+- Stage 2 rerun fails: the old script is back, the script heal and the pending locator heal are `suggested`, and no rerun runs beyond the attempt limit. Verifies **AC-10**, **AC-21**, **AC-31**.
+- A Product Bug RCA or a Test Environment Issue RCA: no script change, and a bug report is filed for the Product Bug. Verifies **AC-18**.
+- The healed key fails again in the rerun: the heal is reverted, and script repair is told to use another locator. Verifies **AC-10**, **AC-18**.
 - Gates: a fix with fewer `expect(` calls, an unknown key, or a validator issue becomes a suggestion with no rerun. Verifies **AC-20**.
 - The repair prompt holds no credential or test data value, and page text sits inside the untrusted data delimiters. Verifies **AC-19**.
-- A data driven test case (`test_data_sets` not empty) is skipped. Verifies **AC-18**.
+- A data driven script is repaired, rerun, and kept with its rows unchanged, and no dataset value reaches the prompt. Verifies **AC-29**.
+- An edit that drops a field, a loop, or an assertion is never applied. Verifies **AC-30**.
+- The first fix fails its rerun and the second passes; when both fail, the original script is back. Verifies **AC-31**.
 - A tester changes the script between compute and apply: it becomes a suggestion, and accept returns 409 `script changed, review again`. Verifies **AC-21**, **AC-12**.
 - `ScriptRepairService` throws: the graph still reaches the report. Verifies **AC-15**.
 
@@ -534,7 +552,7 @@ The live view of a single test case run shows a **Self healing** card. It reads 
 | `healed` | A change was kept because its rerun passed |
 | `reverted` | A change was applied, the rerun failed, and it went back as a suggestion |
 | `suggested` | A fix was found but not applied; it waits for review |
-| `skipped` | The run failed, but nothing could be healed. `message` says why, for example a `Test Environment Issue` or `Product Bug` triage, low RCA confidence, or a data driven test case |
+| `skipped` | The run failed, but nothing could be healed. `message` says why, for example a `Test Environment Issue` or `Product Bug` triage, or `healing_note` when a script repair produced nothing |
 | `not_needed` | The run passed |
 | `off` | Healing is off globally or for the project |
 
@@ -563,7 +581,7 @@ The live indicator alone was lost when the tester left the page, and its outcome
 - [ ] Healing during the run inside `orx()`, if post run healing proves too slow.
 - [ ] Selenium scripts.
 - [ ] Decide whether to delete the unused `LocatorResolver` (still open from spec 0004).
-- [ ] Script repair for data driven templates (`test_data_sets`).
+- [x] Script repair for data driven templates (`test_data_sets`): AC-29 to AC-31, 2026-12-03.
 - [ ] Script repair and locator heals on the batch and webhook paths (reverted 2026-12-01 with AC-25 to AC-28).
 - [ ] An option to rerun the whole suite after healing.
 - [ ] Tune `min_rca_confidence` from the accepted and rejected script heal history.

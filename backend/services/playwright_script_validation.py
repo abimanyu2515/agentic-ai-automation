@@ -33,6 +33,38 @@ def validate_playwright_script(
     return issues
 
 
+def validate_repaired_script(
+    script: str,
+    old_script: str,
+    dom_context: dict[str, Any],
+    expected_result: str | None = None,
+) -> list[str]:
+    """Issues a repair added to a script that already existed (spec 0011, AC-30).
+
+    The script must compile and assert something. A locator is fine when the old
+    script already used it, or when it is unique on at least one captured page:
+    a run's evidence stops at the failing step, and a control such as a menu
+    link is on many pages.
+    """
+    issues = _compile_typescript(script)
+    issues.extend(sorted(
+        _unobserved_locators(script, dom_context) - _unobserved_locators(old_script, dom_context)
+    ))
+    assertions = _validate_assertions(script, dom_context, expected_result)
+    known = _validate_assertions(old_script, dom_context, expected_result)
+    issues.extend(
+        issue for issue in assertions
+        if issue not in known or issue.startswith("Script does not assert")
+    )
+    return issues
+
+
+def _unobserved_locators(script: str, dom_context: dict[str, Any]) -> set[str]:
+    """Locator issues that hold on every captured page."""
+    pages = dom_context.get("pages") or [{}]
+    return set.intersection(*(set(_validate_locators(script, {"pages": [page]})) for page in pages))
+
+
 _LITERAL = r"""(?:'([^'\\\n]*)'|"([^"\\\n]*)"|`([^`$\\]*)`)"""
 _LOCATOR_CALL = re.compile(r"\bpage\s*\.\s*locator\(\s*" + _LITERAL + r"\s*\)")
 _LOCATOR_ASSIGNMENT = re.compile(

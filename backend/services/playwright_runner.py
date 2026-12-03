@@ -112,6 +112,8 @@ class PlaywrightRunResult(BaseModel):
     video_path: str | None = None
     trace_path: str | None = None
     stdout_lines: list[str] = []  # Capture console output for timeline extraction
+    # Step screenshots this attempt took, in the order they were taken.
+    step_screenshots: list[str] = []
 
 
 class PlaywrightRunnerError(Exception):
@@ -139,6 +141,14 @@ def _kill_process_tree(pid: int) -> None:
             pass
 
 
+def _step_screenshots(folder: Path) -> list[str]:
+    """The PNGs in `folder`, oldest first."""
+    try:
+        return [str(path) for path in sorted(folder.glob("*.png"), key=lambda p: (p.stat().st_mtime, p.name))]
+    except OSError:
+        return []
+
+
 class PlaywrightRunner:
     def __init__(self, timeout_seconds: int = 60, a11y_scan: bool = False, visual_settings: dict | None = None):
         self.timeout_seconds = timeout_seconds
@@ -148,7 +158,13 @@ class PlaywrightRunner:
         # or None when the run takes no screenshots.
         self.visual_settings = visual_settings
 
-    def run(
+    def run(self, script: str, run_id: str, *args, **kwargs) -> PlaywrightRunResult:
+        result = self._run(script, run_id, *args, **kwargs)
+        # Also for a timeout or a crash: the steps before it are evidence too.
+        result.step_screenshots = _step_screenshots(ARTIFACTS_ROOT / run_id / "screenshots")
+        return result
+
+    def _run(
         self,
         script: str,
         run_id: str,
@@ -245,6 +261,7 @@ const __runnerTakeStepScreenshot = async (actionName: string) => {
   if (!current) return;
   current.stepIndex++;
   const cleanDesc = __runnerSanitizeFilename(current.lastTimelineMessage || actionName);
+  current.lastTimelineMessage = '';
   const filename = `step-${String(current.stepIndex).padStart(2, '0')}-${cleanDesc}.png`;
   const filepath = __runnerPath.join(__runnerScreenshotsDir, filename);
   try {
@@ -316,7 +333,8 @@ __runnerTest.beforeEach(async ({ page }) => {
     __runnerFs.mkdirSync(__runnerScreenshotsDir, { recursive: true });
   }
 
-  __runnerCurrent = { page, stepIndex: 0, lastTimelineMessage: '' };
+  // Numbering goes on across tests, so one dataset's screenshots don't replace another's.
+  __runnerCurrent = { page, stepIndex: __runnerFs.readdirSync(__runnerScreenshotsDir).length, lastTimelineMessage: '' };
 
   if (__objrepoHarvestSettings.enabled) {
     try {
@@ -364,7 +382,7 @@ __runnerTest.beforeEach(async ({ page }) => {
   console.log = function(...args) {
     origConsoleLog(...args);
     const msg = args.join(' ');
-    if (msg.startsWith('[Timeline]') && __runnerCurrent) {
+    if (msg.startsWith('[Timeline]') && !msg.startsWith('[Timeline] Screenshot:') && __runnerCurrent) {
       __runnerCurrent.lastTimelineMessage = msg.replace('[Timeline]', '').trim();
     }
   };
