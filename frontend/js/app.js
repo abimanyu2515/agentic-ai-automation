@@ -2395,10 +2395,18 @@ class App {
     
     const genBtn = document.getElementById('btn-generate-testcases');
     const warningLabel = document.getElementById('tc-generation-warning');
+    // The backend skips scenarios that already have an approved test case.
+    const scenariosWithApprovedCase = new Set(
+      this.testCases.filter(tc => tc.evaluation_status === 'approved').map(tc => tc.scenario_id)
+    );
 
     if (approvedScenarios.length === 0) {
       genBtn.disabled = true;
       genBtn.innerText = "Generate Test Cases (Approve at least one Scenario)";
+      warningLabel.style.display = 'none';
+    } else if (approvedScenarios.every(s => scenariosWithApprovedCase.has(s.id))) {
+      genBtn.disabled = true;
+      genBtn.innerText = "All Scenarios Have Approved Test Cases";
       warningLabel.style.display = 'none';
     } else {
       genBtn.disabled = false;
@@ -2421,7 +2429,8 @@ class App {
         }
 
         if (this.currentProject?.id === projectId) {
-          const scenarioIds = new Set(approvedScenarios.map(scenario => scenario.id));
+          // Only scenarios in the response were regenerated; keep every other test case.
+          const scenarioIds = new Set(generatedTestCases.map(testCase => testCase.scenario_id));
           this.testCases = this.testCases
             .filter(testCase => !scenarioIds.has(testCase.scenario_id))
             .concat(generatedTestCases);
