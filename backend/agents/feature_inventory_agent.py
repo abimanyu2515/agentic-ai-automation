@@ -75,6 +75,7 @@ class FeatureInventoryAgent(BaseAgent):
     """
 
     name = "Feature Inventory Agent"
+    display_name = "Feature Mapper"
 
     def __init__(self, knowledge_service: KnowledgeService | None = None, repo=None):
         """
@@ -115,12 +116,13 @@ class FeatureInventoryAgent(BaseAgent):
             return state
         except Exception as e:
             # Failure of RAG / knowledge sources must never fail requirement ingestion
+            self.report(state, "Feature search unavailable · continuing without feature mapping")
             state.add_log(f"{self.name}: Gracefully skipped optional feature mapping after error: {e}")
             return state
 
         context = "\n\n".join(item["text"] for item in items if item.get("text"))
         if not context.strip():
-            state.add_log(f"{self.name}: No overlapping features detected in the project knowledge base.")
+            self.report(state, "No overlapping features detected in the project knowledge base (top-k 3)")
             return state
 
         try:
@@ -128,7 +130,11 @@ class FeatureInventoryAgent(BaseAgent):
             new_req = req.model_copy(update={"feature_mapping": context})
             self.repo.save_requirement(new_req)
             state.requirement = new_req
-            state.add_log(f"{self.name}: Feature overlap mapped and persisted in requirement metadata.")
+            self.report(
+                state,
+                f"Mapped {sum(bool(item.get('text')) for item in items)} related passage(s) from project knowledge "
+                f"(top-k 3) · {len(context):,} characters added to the requirement",
+            )
         except Exception as e:
             state.add_log(f"{self.name}: Gracefully skipped optional feature mapping after error: {e}")
 

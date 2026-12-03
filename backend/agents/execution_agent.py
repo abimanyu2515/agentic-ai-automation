@@ -54,6 +54,7 @@ from backend.agents.base import BaseAgent
 from backend.models.execution_result import ExecutionResult, ExecutionStatus
 from backend.models.state import WorkflowState
 from backend.models.test_case import TestCase, TestCaseStatus
+from backend.services.agent_activity import record_activity
 from backend.services.playwright_runner import PlaywrightRunner, PlaywrightRunnerError
 from backend.models.batch_context import BatchContext, QueueItem
 from backend.services.batch_queue_manager import BatchQueueManager
@@ -118,6 +119,7 @@ class ExecutionAgent(BaseAgent):
     """
     
     name = "Execution Agent"
+    display_name = "Test Runner"
 
     def __init__(self, runner: PlaywrightRunner | None = None, on_log = None, project_id = None, repo = None, project_config: dict | None = None):
         """
@@ -236,6 +238,18 @@ class ExecutionAgent(BaseAgent):
         except AttributeError:
             pass
 
+        record_activity(
+            self.display_name,
+            (f"Rerunning {len(runnable)} script(s) once to check the fix: " if is_rerun
+             else f"Running {len(runnable)} script(s) in Playwright: ")
+            + " · ".join(filter(None, [
+                f"{sum(len((tc.playwright_script or '').splitlines()) for tc in runnable)} lines",
+                "retries off" if is_rerun else "",
+                "axe accessibility scan on" if getattr(self.runner, "a11y_scan", False) is True else "",
+                "page screenshots on" if getattr(self.runner, "visual_settings", None) else "",
+            ])),
+        )
+
         # Execute using the queue manager
         runner = _MarkerCapturingRunner(self.runner)
         qm = BatchQueueManager(runner=runner, on_log=self.on_log, retries=not is_rerun)
@@ -275,6 +289,13 @@ class ExecutionAgent(BaseAgent):
                 "logs": artifacts.get("logs", []),
                 "console": artifacts.get("console", [])
             }
+            saved = [name for name, path in (
+                ("screenshot", screenshot_path), ("video", video_path), ("trace", trace_path)) if path]
+            record_activity(
+                self.display_name,
+                f"{self.case_title(state, tc.id)}: {res.status.value} in {res.duration_seconds:.1f} s"
+                + (f" · saved {', '.join(saved)}" if saved else ""),
+            )
             if is_rerun:
                 res.heal_rerun_of = replaced.get(tc.id)
                 res.heal_ids = [

@@ -3886,3 +3886,57 @@ body.light-theme .a11y-scan-error {
 .visual-slider-label input { flex: 1; }
 
 .visual-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+
+/* ── Live agent activity ("What the agents are doing") ────────────── */
+.agent-activity { margin-bottom: 24px; padding: 20px 24px; }
+.agent-activity > summary { display: flex; align-items: baseline; gap: 12px; cursor: pointer; list-style: none; }
+.agent-activity > summary::-webkit-details-marker { display: none; }
+.agent-activity > summary::before { content: '▸'; color: var(--text-secondary); }
+.agent-activity[open] > summary::before { content: '▾'; }
+.agent-activity > summary:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 4px; }
+.agent-activity-title { font-size: 1rem; font-weight: 600; }
+.agent-activity-state { font-size: 0.8rem; color: var(--text-secondary); }
+.agent-activity[data-state="running"] .agent-activity-state { color: var(--color-info); }
+.agent-activity[data-state="failed"] .agent-activity-state { color: var(--color-danger); }
+.agent-activity-count { margin-left: auto; font-size: 0.8rem; color: var(--text-secondary); }
+.agent-activity-legend { margin: 10px 0 14px; font-size: 0.8rem; color: var(--text-secondary); }
+.agent-activity-ai { color: #c084fc; }
+body.light-theme .agent-activity-ai { color: #9333ea; }
+.agent-activity-list { list-style: none; max-height: 360px; overflow-y: auto; padding-right: 12px; }
+.agent-activity-step { border-left: 2px solid var(--border-focus); padding: 0 0 0 14px; margin-bottom: 14px; }
+.agent-activity-step-head { display: flex; justify-content: space-between; gap: 12px; font-size: 0.85rem; }
+.agent-activity-step-head time { color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agent-activity-step p { margin-top: 2px; font-size: 0.85rem; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
+.agent-activity-empty { font-size: 0.85rem; color: var(--text-secondary); }
+
+/* Wide screens: the panel sits right of the content while open, and shrinks to
+   a small bar in the top right corner when collapsed, so tables get full width. */
+@media (min-width: 1200px) {
+  .agent-activity-layout { position: relative; }
+  .agent-activity-mount:has(> .agent-activity:not([open])) { position: absolute; top: 0; right: 0; }
+  .agent-activity:not([open]) { margin: 0; padding: 10px 16px; }
+  /* Where full width controls sit on top, the collapsed bar gets its own row. */
+  .agent-activity-layout-bar-row > .agent-activity-mount:has(> .agent-activity:not([open])) {
+    position: static; width: fit-content; margin: 0 0 16px auto;
+  }
+  .agent-activity:not([open]) .agent-activity-title { font-size: 0.85rem; }
+
+  .agent-activity-layout:has(> .agent-activity-mount:not([hidden]) > .agent-activity[open]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    grid-template-rows: auto 1fr;
+    column-gap: 24px;
+  }
+  .agent-activity-filters { grid-column: 1; grid-row: 1; width: 100%; }
+  .agent-activity-main { grid-column: 1; grid-row: 2; min-width: 0; }
+  .agent-activity-mount { grid-column: 2; grid-row: 1 / span 2; }
+  .agent-activity[open] { position: sticky; top: 0; padding: 18px 20px; }
+  .agent-activity[open] > summary { flex-wrap: wrap; row-gap: 4px; }
+  .agent-activity[open] .agent-activity-state { order: 1; flex-basis: 100%; }
+  /* Ends above the floating chat button. */
+  .agent-activity[open] .agent-activity-list { max-height: max(200px, calc(100vh - 400px)); }
+
+  /* The open chat panel covers the right side: move the steps above the content, clear of it. */
+  body:has(.chat-panel:not([hidden])) .agent-activity-layout:has(> .agent-activity-mount > .agent-activity[open]) { display: block; }
+  body:has(.chat-panel:not([hidden])) .agent-activity[open] { position: static; width: calc(100% - 400px); }
+}

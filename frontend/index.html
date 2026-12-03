@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Agentic AI Automation</title>
-  <link rel="stylesheet" href="/css/styles.css?v=10">
+  <link rel="stylesheet" href="/css/styles.css?v=13">
   <link rel="stylesheet" href="/css/token-utilization.css">
   <!-- Chart.js (dashboard and Token Utilization) and the chat assistant's Markdown
        rendering (spec 0005): pinned versions, the Markdown sanitized before use.
@@ -446,6 +446,8 @@
           </div>
         </div>
 
+        <div class="agent-activity-layout agent-activity-layout-bar-row">
+        <div class="agent-activity-filters">
         <!-- Dropzone for Requirement Document Import -->
         <div class="form-group" style="margin-bottom: 24px;">
           <div id="req-upload-dropzone" style="border: 2px dashed var(--border-color); padding: 32px; border-radius: var(--border-radius-lg); text-align: center; color: var(--text-muted); cursor: pointer; transition: all var(--transition-fast); background-color: var(--bg-secondary);">
@@ -454,8 +456,11 @@
         </div>
 
         <p class="page-description">Specify requirements below. Scenarios are drafted automatically using requirement scopes.</p>
-        <div id="requirements-list-container">
+        </div>
+        <div id="requirements-agent-activity" class="agent-activity-mount"></div>
+        <div id="requirements-list-container" class="agent-activity-main">
           <!-- Table loaded dynamically -->
+        </div>
         </div>
       </div>
 
@@ -474,7 +479,8 @@
           </div>
         </div>
         
-        <div class="form-group" style="max-width: 400px; margin-bottom: 24px; gap: 8px;">
+        <div class="agent-activity-layout">
+        <div class="form-group agent-activity-filters" style="max-width: 400px; margin-bottom: 24px; gap: 8px;">
           <label for="scenario-req-search">Search Requirement</label>
           <input type="text" id="scenario-req-search" class="form-control" placeholder="Search requirement by title, ID, desc..." style="padding: 6px 12px; font-size: 0.85rem;" />
           <label for="scenario-req-select">Select Active Requirement</label>
@@ -483,8 +489,10 @@
           </select>
         </div>
 
-        <div id="scenarios-list-container">
+        <div id="scenarios-agent-activity" class="agent-activity-mount"></div>
+        <div id="scenarios-list-container" class="agent-activity-main">
           <!-- Loaded dynamically -->
+        </div>
         </div>
       </div>
 
@@ -502,7 +510,8 @@
         <div id="testdata-agent-testcases-status" style="display: none; margin-bottom: 16px;"></div>
         <div id="testdata-run-status" style="display: none; margin-bottom: 16px;"></div>
 
-        <div class="form-group" style="max-width: 400px; margin-bottom: 24px; gap: 8px;">
+        <div class="agent-activity-layout">
+        <div class="form-group agent-activity-filters" style="max-width: 400px; margin-bottom: 24px; gap: 8px;">
           <label for="tc-req-search">Search Requirement</label>
           <input type="text" id="tc-req-search" class="form-control" placeholder="Search requirement by title, ID, desc..." style="padding: 6px 12px; font-size: 0.85rem;" />
           <label for="tc-req-select">Select Active Requirement</label>
@@ -511,8 +520,10 @@
           </select>
         </div>
 
-        <div id="testcases-list-container">
+        <div id="testcases-agent-activity" class="agent-activity-mount"></div>
+        <div id="testcases-list-container" class="agent-activity-main">
           <!-- Loaded dynamically -->
+        </div>
         </div>
 
         <div id="testcase-framework-footer" style="margin-top: 24px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border-color); padding-top: 16px;">
@@ -552,14 +563,19 @@
           <h1>TestDataAgent</h1>
         </div>
         <p class="page-description">Generate and save a 20-row test-data dataset and its approved test cases. Generate Playwright scripts and launch execution from the Test Cases workspace.</p>
-        <div class="form-group" style="max-width: 480px; margin-bottom: 24px; gap: 8px;">
+        <div class="agent-activity-layout">
+        <div class="form-group agent-activity-filters" style="max-width: 480px; margin-bottom: 24px; gap: 8px;">
           <label for="testdata-agent-req-select">Select Requirement</label>
           <select id="testdata-agent-req-select" class="form-control">
             <option value="">Choose Requirement</option>
           </select>
         </div>
-        <button data-requires="TestCases.create" class="btn btn-primary" id="btn-run-testdata-agent" disabled>Run TestDataAgent</button>
-        <div id="testdata-agent-run-status" style="display: none; margin-top: 20px;"></div>
+        <div id="testdatagent-agent-activity" class="agent-activity-mount"></div>
+        <div class="agent-activity-main">
+          <button data-requires="TestCases.create" class="btn btn-primary" id="btn-run-testdata-agent" disabled>Run TestDataAgent</button>
+          <div id="testdata-agent-run-status" style="display: none; margin-top: 20px;"></div>
+        </div>
+        </div>
       </div>
 
       <!-- VIEW: Scenario Approval -->
@@ -1589,7 +1605,7 @@
     </div>
   </div>
 
-  <script type="module" src="/js/app.js?v=46"></script>
+  <script type="module" src="/js/app.js?v=51"></script>
   <script>
     document.getElementById('login-form').addEventListener('submit', async function(e) {
       e.preventDefault();

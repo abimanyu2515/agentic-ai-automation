@@ -251,6 +251,9 @@ async function streamRequest(path, body, onEvent, signal) {
   if (buffer.trim()) dispatch(buffer);
 }
 
+// Agents report their steps under this id (see agent-activity.js).
+const activityHeaders = activityId => (activityId ? { 'X-Activity-Id': activityId } : {});
+
 export const API = {
   // Chat assistant (spec 0005)
   async sendChatMessage(projectId, body, onEvent, signal) {
@@ -449,21 +452,23 @@ export const API = {
   },
 
   // Import Requirements File
-  async importRequirements(projectId, fileObj, releaseId = null) {
+  async importRequirements(projectId, fileObj, releaseId = null, activityId) {
     const formData = new FormData();
     formData.append('file', fileObj);
     const url = `/projects/${projectId}/requirements/import` + (releaseId ? `?release_id=${releaseId}` : '');
     return request(url, {
       method: 'POST',
+      headers: activityHeaders(activityId),
       body: formData
     });
   },
 
   // Import Requirement from JIRA User Story
-  async importJiraStory(projectId, issueKey, releaseId = null) {
+  async importJiraStory(projectId, issueKey, releaseId = null, activityId) {
     const url = `/projects/${projectId}/requirements/import-jira?issue_key=${encodeURIComponent(issueKey)}` + (releaseId ? `&release_id=${releaseId}` : '');
     return request(url, {
-      method: 'POST'
+      method: 'POST',
+      headers: activityHeaders(activityId)
     });
   },
 
@@ -472,9 +477,10 @@ export const API = {
     return request(`/projects/${projectId}/scenarios`);
   },
 
-  async generateScenarios(projectId, requirementId, count, mode = 'append') {
+  async generateScenarios(projectId, requirementId, count, mode = 'append', activityId) {
     return request(`/projects/${projectId}/requirements/${requirementId}/generate-scenarios`, {
       method: 'POST',
+      headers: activityHeaders(activityId),
       body: JSON.stringify({ count, mode }),
       // Allow the scenario agent's single five-minute model request to finish.
       signal: AbortSignal.timeout(360000)
@@ -517,9 +523,10 @@ export const API = {
     return request(`/projects/${projectId}/testcases`);
   },
 
-  async validateProjectScripts(projectId, testCaseIds) {
+  async validateProjectScripts(projectId, testCaseIds, activityId) {
     return request(`/projects/${projectId}/testcases/validate-scripts`, {
       method: 'POST',
+      headers: activityHeaders(activityId),
       body: JSON.stringify({
         test_case_ids: testCaseIds,
         confirmed_safe_test_run: true
@@ -531,9 +538,15 @@ export const API = {
     return request(`/projects/${projectId}/testcases/golden-dataset-comparison`);
   },
 
-  async generateTestCases(projectId, requirementId) {
+  // Steps the agents reported for the request sent with this X-Activity-Id.
+  async getAgentActivity(projectId, activityId, after = 0) {
+    return request(`/projects/${projectId}/agent-activity/${activityId}?after=${after}`);
+  },
+
+  async generateTestCases(projectId, requirementId, activityId) {
     return request(`/projects/${projectId}/requirements/${requirementId}/generate-testcases`, {
       method: 'POST',
+      headers: activityHeaders(activityId),
       signal: AbortSignal.timeout(TEST_CASE_GENERATION_TIMEOUT_MS)
     });
   },
@@ -545,18 +558,20 @@ export const API = {
     });
   },
 
-  async generateTestDataCases(projectId, requirementId) {
+  async generateTestDataCases(projectId, requirementId, activityId) {
     return request(`/projects/${projectId}/requirements/${requirementId}/generate-testdata-tests?generate_scripts=false`, {
       method: 'POST',
+      headers: activityHeaders(activityId),
       signal: AbortSignal.timeout(300000)
     });
   },
 
-  async generateTestDataForTestCase(projectId, requirementId, testCaseId) {
+  async generateTestDataForTestCase(projectId, requirementId, testCaseId, activityId) {
     return request(
       `/projects/${projectId}/requirements/${requirementId}/testcases/${testCaseId}/generate-testdata`,
       {
         method: 'POST',
+        headers: activityHeaders(activityId),
         signal: AbortSignal.timeout(300000)
       }
     );
@@ -610,11 +625,11 @@ export const API = {
   },
 
   // Playwright Code Generation
-  async generatePlaywrightScript(projectId, testCaseId, framework) {
+  async generatePlaywrightScript(projectId, testCaseId, framework, activityId) {
     // Generation runs the steps live with many LLM calls and can outlast any
     // HTTP timeout, so the backend runs it as a job and this polls until it
     // finishes. Resolves with the updated test case, as the old call did.
-    const options = { method: 'POST' };
+    const options = { method: 'POST', headers: activityHeaders(activityId) };
     if (framework) {
       options.body = JSON.stringify({ framework });
     }

@@ -16,6 +16,7 @@ The frontend is a vanilla HTML, CSS, and JavaScript single page application serv
 | `frontend/js/chat.js` | Chat assistant floating button and panel (spec 0005) |
 | `frontend/js/chat-context.js` | Pure open item bookkeeping per list view, sent to chat as view context |
 | `frontend/js/object-repository.js` | Object repository view |
+| `frontend/js/agent-activity.js` | "What the agents are doing" panel: `start` polls the steps of a request, `follow` takes steps from an open stream |
 | `frontend/js/sidebar-toggle.js` | Sidebar open/close button, Ctrl+B shortcut, and the collapsed state hint in `localStorage` |
 | `frontend/css/styles.css` | Global layout, themes, forms, tables, and dashboard styling |
 
@@ -29,6 +30,7 @@ The frontend is a vanilla HTML, CSS, and JavaScript single page application serv
 * Treat the backend project target URL as the source of truth. Do not add demo application URLs as frontend defaults.
 * The chat panel lives outside the view panels, so switching views never resets it. Its open state and active thread are `localStorage` hints only; always load the thread from the server.
 * Modules import each other with a `?v=N` cache busting query. Bump it when you change the imported file.
+* A view that starts agents has an `agent-activity-layout` wrapper in `index.html` with a `<view>-agent-activity` mount. Call `this.activityPanel(view).start(...)`, pass the returned `id` to the API call, and call `finish(succeeded)` in `finally`. Starting again for the same project and requirement joins the open run.
 
 ## Gotchas
 

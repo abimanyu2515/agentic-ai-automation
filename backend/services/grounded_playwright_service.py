@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import datetime, timezone
 from typing import Callable
 from uuid import UUID, uuid4
@@ -16,11 +17,17 @@ from backend.agents.playwright_agent import PlaywrightAgent
 from backend.models.state import WorkflowState
 from backend.models.test_case import EvaluationStatus, ScriptValidationStatus, TestCase
 from backend.repository.project_repository import get_project_repository
+from backend.services.agent_activity import record_activity
 from backend.services.object_repository_service import ObjectRepositoryService
 from backend.services.playwright_runner import PlaywrightRunner
 from backend.services.playwright_script_validation import validate_playwright_script
 
 logger = logging.getLogger(__name__)
+
+
+def _report(test_case: TestCase, message: str) -> None:
+    """One step in the live activity panel. Issue texts can quote test data, so give counts."""
+    record_activity("Script Validator", f'"{test_case.title}": {message}')
 
 
 class GroundedPlaywrightScriptService:
@@ -142,6 +149,10 @@ class GroundedPlaywrightScriptService:
         except SQLAlchemyError:
             raise
         except Exception:
+            record_activity(
+                "Application Inspector",
+                f"Live inspection failed; {len(cases)} test case(s) left unverified",
+            )
             self._mark_unverified(cases, "The selected site could not be inspected safely.")
             return
 
@@ -164,6 +175,7 @@ class GroundedPlaywrightScriptService:
                     f"Script validation could not complete ({type(exc).__name__})."
                 )
                 self.repo.update_test_case(latest_case)
+                _report(latest_case, f"validation stopped ({type(exc).__name__})")
 
     def _validate_and_run_case(self, project_id, requirement, test_case, evidence) -> None:
         feedback = None
@@ -203,6 +215,7 @@ class GroundedPlaywrightScriptService:
                         "The local TypeScript validator is unavailable."
                     )
                     self.repo.update_test_case(test_case)
+                    _report(test_case, "left unverified: the local TypeScript compiler is unavailable")
                     return
 
                 if unknown_keys:
@@ -211,7 +224,11 @@ class GroundedPlaywrightScriptService:
                         + ", ".join(unknown_keys)
                         + "; use only keys listed in the OBJECT REPOSITORY section, as plain quoted strings"
                     ] + latest_issues
-                if not latest_issues:
+                if latest_issues:
+                    _report(test_case, f"attempt {attempt}/2: static checks found {len(latest_issues)} issue(s)")
+                else:
+                    _report(test_case, f"attempt {attempt}/2: static checks passed · running it in Playwright")
+                    started = time.perf_counter()
                     result = self.runner.run(
                         rendered,
                         str(uuid4()),
@@ -219,15 +236,21 @@ class GroundedPlaywrightScriptService:
                     )
                     if result.status != "passed":
                         latest_issues = ["Playwright execution did not pass"]
+                    _report(
+                        test_case,
+                        f"attempt {attempt}/2: Playwright run {result.status} in {time.perf_counter() - started:.1f} s",
+                    )
 
             if not latest_issues:
                 test_case.script_validation_status = ScriptValidationStatus.VALIDATED
                 test_case.script_validation_completed_at = datetime.now(timezone.utc)
                 test_case.script_validation_diagnostic = None
                 self.repo.update_test_case(test_case)
+                _report(test_case, f"validated on attempt {attempt}/2")
                 return
 
             if attempt == 1:
+                _report(test_case, "refreshing the page evidence for one repair")
                 feedback = (
                     "The first script did not pass these checks: "
                     + "; ".join(latest_issues[:8])
@@ -253,6 +276,11 @@ class GroundedPlaywrightScriptService:
             test_case,
         )
         self.repo.update_test_case(test_case)
+        _report(
+            test_case,
+            f"failed validation after {test_case.script_validation_attempts} attempt(s) · "
+            f"{len(latest_issues)} open issue(s)",
+        )
 
     def _ingest_object_evidence(self, project_id: UUID, evidence: dict) -> None:
         """Feed reconnaissance candidates to the object repository; the prompt evidence stays unchanged."""

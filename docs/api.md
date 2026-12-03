@@ -573,6 +573,24 @@ Jobs are kept in memory for one hour after they finish. A backend restart loses 
 
 ---
 
+### Get Agent Activity
+
+```
+GET /api/v1/projects/{project_id}/agent-activity/{activity_id}?after=0
+```
+
+The live feed behind the "What the agents are doing" panel. The client creates a UUID and sends it as the `X-Activity-Id` header on a project request that runs agents, then polls this route while that request is open. Agents report steps for requirement import (file and Jira), **Generate Scenarios**, **Generate Backlog**, **Generate Test Cases**, test data generation, script generation jobs, and script validation batches (`validate-scripts`) today. The last two keep reporting after their start request returns, so keep polling until the job or batch ends. Starting a job that is already running adds its remaining steps to the new activity ID.
+
+**Response**: `{"steps": [{"seq", "agent", "message", "ai", "at"}]}`, oldest first, only steps with `seq` above `after`. `ai` is true when the step's result came from an LLM call. An unknown activity ID returns an empty list.
+
+The last 200 steps of a run are kept in memory and dropped after an hour without new steps. A backend restart loses them.
+
+A single test case run (`POST /projects/{project_id}/testcases/{test_case_id}/execute`) needs no activity ID. Its `execution-stream` carries each step as an event `{"status": "Activity", "activity": {"seq", "agent", "message", "ai", "at"}}`, always before the final `Completed` event. Batch and workspace runs report no steps.
+
+**Error**: `403` without access to the project, `404` if the project does not exist.
+
+---
+
 ### Update Playwright Script
 
 ```

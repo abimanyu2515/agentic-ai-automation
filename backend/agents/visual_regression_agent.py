@@ -35,6 +35,7 @@ AI triage runs later, outside the graph, so it never delays the run.
 
 from backend.agents.base import BaseAgent
 from backend.models.state import WorkflowState
+from backend.services.agent_activity import record_activity
 from backend.services.visual_regression_service import (
     VisualRegressionService,
     read_visual_file,
@@ -48,6 +49,7 @@ def _default_raw_reader(result):
 
 class VisualRegressionAgent(BaseAgent):
     name = "Visual Regression Agent"
+    display_name = "Visual Comparator"
 
     def __init__(self, visual_service: VisualRegressionService | None = None, raw_reader=None, triage_runner=None):
         self.visual_service = visual_service or VisualRegressionService()
@@ -85,6 +87,13 @@ class VisualRegressionAgent(BaseAgent):
             state.add_log(
                 f"{self.name}: {result.id} {report.status.value}, {counts.get('changed', 0)} changed, "
                 f"{counts.get('new', 0)} new, {counts.get('unchanged', 0)} unchanged"
+            )
+            record_activity(
+                self.display_name,
+                f"{self.case_title(state, result.test_case_id)}: "
+                + (f"compared {sum(counts.values())} page screenshot(s) with their baselines · "
+                   f"{counts.get('changed', 0)} changed, {counts.get('new', 0)} new, {counts.get('unchanged', 0)} unchanged"
+                   if report.status.value == "succeeded" else "the screenshots could not be compared"),
             )
             if counts.get("changed"):
                 self._schedule_triage(report.id)

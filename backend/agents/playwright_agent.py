@@ -68,6 +68,7 @@ from concurrent.futures import ThreadPoolExecutor
 import difflib
 import json
 import re
+import time
 from typing import Callable
 from uuid import UUID
 
@@ -75,6 +76,7 @@ from backend.agents.base import BaseAgent
 from backend.agents.test_data_agent import names_page_control
 from backend.models.state import WorkflowState
 from backend.models.test_case import TestCase
+from backend.services.agent_activity import record_activity, script_size
 from backend.services.llm_context import run_in_context
 from backend.services.llm import LLMService
 from backend.utils.prompts import load_prompt
@@ -461,6 +463,7 @@ def _format_steps(steps: list[str]) -> str:
 
 class PlaywrightAgent(BaseAgent):
     name = "Playwright Agent"
+    display_name = "Script Writer"
 
     def __init__(
         self,
@@ -575,8 +578,9 @@ class PlaywrightAgent(BaseAgent):
                 test_case.playwright_script = self._generate_multi_dataset_script(
                     test_case, framework, target_url, state
                 )
-                state.add_log(
-                    f"{self.name} finished: generated "
+                self.report(
+                    state,
+                    "Generated "
                     f"{min(len(test_case.test_data_sets), _MAX_SCRIPT_DATASETS)} "
                     f"data-driven Playwright tests for '{test_case.title}'"
                 )
@@ -629,8 +633,17 @@ class PlaywrightAgent(BaseAgent):
             )
             return state
 
+        self.report(
+            state,
+            f"Writing {len(approved)} {framework.capitalize()} script(s) · "
+            + (f"{len(state.dom_context.get('pages', []))} page(s) of live evidence" if state.dom_context
+               else "no live page evidence")
+            + (" · repairing the previous script" if state.repair_feedback else ""),
+        )
+
         def generate_script(test_case: TestCase) -> str:
-            return self._generate_script(
+            started = time.perf_counter()
+            script = self._generate_script(
                 test_case,
                 framework,
                 target_url,
@@ -638,6 +651,12 @@ class PlaywrightAgent(BaseAgent):
                 repair_feedback=state.repair_feedback,
                 feature_context=self._feature_context(state.requirement, test_case),
             )
+            self.report(
+                state,
+                f'"{test_case.title}": {script_size(script)} · LLM {time.perf_counter() - started:.1f} s',
+                ai=True,
+            )
+            return script
 
         if self.max_workers == 1 or len(approved) == 1:
             scripts = map(generate_script, approved)
@@ -662,6 +681,14 @@ class PlaywrightAgent(BaseAgent):
         field_notes: dict[str, str] | None = None,
     ) -> str:
         feature_context = self._feature_context(state.requirement, template_case)
+        pages = len((state.dom_context or {}).get("pages", []))
+        self.report(
+            state,
+            f"Writing a data-driven template with {len(markers)} data marker(s) from "
+            + (f"{pages} inspected page(s)" if pages else "the test case steps only")
+            + (" · repairing the previous script" if state.repair_feedback else ""),
+        )
+        started = time.perf_counter()
         template_script = self._generate_script(
             template_case,
             framework,
@@ -682,8 +709,9 @@ class PlaywrightAgent(BaseAgent):
         for attempt in range(1, _TEMPLATE_MARKER_RETRIES + 1):
             if not missing_markers:
                 break
-            state.add_log(
-                f"{self.name}: template omitted {len(missing_markers)} "
+            self.report(
+                state,
+                f"Template omitted {len(missing_markers)} "
                 f"required data marker(s); retrying template generation "
                 f"({attempt} of {_TEMPLATE_MARKER_RETRIES})"
             )
@@ -731,6 +759,12 @@ class PlaywrightAgent(BaseAgent):
                 f"{self.name}: generated test-data template omitted required "
                 f"data markers: {', '.join(missing_markers)}"
             )
+        self.report(
+            state,
+            f"Template ready: {script_size(template_script)} · all {len(markers)} data marker(s) present · "
+            f"LLM {time.perf_counter() - started:.1f} s",
+            ai=True,
+        )
         return template_script
 
     def _record_template(
@@ -784,8 +818,9 @@ class PlaywrightAgent(BaseAgent):
                 select_options=select_options,
             )
         except Exception as exc:
-            state.add_log(
-                f"{self.name}: live template recording failed ({type(exc).__name__}); "
+            self.report(
+                state,
+                f"Live template recording failed ({type(exc).__name__}); "
                 "using page evidence instead"
             )
             return None
@@ -795,8 +830,9 @@ class PlaywrightAgent(BaseAgent):
             marker for marker in markers.values() if marker not in script
         ]
         if missing_markers or not _looks_like_valid_code(script, "playwright"):
-            state.add_log(
-                f"{self.name}: live recorded template was incomplete; "
+            self.report(
+                state,
+                "Live recorded template was incomplete; "
                 "using page evidence instead"
             )
             return None
@@ -819,8 +855,10 @@ class PlaywrightAgent(BaseAgent):
         """Replace each dataset's dropdown value with the real option it means.
 
         A value with no close option is kept and logged: its test will fail
-        at that dropdown, and the log says which value to fix.
+        at that dropdown, and the log says which value to fix. The activity
+        panel gets the counts only, never the values.
         """
+        changed = unmatched = 0
         for row in rows:
             for field, options in dropdowns.items():
                 value = row["data"].get(field, "")
@@ -828,16 +866,23 @@ class PlaywrightAgent(BaseAgent):
                     continue
                 option = _match_option(value, options)
                 if option is None:
+                    unmatched += 1
                     state.add_log(
                         f"{self.name}: {row['id']} {field} value {value!r} is not an "
                         f"option of its dropdown; options are {', '.join(options[:15])}"
                     )
                 elif option != value:
                     row["data"][field] = option
+                    changed += 1
                     state.add_log(
                         f"{self.name}: {row['id']} {field} {value!r} changed to the "
                         f"dropdown's option {option!r}"
                     )
+        record_activity(
+            self.display_name,
+            f"Checked {len(rows)} dataset(s) against {len(dropdowns)} live dropdown(s): "
+            f"{changed} value(s) aligned to a real option, {unmatched} without a match",
+        )
 
     def _generate_multi_dataset_script(
         self,
@@ -865,8 +910,9 @@ class PlaywrightAgent(BaseAgent):
         )[:_MAX_SCRIPT_DATASETS]
         datasets = test_case.test_data_sets[:_MAX_SCRIPT_DATASETS]
         if len(test_case.test_data_sets) > len(datasets):
-            state.add_log(
-                f"{self.name}: scripting the first {len(datasets)} of "
+            self.report(
+                state,
+                f"Scripting the first {len(datasets)} of "
                 f"{len(test_case.test_data_sets)} datasets for '{test_case.title}'"
             )
         case_outcome = self._case_outcome(profiles, scenario.path_type)
@@ -905,8 +951,9 @@ class PlaywrightAgent(BaseAgent):
                 "data": {key: str(value) for key, value in dataset.items()},
             })
         if len(templates) > 1:
-            state.add_log(
-                f"{self.name}: used separate templates for accepted and rejected "
+            self.report(
+                state,
+                f"Used separate templates for accepted and rejected "
                 f"datasets of '{test_case.title}'"
             )
         if dropdowns:

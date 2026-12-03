@@ -51,6 +51,7 @@ from uuid import UUID
 
 from backend.agents.base import BaseAgent
 from backend.models.state import WorkflowState
+from backend.services.agent_activity import record_activity
 from backend.services.healing_report_service import HealingReportService
 from backend.services.object_repository_healing import (
     LocatorHealingService,
@@ -67,6 +68,7 @@ from backend.services.script_repair_service import (
 
 class SelfHealingAgent(BaseAgent):
     name = "Self Healing Agent"
+    display_name = "Self Healer"
 
     def __init__(
         self,
@@ -105,7 +107,7 @@ class SelfHealingAgent(BaseAgent):
             state = self._run(state)
         except Exception as exc:
             state.heal_rerun_test_case_ids = []
-            state.add_log(f"{self.name}: skipped after an error ({type(exc).__name__})")
+            self.report(state, f"Healing skipped after an error ({type(exc).__name__})")
         self._maybe_send_report(state)
         return state
 
@@ -162,10 +164,17 @@ class SelfHealingAgent(BaseAgent):
         reverted = self.healing_service.finish_pending(state, restored, passed=False)
         for test_case_id in passed:
             state.add_log(f"{self.name}: script fix for test case {test_case_id} kept, the rerun passed")
+            record_activity(
+                self.display_name, f"{self.case_title(state, test_case_id)}: script fix kept, the rerun passed"
+            )
         for test_case_id in restored:
             state.add_log(f"{self.name}: script fix for test case {test_case_id} restored as a suggestion, the rerun failed")
+            record_activity(
+                self.display_name,
+                f"{self.case_title(state, test_case_id)}: the rerun failed · old script restored, fix saved as a suggestion",
+            )
         for key in reverted:
-            state.add_log(f"{self.name}: heal of {key} put back as a suggestion, the test never passed with it")
+            self.report(state, f"Heal of {key} put back as a suggestion, the test never passed with it")
         state.add_log(f"{self.name} completed script verify phase")
         return state
 
@@ -176,32 +185,43 @@ class SelfHealingAgent(BaseAgent):
         waiting = False
         for heal in state.heal_results:
             if heal.get("verified") == "passed":
-                state.add_log(f"{self.name}: heal of {heal['key']} kept, the rerun passed")
+                self.report(state, f"Heal of {heal['key']} kept, the rerun passed")
             elif heal.get("verified") == "pending_script_repair":
                 waiting = True
-                state.add_log(
-                    f"{self.name}: heal of {heal['key']} resolved, but the test still failed; repairing the script"
+                self.report(
+                    state,
+                    f"Heal of {heal['key']} resolved, but the test still failed; repairing the script"
                 )
         for key in reverted:
-            state.add_log(f"{self.name}: heal of {key} put back as a suggestion, the rerun failed")
+            self.report(state, f"Heal of {key} put back as a suggestion, the rerun failed")
         state.add_log(f"{self.name} completed verify phase")
         return waiting
 
     def _heal_locators(self, state: WorkflowState) -> WorkflowState:
         state.add_log(f"{self.name} started heal phase (attempt {state.heal_attempts + 1})")
+        settings = self.healing_service.settings
+        record_activity(
+            self.display_name,
+            f"Matching {len(find_heal_targets(state))} broken locator(s) against elements captured in the run · "
+            f"applied from confidence {settings.auto_apply_threshold:.2f}, suggested from {settings.suggest_threshold:.2f}",
+        )
         results = self.healing_service.heal(state, attempt=state.heal_attempts + 1)
         state.heal_results.extend(results)
         applied = [heal for heal in results if heal["status"] == "applied"]
         for heal in results:
-            state.add_log(
-                f"{self.name}: {heal['status']} heal for {heal['key']} "
-                f"({heal['method']}, confidence {heal['confidence']:.2f})"
+            self.report(
+                state,
+                f"{heal['status'].capitalize()} heal for {heal['key']} "
+                f"({heal['method']}, confidence {heal['confidence']:.2f})",
+                ai=heal["method"] == "llm",
             )
+        if not results:
+            self.report(state, "No confident match found for the broken locator(s)")
         if applied:
             rerun = list(dict.fromkeys(UUID(str(t)) for heal in applied for t in heal["test_case_ids"]))
             state.heal_rerun_test_case_ids = rerun
             state.heal_attempts += 1
-            state.add_log(f"{self.name}: rerunning {len(rerun)} test case(s) once to check the heal")
+            self.report(state, f"Rerunning {len(rerun)} test case(s) once to check the heal")
         state.add_log(f"{self.name} completed heal phase: {len(applied)} applied, {len(results) - len(applied)} suggested")
         return state
 
@@ -211,6 +231,10 @@ class SelfHealingAgent(BaseAgent):
             self._settle_waiting(state, applied_ids=set())
             return state
         state.add_log(f"{self.name} started script repair phase for {len(targets)} test case(s)")
+        record_activity(
+            self.display_name,
+            f"Repairing {len(targets)} script(s) from the failure analysis and the pages captured in the run",
+        )
         entries = self.script_repair_service.repair(state)
         state.script_heal_results.extend(entries)
         applied = [entry for entry in entries if entry["status"] == "applied"]
@@ -219,12 +243,20 @@ class SelfHealingAgent(BaseAgent):
                 f"{self.name}: {entry['status']} script fix for test case {entry['test_case_id']} "
                 f"(RCA: {entry['rca_category']})"
             )
+            record_activity(
+                self.display_name,
+                f"{self.case_title(state, entry['test_case_id'])}: repaired script "
+                + ("passed every check and was applied" if entry["status"] == "applied"
+                   else "failed a check, saved as a suggestion"),
+            )
+        if len(entries) < len(targets):
+            record_activity(self.display_name, f"{len(targets) - len(entries)} script(s) got no usable fix")
         applied_ids = {entry["test_case_id"] for entry in applied}
         self._settle_waiting(state, applied_ids)
         if applied:
             state.heal_rerun_test_case_ids = [UUID(t) for t in dict.fromkeys(applied_ids)]
             state.script_repair_attempts += 1
-            state.add_log(f"{self.name}: rerunning {len(applied_ids)} test case(s) once to check the script fix")
+            self.report(state, f"Rerunning {len(applied_ids)} test case(s) once to check the script fix")
         state.add_log(
             f"{self.name} completed script repair phase: {len(applied)} applied, {len(entries) - len(applied)} suggested"
         )
@@ -258,4 +290,4 @@ class SelfHealingAgent(BaseAgent):
         if not unrepaired:
             return
         for key in self.healing_service.finish_pending(state, unrepaired, passed=False):
-            state.add_log(f"{self.name}: heal of {key} put back as a suggestion, the script could not be repaired")
+            self.report(state, f"Heal of {key} put back as a suggestion, the script could not be repaired")

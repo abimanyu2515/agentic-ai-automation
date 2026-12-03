@@ -1,6 +1,7 @@
 import logging
 import re
 import threading
+from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -22,6 +23,7 @@ from backend.agents.self_healing_agent import SelfHealingAgent
 from backend.agents.accessibility_agent import AccessibilityAgent
 from backend.repository.project_repository import get_project_repository
 from backend.services.knowledge_indexer import queue_defect_keys, queue_knowledge_source
+from backend.services.agent_activity import activity_sink, record_activity, script_size
 from backend.services.llm_context import llm_operation
 from backend.services.playwright_script_validation import (
     validate_playwright_script,
@@ -430,6 +432,13 @@ class WorkflowService:
                         + ", ".join(unknown_keys)
                         + "; use only keys listed in the OBJECT REPOSITORY section, as plain quoted strings"
                     )
+                record_activity(
+                    "Script Validator",
+                    f'"{test_case.title}": static checks, attempt {attempt}/2: '
+                    + (f"{len(issues)} issue(s)" if issues else "no issues")
+                    + (" · sending them back for one repair" if issues and attempt == 1 else "")
+                    + (" · saved for review" if issues and attempt == 2 else ""),
+                )
                 if not issues or attempt == 2:
                     break
                 logger.info(
@@ -449,6 +458,7 @@ class WorkflowService:
             test_case.script_validation_diagnostic = None
             self._flag_unknown_keys(project_id, test_case)
             repo.save_test_cases([test_case])
+            self._report_saved_script(test_case)
             return test_case
 
     def _object_repository(self):
@@ -464,6 +474,15 @@ class WorkflowService:
             test_case.script_validation_diagnostic = (
                 "Unknown object repository keys: " + ", ".join(unknown)
             )[:500]
+
+    @staticmethod
+    def _report_saved_script(test_case: TestCase) -> None:
+        record_activity(
+            "Script Validator",
+            f'"{test_case.title}": script saved ({script_size(test_case.playwright_script or "")}) · '
+            "not validated by a full run yet"
+            + (" · uses unknown object repository keys" if (test_case.script_validation_diagnostic or "").startswith("Unknown object repository keys") else ""),
+        )
 
     def _ingest_object_evidence(self, project_id: UUID, evidence: dict | None) -> None:
         """Feed reconnaissance candidates to the object repository, keeping the prompt evidence unchanged."""
@@ -585,6 +604,10 @@ class WorkflowService:
         evidence, as before.
         """
         if not getattr(project, "is_safe_test_environment", False):
+            record_activity(
+                "Application Inspector",
+                "Skipped live inspection: the project is not marked as a safe test environment",
+            )
             return None
         inspector = self.inspector
         if inspector is None:
@@ -605,6 +628,10 @@ class WorkflowService:
                 "Page inspection for script generation failed: project_id=%s error=%s",
                 project.id,
                 type(exc).__name__,
+            )
+            record_activity(
+                "Application Inspector",
+                "Live inspection failed; the script is written without page evidence",
             )
             return None
         self._ingest_object_evidence(project.id, evidence)
@@ -823,6 +850,11 @@ class WorkflowService:
         if new_scenarios:
             repo.save_scenarios(new_scenarios)
         repo.save_test_cases(case_state.generated_test_cases)
+        record_activity(
+            "Test Data Generator",
+            f"Saved {len(generated_cases)} approved test case(s), one per row: {len(new_scenarios)} new, "
+            f"{len(generated_cases) - len(new_scenarios)} updated",
+        )
 
         if generate_scripts:
             cases_missing_scripts = [
@@ -905,6 +937,7 @@ class WorkflowService:
         updated_tc = state.generated_test_cases[0]
         self._flag_unknown_keys(project_id, updated_tc)
         self.repo.save_test_cases([updated_tc])
+        self._report_saved_script(updated_tc)
         return updated_tc
 
     def _generate_live_verified_script(
@@ -951,6 +984,7 @@ class WorkflowService:
         test_case.script_validation_diagnostic = None
         self._flag_unknown_keys(project_id, test_case)
         self.repo.save_test_cases([test_case])
+        self._report_saved_script(test_case)
         return test_case
 
     @staticmethod
@@ -1073,6 +1107,31 @@ def run_execution_and_stream(workflow_service: WorkflowService, project_id: UUID
             event["healing"] = healing
         events.append(event)
 
+    def log_activity(agent, message, ai):
+        """A step for the "What the agents are doing" panel, sent on the same stream."""
+        if events and events[-1]["status"] == "Completed":
+            return  # the stream has ended, and readers expect that event to be the last one
+        events.append({
+            "status": "Activity",
+            "activity": {
+                "seq": sum("activity" in event for event in events) + 1,
+                "agent": agent, "message": message, "ai": ai,
+                "at": datetime.now(timezone.utc).isoformat(),
+            },
+        })
+
+    with activity_sink(log_activity):
+        _run_execution(
+            workflow_service, project_id, test_case_id, execution_id, background_tasks, project_config,
+            requested_by_user_id, log_event,
+        )
+
+
+def _run_execution(
+    workflow_service, project_id, test_case_id, execution_id, background_tasks, project_config,
+    requested_by_user_id, log_event,
+) -> None:
+    tc_id_str = str(test_case_id)
     try:
         log_event("Queued", "Queued in runner pipeline", "Waiting for runner slot allocation...")
         log_event("Preparing Environment", "Preparing execution runner environment", "Initiating process group for Playwright...")
@@ -1145,6 +1204,8 @@ def run_execution_and_stream(workflow_service: WorkflowService, project_id: UUID
                     summary["message"],
                     healing=summary,
                 )
+                if summary["outcome"] == "skipped":
+                    record_activity("Self Healer", summary["message"])
             return summary
 
         def on_log_callback(log_line: str):

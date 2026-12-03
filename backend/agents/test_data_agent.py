@@ -419,6 +419,7 @@ class TestDataAgent(BaseAgent):
     """Generates requirement-level data plans and unique per-case test data."""
 
     name = "TestData Agent"
+    display_name = "Test Data Generator"
 
     def __init__(
         self,
@@ -442,8 +443,17 @@ class TestDataAgent(BaseAgent):
         state.test_data_combinations = [item.model_dump(mode="python") for item in report.testable_combinations]
         state.generated_test_data = report.sample_dataset.get("rows", [])
 
-        state.add_log(f"{self.name} created a test-data plan with {len(state.generated_test_data)} rows")
+        fields = report.context_understood["fields_identified"]
+        self.report(
+            state,
+            f"Rule-based plan: {len(state.generated_test_data)} rows × {len(fields)} field(s) ({', '.join(fields)}) · "
+            f"{self._mix(report.coverage_summary)} · no LLM call",
+        )
         return state
+
+    @staticmethod
+    def _mix(coverage: dict[str, Any]) -> str:
+        return ", ".join(f"{coverage[f'{kind}_cases']} {kind}" for kind in ("positive", "negative", "boundary"))
 
     def _run_for_test_case(self, state: WorkflowState) -> WorkflowState:
         requirement = state.requirement
@@ -490,6 +500,11 @@ class TestDataAgent(BaseAgent):
             if key not in CASE_METADATA_FIELDS
         }
         positive_only = self._is_positive_case(scenario, test_case)
+        self.report(
+            state,
+            f'Planning 20 unique datasets for "{test_case.title}": {"positive" if positive_only else "negative"} case · '
+            f"{len(test_case.steps)} step(s) · {len(reserved_fingerprints)} dataset(s) of other cases excluded",
+        )
         application_context = context.get("application_context", {})
         if not isinstance(application_context, dict):
             raise ValueError(f"{self.name} received invalid application context")
@@ -549,6 +564,8 @@ class TestDataAgent(BaseAgent):
                 source_test_data=source_test_data,
                 reserved_fingerprints=reserved_fingerprints,
             )
+        if generated_datasets is not None:
+            self.report(state, f"Built {len(generated_datasets)} datasets with deterministic rules · no LLM call")
         # Fix every field the flow needs, step by step, before asking for
         # values. One reply that both plans and fills 20 rows tends to stop
         # at the first form (seen with small local models).
@@ -580,7 +597,7 @@ class TestDataAgent(BaseAgent):
                 )
             ) or None
         last_llm_error: LLMServiceError | None = None
-        for _ in (range(CASE_DATA_REQUESTS) if generated_datasets is None else []):
+        for attempt in (range(1, CASE_DATA_REQUESTS + 1) if generated_datasets is None else []):
             user_prompt = load_prompt(
                 "test_case_data_prompt.txt",
                 **prompt_context,
@@ -632,6 +649,9 @@ class TestDataAgent(BaseAgent):
                 # another LLM attempt with a fresh nonce.
                 last_llm_error = exc
                 state.add_log(f"{self.name}: LLM test-data attempt failed: {exc}")
+                self.report(
+                    state, f"LLM request {attempt}/{CASE_DATA_REQUESTS} failed · {len(collected)}/20 unique so far"
+                )
                 continue
             last_llm_error = None
             for dataset in candidate.datasets:
@@ -667,6 +687,12 @@ class TestDataAgent(BaseAgent):
                     f"{', '.join(sorted(set(stale)))} was not after {today.isoformat()}"
                 )
             if not usable:
+                self.report(
+                    state,
+                    f"LLM request {attempt}/{CASE_DATA_REQUESTS}: {len(candidate.datasets)} dataset(s) returned, "
+                    f"0 passed validation · {len(collected)}/20 unique so far",
+                    ai=True,
+                )
                 continue
             # All 20 rows must share one field set. The first reply with usable
             # data fixes it: the most common field set among the datasets that
@@ -686,8 +712,11 @@ class TestDataAgent(BaseAgent):
                     continue
                 accepted_fingerprints.add(fingerprint)
                 collected.append(dataset)
-            state.add_log(
-                f"{self.name}: collected {min(len(collected), 20)} of 20 unique datasets"
+            self.report(
+                state,
+                f"LLM request {attempt}/{CASE_DATA_REQUESTS}: {len(candidate.datasets)} dataset(s) returned, "
+                f"{len(usable)} passed validation · {min(len(collected), 20)}/20 unique so far",
+                ai=True,
             )
             if len(collected) >= 20:
                 generated_datasets = collected[:20]
@@ -786,9 +815,10 @@ class TestDataAgent(BaseAgent):
             }
             for dataset in generated_datasets
         ]
-        state.add_log(
-            f"{self.name} generated {len(input_datasets)} unique datasets "
-            f"for test case '{test_case.title}'"
+        self.report(
+            state,
+            f'Ready: {len(input_datasets)} unique datasets × {len(input_datasets[0])} field(s) for '
+            f'"{test_case.title}" · {self._mix(report.coverage_summary)}',
         )
         return state
 
@@ -1134,6 +1164,12 @@ class TestDataAgent(BaseAgent):
                 f"{', '.join(map(str, missing))}"
             )
         state.add_log(f"{self.name}: planned fields {', '.join(plan.field_names())}")
+        gaps = f" · {len(missing)} input step(s) still without a field" if missing else ""
+        self.report(
+            state,
+            f"Field plan: {len(plan.field_names())} input field(s) across {len(test_case.steps)} step(s){gaps}",
+            ai=True,
+        )
         return plan
 
     def _price_catalog(
@@ -1160,6 +1196,12 @@ class TestDataAgent(BaseAgent):
             f"{self.name}: price list of {len(catalog.products)} products"
             f" ({catalog.source or 'unstated source'}), tax rate "
             f"{catalog.tax_rate if catalog.tax_rate is not None else 'unknown'}"
+        )
+        self.report(
+            state,
+            f"Price list: {len(catalog.products)} product(s), tax rate "
+            f"{catalog.tax_rate if catalog.tax_rate is not None else 'unknown'} · totals are computed from it",
+            ai=True,
         )
         return catalog
 

@@ -46,6 +46,9 @@ Design Decision:
 
 from pydantic import BaseModel, Field, field_validator
 
+import time
+from collections import Counter
+
 from backend.agents.base import BaseAgent
 from backend.config.settings import get_settings
 from backend.models.common import Priority
@@ -110,6 +113,7 @@ class ScenarioAgent(BaseAgent):
     """
     
     name = "Scenario Agent"
+    display_name = "Scenario Designer"
 
     def __init__(self, llm_service: LLMService | None = None, scenario_count: int | None = None):
         """
@@ -156,15 +160,24 @@ class ScenarioAgent(BaseAgent):
             count=str(self.scenario_count),
         )
         prompt = with_project_knowledge(prompt, state.retrieved_context)
+        max_tokens = max(4096, self.scenario_count * 512)
+        context = f" · {len(state.retrieved_context)} knowledge chunk(s)" if state.retrieved_context else ""
+        self.report(
+            state,
+            f'Generating {self.scenario_count} scenario(s) from "{state.requirement.title}": '
+            f"{len(prompt):,}-character prompt · up to {max_tokens:,} output tokens{context}",
+        )
 
+        started = time.perf_counter()
         batch = self.llm_service.structured_generate(
             user=prompt,
             response_model=_GeneratedScenarioBatch,
             timeout=300,
             max_retries=1,
             num_retries=0,
-            max_tokens=max(4096, self.scenario_count * 512),
+            max_tokens=max_tokens,
         )
+        seconds = time.perf_counter() - started
 
         # The prompt asks for scenario_count, but the model may return more.
         # Keep the requested number so callers (and chat cards) get what they asked for.
@@ -185,5 +198,16 @@ class ScenarioAgent(BaseAgent):
                 )
             )
 
+        kept = batch.scenarios[: self.scenario_count]
+        if kept:
+            paths = Counter(item.path_type.replace("_", " ") for item in kept).most_common()
+            priorities = Counter(item.priority.value for item in kept).most_common()
+            self.report(
+                state,
+                f"Generated {len(kept)} scenario(s): {', '.join(f'{count} {path}' for path, count in paths)} · "
+                f"priority: {', '.join(f'{count} {priority}' for priority, count in priorities)} · "
+                f"avg confidence {sum(item.confidence for item in kept) / len(kept):.2f} · LLM {seconds:.1f} s",
+                ai=True,
+            )
         state.add_log(f"{self.name} generated {min(len(batch.scenarios), self.scenario_count)} scenarios")
         return state

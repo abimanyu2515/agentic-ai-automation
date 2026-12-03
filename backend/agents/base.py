@@ -37,6 +37,7 @@ Design Pattern:
 from abc import ABC, abstractmethod
 
 from backend.models.state import WorkflowState
+from backend.services.agent_activity import record_activity
 
 
 class BaseAgent(ABC):
@@ -51,6 +52,24 @@ class BaseAgent(ABC):
     """
     
     name: str
+    # Short name in the "What the agents are doing" panel; defaults to `name`.
+    display_name: str | None = None
+
+    def report(self, state: WorkflowState, message: str, ai: bool = False) -> None:
+        """Log a step and show it in the live activity panel.
+
+        The user reads this message: give counts, scores, thresholds and titles,
+        never credentials, test data values, record ids or raw exception text.
+        Pass ai=True only when the result came from a successful LLM call.
+        """
+        state.add_log(f"{self.name}: {message}")
+        record_activity(self.display_name or self.name, message, ai)
+
+    @staticmethod
+    def case_title(state: WorkflowState, test_case_id) -> str:
+        """A test case's quoted title for a reported step, which never shows its id."""
+        titles = {str(tc.id): tc.title for tc in state.generated_test_cases}
+        return f'"{titles.get(str(test_case_id), "Test case")}"'
 
     @abstractmethod
     def run(self, state: WorkflowState) -> WorkflowState:

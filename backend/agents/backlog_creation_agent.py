@@ -68,6 +68,8 @@ Design Philosophy:
     Produces sprint-ready backlog items with acceptance criteria.
 """
 
+import time
+
 from backend.agents.base import BaseAgent
 from backend.models.state import WorkflowState
 from backend.services.llm import LLMService
@@ -116,6 +118,7 @@ class BacklogCreationAgent(BaseAgent):
     """
     
     name = "Backlog Creation Agent"
+    display_name = "Backlog Planner"
 
     def __init__(self, llm_service: LLMService | None = None):
         """
@@ -151,7 +154,7 @@ class BacklogCreationAgent(BaseAgent):
         if not state.requirement:
             raise ValueError(f"{self.name} requires state.requirement to be set")
 
-        state.add_log(f"{self.name} started")
+        self.report(state, f'Building the epic → feature → user story tree for "{state.requirement.title}"')
 
         try:
             # Load standard roles_and_responsibilities prompt template
@@ -160,10 +163,12 @@ class BacklogCreationAgent(BaseAgent):
                 requirement_detail=f"Title: {state.requirement.title}\nDescription: {state.requirement.description}",
                 scenarios="N/A (Generating backlog prior to scenarios)"
             )
+            started = time.perf_counter()
             epic = self.llm_service.structured_generate(
                 user=prompt,
                 response_model=EpicResponse
             )
+            seconds = time.perf_counter() - started
 
             # Flat-map stories to state.user_stories and keep the hierarchical tree
             state.user_stories = []
@@ -179,6 +184,13 @@ class BacklogCreationAgent(BaseAgent):
                     state.user_stories.append(story_dict)
 
             state.add_log(f"{self.name}: Backlog tree created. Stories generated: {len(state.user_stories)}")
+            criteria = sum(len(story["acceptance_criteria"]) for story in state.user_stories)
+            self.report(
+                state,
+                f"Backlog tree: 1 epic → {len(epic.features)} feature(s) → {len(state.user_stories)} user "
+                f"story item(s) · {criteria} acceptance criteria · LLM {seconds:.1f} s",
+                ai=True,
+            )
 
             # Legacy unit test compatibility fallback: if scenarios are pre-populated, map notes
             if state.generated_scenarios:
@@ -192,5 +204,6 @@ class BacklogCreationAgent(BaseAgent):
 
         except Exception as e:
             state.add_log(f"{self.name} failed: {e}")
+            self.report(state, "Backlog creation stopped before it finished")
 
         return state

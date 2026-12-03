@@ -219,7 +219,9 @@ Client receives JSON response
 
 ## Agent Architecture - Complete Flow
 
-### Agent Hierarchy (16 Specialized Agents)
+### Agent Hierarchy
+
+The main path through the graph. [agents.md](agents.md) describes all 22 agents, including those that run from services. `QAAutomationOrchestratorAgent` is shown where it was designed to run, but nothing calls it yet.
 
 ```
 START

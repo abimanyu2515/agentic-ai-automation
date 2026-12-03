@@ -1,6 +1,6 @@
 # Agents
 
-The platform uses **15 specialized AI agents** orchestrated by a LangGraph `StateGraph`. Each agent implements `BaseAgent` and follows a strict contract: read from `WorkflowState`, process, write only its designated fields, return the updated state.
+The platform has **22 agents**. 19 of them are nodes of the LangGraph `StateGraph` in `backend/graph/workflow.py`. `TestDataAgent` and `ApplicationReconnaissanceAgent` run from services instead, and nothing calls `QAAutomationOrchestratorAgent` yet. Not every agent uses an LLM. Each agent implements `BaseAgent` and follows a strict contract: read from `WorkflowState`, process, write only its designated fields, return the updated state.
 
 ---
 
@@ -8,6 +8,10 @@ The platform uses **15 specialized AI agents** orchestrated by a LangGraph `Stat
 
 ```python
 class BaseAgent(ABC):
+    name: str
+    display_name: str | None = None  # name shown in the live activity panel
+
+    def report(self, state: WorkflowState, message: str, ai: bool = False) -> None: ...
     def run(self, state: WorkflowState) -> WorkflowState: ...
 ```
 
@@ -17,6 +21,44 @@ All agents:
 - SHOULD only modify fields within their responsibility domain
 - MUST NOT modify other agents' output fields
 - RAISE `ValueError` if preconditions are not met
+
+---
+
+## Live Agent Activity
+
+The "What the agents are doing" panel shows what each agent is working on: its name, the time, one sentence with real numbers, and a ✦ when the step came from an LLM. The logic is in `backend/services/agent_activity.py`.
+
+- `self.report(state, message, ai=False)` logs a step and shows it in the panel. `record_activity(agent, message, ai)` only shows it, for code without a `WorkflowState` or when the log line holds an id.
+- Both do nothing when no panel is listening, and a failing panel never fails the agent.
+- **Never put credentials, test data values, record ids, or raw exception text in a message.** Use counts, scores, thresholds, seconds, and titles. `self.case_title(state, id)` turns a test case id into its title.
+- Pass `ai=True` only when the LLM call succeeded. A fallback result gets no ✦. Never add an LLM call just to write a message.
+- Steps where nothing happened stay out, such as a scan that is switched off.
+
+| Panel name | Source |
+|---|---|
+| Requirement Importer | Requirement import routes (`backend/main.py`) |
+| Requirement Analyst | `RequirementAnalystAgent` |
+| Feature Mapper | `FeatureInventoryAgent` |
+| Knowledge Retriever | `KnowledgeRetrievalAgent` |
+| Backlog Planner | `BacklogCreationAgent` |
+| QA Strategist | `QAStoryAnalyzerAgent` |
+| Scenario Designer | `ScenarioAgent` |
+| Test Case Designer | `TestCaseAgent` |
+| Evaluator | `EvaluationAgent` |
+| Test Data Generator | `TestDataAgent`, `WorkflowService` |
+| Application Inspector | `ApplicationReconnaissanceAgent` |
+| Script Recorder | `backend/agents/script_generator_agent.py` |
+| Script Writer | `PlaywrightAgent` |
+| Script Validator | `WorkflowService`, `GroundedPlaywrightScriptService` |
+| Test Runner | `ExecutionAgent`, `BatchQueueManager` retries |
+| Failure Analyst | `ExecutionAnalysisAgent` |
+| Self Healer | `SelfHealingAgent` |
+| Accessibility Auditor | `AccessibilityAgent` |
+| Visual Comparator | `VisualRegressionAgent` |
+| Bug Reporter | `BugReportingAgent`, `BugReportService` |
+| Report Writer | `ReportAgent` |
+
+`SupervisorAgent`, `HumanApprovalAgent`, and `JiraSyncAgent` report no steps. Batch and workspace runs report none either. Steps are kept in memory only. How the browser receives them is in [api.md](api.md#get-agent-activity).
 
 ---
 
@@ -205,6 +247,40 @@ Evaluates generated test cases for quality. Performs:
 **State writes**: Sets `tc.evaluation_status`, `tc.evaluation_reason`, `tc.groundedness_score`, and `tc.unsupported_claims` for each test case
 
 **Operation**: `GENERATE_TESTCASES` (sub-step, always runs after TestCaseAgent)
+
+---
+
+### 9a. TestDataAgent
+
+**File**: `backend/agents/test_data_agent.py`
+**Specification**: [features/TestDataAgent.md](features/TestDataAgent.md)
+
+Creates synthetic test data. It is not a graph node: `WorkflowService` runs it for **Run TestDataAgent** (a requirement), **Generate Test Data** (one test case), and script generation when a test case needs datasets first.
+
+| Mode | When | How |
+|---|---|---|
+| Requirement | The state does not hold exactly one test case | A rule based plan of 20 rows, with no LLM call |
+| Test case | The state holds exactly one test case | Asks the `generation` LLM until it has 20 unique datasets that pass validation, within a limited number of requests |
+
+**State writes**: `state.test_data_report`, `state.test_data_combinations`, `state.generated_test_data`, and in test case mode the test case's `test_data`, `test_data_sets`, and `test_data_profiles`
+
+---
+
+### 9b. ApplicationReconnaissanceAgent
+
+**File**: `backend/agents/application_reconnaissance_agent.py`
+
+Inspects the project's target URL in a live browser, so scripts use controls that exist on the page. It is not a graph node and makes no LLM call. Every inspection needs a project marked as a safe test environment.
+
+| Caller | Method | Purpose |
+|---|---|---|
+| `WorkflowService` | `inspect_project` | Read only page evidence for data driven scripts |
+| `GroundedPlaywrightScriptService` | `inspect_project` | Evidence for script validation batches, refreshed once for a repair. It may submit an invalid login when the test case supplies the data |
+| `ObjectRepositoryScanService` | `inspect_urls` | Elements for an object repository scan |
+
+It never loads project credentials. Field values, passwords, query strings, and full page source are left out of the evidence.
+
+**State writes**: `state.dom_context`, only when called through `run`
 
 ---
 
@@ -442,7 +518,9 @@ Bidirectional JIRA synchronization:
 **File**: `backend/agents/automation_orchestrator_agent.py`
 **Prompt**: `backend/prompts/agents/automation_orchestrator/`
 
-A meta-agent that classifies test cases for the correct automation pathway. Runs before PlaywrightAgent to determine:
+> **Not in use.** The class exists, but neither the graph nor any service calls it, so no test case is classified today.
+
+A meta-agent designed to run before PlaywrightAgent and classify test cases for the correct automation pathway:
 
 | Classification | Action |
 |---|---|

@@ -198,6 +198,7 @@ def _format_test_cases_block(test_cases: list[TestCase]) -> str:
 
 class EvaluationAgent(BaseAgent):
     name = "Evaluation Agent"
+    display_name = "Evaluator"
 
     def __init__(self, llm_service: LLMService | None = None):
         self.llm_service = llm_service or LLMService(role="analysis", agent="evaluation_agent")
@@ -214,6 +215,13 @@ class EvaluationAgent(BaseAgent):
 
         state.add_log(f"{self.name} started")
         state.add_log(f"{self.name}: {_coverage_message(state)}")
+
+        covered = {tc.scenario_id for tc in state.generated_test_cases}
+        self.report(
+            state,
+            f"Evaluating {len(state.generated_test_cases)} test case(s) · scenario coverage "
+            f"{sum(s.id in covered for s in state.generated_scenarios)}/{len(state.generated_scenarios)}",
+        )
 
         state = self._evaluate(state)
         self._score_groundedness(state)
@@ -258,11 +266,20 @@ class EvaluationAgent(BaseAgent):
         state.add_log(
             f"{self.name}: groundedness scored for {len(test_cases)} test case(s), average {average:.2f}"
         )
+        self.report(
+            state,
+            f"Groundedness against {len(state.retrieved_context)} knowledge chunk(s): avg {average:.2f} · "
+            f"{sum(len(tc.unsupported_claims) for tc in test_cases)} unsupported claim(s)",
+            ai=True,
+        )
 
     def _evaluate(self, state: WorkflowState) -> WorkflowState:
         duplicate_count = _mark_duplicates(state.generated_test_cases, self.duplicate_threshold)
-        if duplicate_count:
-            state.add_log(f"{self.name}: rejected {duplicate_count} duplicate test case(s)")
+        self.report(
+            state,
+            f"Duplicate scan: Jaccard similarity ≥ {self.duplicate_threshold:.2f} on title + expected result · "
+            f"{duplicate_count} of {len(state.generated_test_cases)} rejected",
+        )
 
         candidates = [tc for tc in state.generated_test_cases if tc.evaluation_status != EvaluationStatus.REJECTED]
         if not candidates:
@@ -309,6 +326,16 @@ class EvaluationAgent(BaseAgent):
         state.add_log(
             f"{self.name} finished: {review_count} need review, "
             f"{duplicate_count + irrelevant_count} rejected ({duplicate_count} duplicates, {irrelevant_count} irrelevant)"
+        )
+        total = len(valid_evaluations)
+        relevance = sum(e.relevance for e in valid_evaluations) / total
+        completeness = sum(e.completeness for e in valid_evaluations) / total
+        self.report(
+            state,
+            f"Scored {total} test case(s): confidence avg {(relevance + completeness) / 2:.2f} "
+            f"(relevance {relevance:.2f}, completeness {completeness:.2f}) · {review_count} need review · "
+            f"{irrelevant_count} rejected below relevance {self.relevance_rejection_threshold:.2f}",
+            ai=True,
         )
         return state
 

@@ -123,8 +123,13 @@ class _Skip(Exception):
     """Ends the stage with retrieval_status "skipped" and the given reason."""
 
 
+class _Interrupted(_Skip):
+    """A skip after the search was announced, so the activity panel must close it."""
+
+
 class KnowledgeRetrievalAgent(BaseAgent):
     name = "Knowledge Retrieval Agent"
+    display_name = "Knowledge Retriever"
 
     def __init__(
         self,
@@ -189,10 +194,14 @@ class KnowledgeRetrievalAgent(BaseAgent):
         state.retrieved_context = []
         try:
             context, query, attempts = self._retrieve(state, sources)
+        except _Interrupted as reason:
+            self.report(state, "Knowledge search unavailable · continuing without project context")
+            return self._skip(state, str(reason))
         except _Skip as reason:
             return self._skip(state, str(reason))
         except Exception as exc:  # AC-20: never fail the workflow
             logger.warning("Retrieval stage %s failed: %s", self.stage, exc, exc_info=True)
+            self.report(state, "Knowledge search unavailable · continuing without project context")
             return self._skip(state, f"retrieval error: {type(exc).__name__}: {exc}")
 
         state.retrieval_query = query
@@ -202,6 +211,10 @@ class KnowledgeRetrievalAgent(BaseAgent):
         state.add_log(
             f"{self.name} finished (stage {self.stage}): {state.retrieval_status}, "
             f"{len(context)} chunks after {attempts} attempt(s)"
+        )
+        top_score = f" · top score {context[0]['score']:.2f}" if context else ""
+        self.report(
+            state, f"Context ready: {len(context)} chunk(s){top_score} · {attempts} search attempt(s)"
         )
         logger.info(
             "Retrieval stage %s project=%s status=%s chunks=%d attempts=%d",
@@ -243,6 +256,11 @@ class KnowledgeRetrievalAgent(BaseAgent):
         min_relevant = rag.min_relevant_chunks
         collected: dict[str, dict] = {}
         attempts = 0
+        self.report(
+            state,
+            f"Searching project knowledge: {', '.join(source.replace('_', ' ') for source in sources)} · "
+            f"top-k {top_k} · up to {max_attempts} attempt(s)",
+        )
 
         while True:
             attempts += 1
@@ -251,20 +269,30 @@ class KnowledgeRetrievalAgent(BaseAgent):
                     project, query, top_k=top_k, sources=sources, attempt=attempts, relevant_so_far=len(collected)
                 )
             except KnowledgeNotReady as exc:
-                raise _Skip(str(exc)) from exc
+                raise _Interrupted(str(exc)) from exc
             except RetrieverError as exc:
-                raise _Skip(f"knowledge search failed: {exc}") from exc
+                raise _Interrupted(f"knowledge search failed: {exc}") from exc
 
             fresh = [item for item in items if item["chunk_id"] not in collected]
             if fresh:
                 try:
                     kept = self._grade(query, fresh, attempt=attempts, sources=sources)
+                    self.report(
+                        state,
+                        f"Search {attempts}: {len(items)} chunk(s) retrieved → {len(kept)} of {len(fresh)} new graded relevant",
+                        ai=True,
+                    )
                 except LLMRateLimitTimeout as exc:
-                    raise _Skip(f"the retrieval role is busy: {exc}") from exc
+                    raise _Interrupted(f"the retrieval role is busy: {exc}") from exc
                 except (LLMServiceError, ValueError) as exc:
                     # AC-20: unparseable grades keep the best few, marked ungraded.
                     logger.warning("Retrieval stage %s: grading failed: %s", self.stage, exc)
                     state.add_log(f"{self.name}: grading failed, keeping the top {min_relevant} chunks by score")
+                    self.report(
+                        state,
+                        f"Search {attempts}: {len(items)} chunk(s) retrieved · grading failed, keeping the top "
+                        f"{min(min_relevant, len(fresh))} by score",
+                    )
                     best = sorted(fresh, key=lambda item: item["score"], reverse=True)[:min_relevant]
                     kept = [{**item, "graded": False} for item in best]
                 for item in kept:
@@ -277,14 +305,18 @@ class KnowledgeRetrievalAgent(BaseAgent):
                     query, attempt=attempts, sources=sources, kept_refs=_refs(list(collected.values()))
                 )
             except LLMRateLimitTimeout as exc:
-                raise _Skip(f"the retrieval role is busy: {exc}") from exc
+                raise _Interrupted(f"the retrieval role is busy: {exc}") from exc
             except LLMServiceError as exc:
                 logger.warning("Retrieval stage %s: query rewrite failed: %s", self.stage, exc)
                 state.add_log(f"{self.name}: query rewrite failed, keeping what was found")
                 break
             if not rewritten or rewritten == query:
                 break
-            state.add_log(f"{self.name}: rewrote the query after {len(collected)} relevant chunk(s)")
+            self.report(
+                state,
+                f"Rewrote the query: {len(collected)} relevant chunk(s) so far, target {min_relevant}",
+                ai=True,
+            )
             query = rewritten
 
         context = sorted(collected.values(), key=lambda item: item["score"], reverse=True)[:top_k]

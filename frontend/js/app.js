@@ -1,13 +1,14 @@
-import { API } from './api.js?v=32';
-import { ChatPanel } from './chat.js?v=13';
+import { API } from './api.js?v=35';
+import { ChatPanel } from './chat.js?v=16';
 import { OpenRows, ROW_VIEWS } from './chat-context.js?v=1';
-import { ObjectRepositoryView } from './object-repository.js?v=14';
-import { TokenUtilizationView } from './token-utilization.js?v=8';
+import { ObjectRepositoryView } from './object-repository.js?v=17';
+import { TokenUtilizationView } from './token-utilization.js?v=11';
 import { Components, escapeHTML, showToast } from './components.js?v=13';
 import { initSidebarToggle } from './sidebar-toggle.js?v=1';
-import { BugReportsView } from './bug-reports.js?v=6';
-import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=6';
-import { VisualScansPanel, renderVisualSection } from './visual.js?v=1';
+import { BugReportsView } from './bug-reports.js?v=9';
+import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=9';
+import { AgentActivityPanel } from './agent-activity.js?v=5';
+import { VisualScansPanel, renderVisualSection } from './visual.js?v=4';
 
 // Log analyser scores (0 to 1) shown as a percentage, or N/A when absent.
 function formatTriagePercent(value) {
@@ -666,17 +667,29 @@ class App {
     document.addEventListener('click', onDocumentClick);
   }
 
+  // The live "What the agents are doing" panel of a view, created on first use.
+  activityPanel(view) {
+    this.activityPanels ??= {};
+    this.activityPanels[view] ??= new AgentActivityPanel(document.getElementById(`${view}-agent-activity`));
+    return this.activityPanels[view];
+  }
+
   async uploadRequirementFile(file) {
     const container = document.getElementById('requirements-list-container');
     container.innerHTML = Components.Spinner(`Importing and parsing '${file.name}' requirements...`);
+    const activity = this.activityPanel('requirements').start(this.currentProject.id);
+    let succeeded = false;
     try {
       const releaseId = this.currentRelease ? this.currentRelease.id : null;
-      const imported = await API.importRequirements(this.currentProject.id, file, releaseId);
+      const imported = await API.importRequirements(this.currentProject.id, file, releaseId, activity.id);
+      succeeded = true;
       this.addLog(`Imported ${imported.length} requirement(s) from '${file.name}'`);
       await this.refreshProjectData();
     } catch (err) {
       if (!err.shown) alert(`Import failed: ${err.message}`);
       await this.refreshProjectData();
+    } finally {
+      void activity.finish(succeeded);
     }
   }
 
@@ -687,15 +700,20 @@ class App {
     }
     const container = document.getElementById('requirements-list-container');
     container.innerHTML = Components.Spinner(`Fetching JIRA Story '${issueKey}' and running Analyst pipeline...`);
+    const activity = this.activityPanel('requirements').start(this.currentProject.id);
+    let succeeded = false;
     try {
       const releaseId = this.currentRelease ? this.currentRelease.id : null;
-      await API.importJiraStory(this.currentProject.id, issueKey.trim(), releaseId);
+      await API.importJiraStory(this.currentProject.id, issueKey.trim(), releaseId, activity.id);
+      succeeded = true;
       this.addLog(`Imported user story from JIRA key: '${issueKey}'`);
       document.getElementById('jira-story-key-input').value = '';
       await this.refreshProjectData();
     } catch (err) {
       if (!err.shown) alert(`Import failed: ${err.message}`);
       await this.refreshProjectData();
+    } finally {
+      void activity.finish(succeeded);
     }
   }
 
@@ -1910,6 +1928,7 @@ class App {
 
   // Requirements Table
   renderRequirements() {
+    this.activityPanel('requirements').showFor(this.currentProject?.id);
     const container = document.getElementById('requirements-list-container');
     
     const tableHtml = Components.RequirementsTable(this.filteredRequirements, {
@@ -1973,6 +1992,7 @@ class App {
     this.resetOpenRows('scenarios');
     this.renderScenariosRequirementDropdown();
     const container = document.getElementById('scenarios-list-container');
+    this.activityPanel('scenarios').showFor(this.currentProject?.id, this.selectedRequirementId);
     
     if (!this.selectedRequirementId) {
       container.innerHTML = Components.EmptyState("Select Requirement", "Choose a requirement from the dropdown list to view or generate scenarios.");
@@ -1996,13 +2016,17 @@ class App {
           `AI is generating ${count} scenarios. The configured model may take up to 5 minutes to respond...`
         );
         genBtn.disabled = true;
+        const activity = this.activityPanel('scenarios').start(projectId, requirementId);
+        let succeeded = false;
         try {
           const generatedScenarios = await API.generateScenarios(
             projectId,
             requirementId,
             count,
-            mode
+            mode,
+            activity.id
           );
+          succeeded = true;
           if (!Array.isArray(generatedScenarios) || generatedScenarios.length === 0) {
             throw new Error('The request completed without returning any scenarios.');
           }
@@ -2043,6 +2067,7 @@ class App {
           }
           if (!err.shown) alert(`Scenario generation failed: ${err.message}`);
         } finally {
+          void activity.finish(succeeded);
           genBtn.disabled = false;
         }
       };
@@ -2226,6 +2251,7 @@ class App {
     `;
     select.value = selectedRequirement ? selectedRequirement.id : '';
     button.disabled = this.testDataAgentRunning || !this.currentProject || !select.value;
+    this.activityPanel('testdatagent').showFor(this.currentProject?.id, this.selectedRequirementId);
   }
 
   renderJiraTraceability() {
@@ -2349,6 +2375,7 @@ class App {
     this.resetOpenRows('testcases');
     this.renderTestCasesRequirementDropdown();
     const container = document.getElementById('testcases-list-container');
+    this.activityPanel('testcases').showFor(this.currentProject?.id, this.selectedRequirementId);
     
     if (!this.selectedRequirementId) {
       container.innerHTML = Components.EmptyState("Select Requirement", "Choose a requirement from the dropdown list to view or generate test cases.");
@@ -2379,8 +2406,11 @@ class App {
       genBtn.disabled = true;
       const projectId = this.currentProject.id;
       const requirementId = this.selectedRequirementId;
+      const activity = this.activityPanel('testcases').start(projectId, requirementId);
+      let succeeded = false;
       try {
-        const generatedTestCases = await API.generateTestCases(projectId, requirementId);
+        const generatedTestCases = await API.generateTestCases(projectId, requirementId, activity.id);
+        succeeded = true;
         if (!Array.isArray(generatedTestCases) || generatedTestCases.length === 0) {
           throw new Error("The request completed without returning any test cases.");
         }
@@ -2397,6 +2427,7 @@ class App {
       } catch (err) {
         if (!err.shown) alert(`Test case generation failed: ${err.message}`);
       } finally {
+        void activity.finish(succeeded);
         genBtn.disabled = false;
         this.renderTestCases();
       }
@@ -2450,21 +2481,7 @@ class App {
         this.openPlaywrightScriptWorkspace(id);
       },
       onRunWithHealing: (id, btn) => this.runTestCaseWithHealing(id, btn),
-      onGenerateScript: async (id, btn, framework) => {
-        btn.disabled = true;
-        btn.innerText = "Generating...";
-        try {
-          await API.generatePlaywrightScript(this.currentProject.id, id, framework);
-          this.addLog("Playwright script generated for test case");
-          await this.refreshProjectData();
-          this.renderTestCases();
-        } catch (err) {
-          if (!err.shown) alert(`Script generation failed: ${err.message}`);
-        } finally {
-          btn.disabled = false;
-          btn.innerText = "Generate Script";
-        }
-      },
+      onGenerateScript: (id, btn, framework) => this.generateTestCaseScript(id, btn, framework),
       onAddNote: async (id, note) => {
         try {
           await API.addTestCaseNote(id, note);
@@ -2541,11 +2558,13 @@ class App {
 
           const projectId = this.currentProject.id;
           const testCaseIds = approvedTCs.map(tc => tc.id);
+          const activity = this.activityPanel('testcases').start(projectId, this.selectedRequirementId);
           let batchStarted = false;
+          let succeeded = false;
           btn.disabled = true;
           btn.innerText = 'Validating scripts...';
           try {
-            await API.validateProjectScripts(projectId, testCaseIds);
+            await API.validateProjectScripts(projectId, testCaseIds, activity.id);
             batchStarted = true;
             if (validationStatus) validationStatus.textContent = 'Inspection and validation started.';
 
@@ -2567,6 +2586,7 @@ class App {
               if (batchCases.length < testCaseIds.length || finishedCount === testCaseIds.length) break;
               await new Promise(resolve => setTimeout(resolve, 2000));
             }
+            succeeded = true;
 
             if (this.currentProject?.id === projectId) {
               const batchCasesById = new Map(
@@ -2592,6 +2612,7 @@ class App {
               : `Script validation failed to start: ${err.message}`;
             if (validationStatus) validationStatus.textContent = message;
           } finally {
+            void activity.finish(succeeded);
             btn.disabled = !this.currentProject?.is_safe_test_environment;
             btn.innerText = 'Generate Playwright Scripts for All Approved Test Cases';
           }
@@ -2700,6 +2721,28 @@ class App {
     return checked;
   }
 
+  // Both test case tables use this: whichever rendered last owns the buttons of both.
+  async generateTestCaseScript(testCaseId, btn, framework) {
+    const projectId = this.currentProject.id;
+    const activity = this.activityPanel('testcases').start(projectId, this.selectedRequirementId);
+    let succeeded = false;
+    btn.disabled = true;
+    btn.innerText = "Generating...";
+    try {
+      await API.generatePlaywrightScript(projectId, testCaseId, framework, activity.id);
+      succeeded = true;
+      this.addLog("Playwright script generated for test case");
+      await this.refreshProjectData();
+      this.renderTestCases();
+    } catch (err) {
+      if (!err.shown) alert(`Script generation failed: ${err.message}`);
+    } finally {
+      void activity.finish(succeeded);
+      btn.disabled = false;
+      btn.innerText = "Generate Script";
+    }
+  }
+
   // Spec 0012, AC-15: both batch buttons share this. Generates a script for each
   // selected case that has none, five at a time, and reports (generated, total).
   // Returns how many it generated and throws on the first failure.
@@ -2710,20 +2753,25 @@ class App {
     });
     if (scriptless.length === 0) return 0;
 
+    const activity = this.activityPanel('testcases').start(this.currentProject.id, this.selectedRequirementId);
     let generated = 0;
-    for (let index = 0; index < scriptless.length; index += 5) {
-      const chunk = scriptless.slice(index, index + 5);
-      onProgress(generated, scriptless.length);
-      const results = await Promise.allSettled(chunk.map(tcId =>
-        API.generatePlaywrightScript(this.currentProject.id, tcId, this.currentProject.framework)
-          .then(result => {
-            generated += 1;
-            onProgress(generated, scriptless.length);
-            return result;
-          })
-      ));
-      const failedResult = results.find(result => result.status === 'rejected');
-      if (failedResult) throw failedResult.reason;
+    try {
+      for (let index = 0; index < scriptless.length; index += 5) {
+        const chunk = scriptless.slice(index, index + 5);
+        onProgress(generated, scriptless.length);
+        const results = await Promise.allSettled(chunk.map(tcId =>
+          API.generatePlaywrightScript(this.currentProject.id, tcId, this.currentProject.framework, activity.id)
+            .then(result => {
+              generated += 1;
+              onProgress(generated, scriptless.length);
+              return result;
+            })
+        ));
+        const failedResult = results.find(result => result.status === 'rejected');
+        if (failedResult) throw failedResult.reason;
+      }
+    } finally {
+      void activity.finish(generated === scriptless.length);
     }
     this.addLog(`Auto-generated scripts for ${scriptless.length} selected test cases.`);
     await this.refreshProjectData();
@@ -2825,10 +2873,13 @@ class App {
       );
     }
 
+    const activity = this.activityPanel('testdatagent').start(projectId, requirementId);
+    let dataGenerated = false;
     try {
       const dataResult = testCaseId
-        ? await API.generateTestDataForTestCase(projectId, requirementId, testCaseId)
-        : await API.generateTestDataCases(projectId, requirementId);
+        ? await API.generateTestDataForTestCase(projectId, requirementId, testCaseId, activity.id)
+        : await API.generateTestDataCases(projectId, requirementId, activity.id);
+      dataGenerated = true;
       const generatedCaseIds = dataResult.test_case_ids || [];
       const testCaseIds = generatedCaseIds;
       const expectedCaseCount = testCaseId ? 1 : 20;
@@ -3026,6 +3077,7 @@ class App {
           : `TestDataAgent failed: ${err.message}`
       );
     } finally {
+      void activity.finish(dataGenerated);
       this.testDataAgentRunning = false;
       updateTestCaseButtons(false, 'Generate Test Data');
       if (testDataAgentButton) {
@@ -3053,12 +3105,14 @@ class App {
     this.generatingTestDataCaseIds.add(testCaseId);
     this.renderTestCases();
 
+    const activity = this.activityPanel('testcases').start(projectId, requirementId);
     let generated = false;
     try {
       const result = await API.generateTestDataForTestCase(
         projectId,
         requirementId,
-        testCaseId
+        testCaseId,
+        activity.id
       );
       const testCaseIds = result.test_case_ids || [];
       const rows = result.test_data_report?.sample_dataset?.rows || [];
@@ -3092,6 +3146,7 @@ class App {
     } catch (err) {
       if (!err.shown) alert(`Test-data generation failed for "${selectedTestCase.title}": ${err.message}`);
     } finally {
+      void activity.finish(generated);
       this.generatingTestDataCaseIds.delete(testCaseId);
       this.renderTestCases();
       if (generated) {
@@ -3336,21 +3391,7 @@ class App {
       },
       // Both test case tables share window._testCaseActions, so each handler set needs this.
       onRunWithHealing: (id, btn) => this.runTestCaseWithHealing(id, btn),
-      onGenerateScript: async (id, btn) => {
-        btn.disabled = true;
-        btn.innerText = "Generating...";
-        try {
-          await API.generatePlaywrightScript(this.currentProject.id, id, this.currentProject?.framework);
-          this.addLog("Playwright script generated for test case");
-          await this.refreshProjectData();
-          this.renderTestCaseApproval();
-        } catch (err) {
-          if (!err.shown) alert(`Script generation failed: ${err.message}`);
-        } finally {
-          btn.disabled = false;
-          btn.innerText = "Generate Script";
-        }
-      },
+      onGenerateScript: (id, btn) => this.generateTestCaseScript(id, btn, this.currentProject?.framework),
       onAddNote: async (id, note) => {
         try {
           await API.addTestCaseNote(id, note);
@@ -3612,7 +3653,9 @@ class App {
     const projectId = this.currentProject.id;
 
     container.innerHTML = `
-      <div style="display: grid; grid-template-columns: 1fr; gap: 24px; min-height: 480px;">
+      <div class="agent-activity-layout">
+      <div class="agent-activity-mount" id="execution-agent-activity"></div>
+      <div class="agent-activity-main" style="display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; min-height: 480px;">
         <!-- LEFT PANEL: Terminal Log Stream -->
         <div class="section-card" hidden style="display: none; flex-direction: column; height: 100%;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
@@ -3688,6 +3731,7 @@ class App {
           </div>
         </div>
       </div>
+      </div>
     `;
 
     const terminal = document.getElementById('obs-terminal');
@@ -3741,14 +3785,21 @@ class App {
       }
       connBadge.className = "badge badge-rejected";
       connBadge.textContent = "Disconnected";
+      activity?.end('lost');
       source.close();
     };
 
     const healingIndicator = isBatch ? null : this.bindSelfHealingIndicator();
+    // Only a backend run of one test case reports agent steps, so the panel opens with the first one.
+    let activity = null;
 
     source.onmessage = (event) => {
       const data = JSON.parse(event.data);
       if (healingIndicator) healingIndicator.onEvent(data);
+      if (data.activity) {
+        activity ??= new AgentActivityPanel(document.getElementById('execution-agent-activity')).follow(streamId);
+        activity.add(data.activity);
+      }
       if (data.log) {
         const logLine = document.createElement('div');
         logLine.style.marginBottom = '4px';
@@ -3793,6 +3844,8 @@ class App {
         finished = true;
         connBadge.className = "badge badge-approved";
         connBadge.textContent = "Finished";
+        // A failed test is still a finished run; a run that broke has no result.
+        activity?.end(data.artifact ? 'done' : 'failed');
         source.close();
         this.refreshProjectData();
         if (isBatch && (data.status === 'Completed' || data.untracked !== true)) {
