@@ -90,8 +90,8 @@ object_repository:
     script_repair:
       # Repair the script from the log analyser's RCA (spec 0011, AC-18 to AC-21).
       enabled: true
-      min_rca_confidence: 0.6    # only "Flaky Test / Automation Issue" at or above this
-      max_attempts: 1
+      min_rca_confidence: 0.0    # only "Flaky Test / Automation Issue" at or above this
+      max_attempts: 2            # each attempt is checked by one rerun
 
 notifications:
   # Weekly self healing digest (spec 0011 amendment). Each healed run is queued,

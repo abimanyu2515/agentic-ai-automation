@@ -33,10 +33,12 @@ Changing a price affects new calls only. Past records keep the cost they were re
 
 ## Attribution
 
-- **Agent:** each agent constructs `LLMService(role=..., agent="<agent_name>")`.
+- **Agent:** each agent constructs `LLMService(role=..., agent="<agent_name>")`. Add a new agent name to `AGENT_STAGES` in `backend/services/token_usage_service.py`, or the page shows its stage as "Other".
+- **Self healing:** locator healing and script repair are both recorded as `self_healing_agent`. `PlaywrightAgent` writes the repair, so `ScriptRepairService` overrides the agent name through `llm_call_context`.
 - **Project and operation:**
   - `LLMContextMiddleware` (in `backend/services/llm_context.py`) tags every `/api/v1` request with its route and the project ID from the URL.
   - `WorkflowService` operations add a clean operation name (`generate_scenarios`, `generate_test_data`, and so on), a `run_id`, and the requirement or test case ID through `@llm_operation`.
+  - Batch runs are recorded as `execute_batch`, with the batch ID as `run_id`, whether they start from the page or from chat.
 - **Threads:** context does not cross into `ThreadPoolExecutor` workers on its own. Wrap the callable with `run_in_context(fn)`, as `TestCaseAgent` and `PlaywrightAgent` do.
 
 ## Storage

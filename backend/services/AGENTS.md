@@ -37,6 +37,8 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/object_repository_matcher.py` | `ObjectKeyResolver`: matches a recorded selector to a stored element by DOM node during generation |
 | `backend/services/object_repository_scan.py` | In memory Scan now jobs |
 | `backend/services/email_service.py` | Outgoing email; the only `smtplib` importer (`SmtpEmailSender`, `EmailSender` protocol) |
+| `backend/services/script_repair_service.py` | Stage 2 of self healing: in place script edits from the RCA, gates, apply, restore, and tester decisions |
+| `backend/services/data_driven_script.py` | Pure functions that cut dataset rows out of a script, put them back, and reject edits that check less |
 | `backend/services/healing_report_service.py` | Self healing summary: build, render, recipients (the user who ran it and the project owner), `queue` per healed run, and the weekly digest (`send_weekly_digest`, `healing_digest_worker`, Friday 18:00 by default); never raises |
 | `backend/services/healing_status.py` | `summarize_healing(state)`: the self healing outcome (running, healed, reverted, suggested, skipped with a reason, not needed, off) sent on the single test case execution stream for the live indicator |
 | `backend/services/healing_run_service.py` | Saved self healing runs (id = execution id) for the Execution Workspace: start, stage, finish, and the startup sweep of interrupted runs; run time writes never raise |
@@ -63,6 +65,7 @@ Services contain backend business behavior that supports API routes and workflow
 ## Gotchas
 
 * `playwright_runner.py` is the only direct Playwright subprocess integration.
+* The Python runner's folder is per test case and the next run overwrites it. `artifact_manager.publish_screenshots` copies each run's screenshots to its own `public/artifacts/<execution id>/` folder and fills `ExecutionResult.screenshots`, which the HTML report reads. A result that takes the caller's execution id needs `relink_screenshots`.
 * Never persist passwords or use a global application URL in place of the selected project's target URL.
 * The chat assistant is a service level loop, not a `WorkflowState` agent. Pass every dependency through its constructor so tests inject an LLM stub and an in memory store.
 * The chat model can only propose an action through a `propose_<type>` tool. Nothing runs until the user confirms, and confirm runs the saved `params`, never values the browser sends.
@@ -73,7 +76,7 @@ Services contain backend business behavior that supports API routes and workflow
 * Only `ExecutionService.finalize_execution` applies `[OBJREPO]` markers, and only `ExecutionService.apply_object_repository_harvest` ingests harvests. A harvest error must never change a run's result or fail a webhook.
 * Heals change locators only through `LocatorHealingService`, inside one `ObjectRepositoryStore.mutate`, and never touch a stored script. `locators_version` changes only on tester edits, heals, accepts, and reverts (spec 0011).
 * Self healing runs only on the backend run of one test case (`run_execution_and_stream`, started by **Run with self healing** or chat). Workspace and batch runs never heal; the automatic saved run path (spec 0011, AC-25 to AC-28) was reverted.
-* Self healing changes a stored script only through `ScriptRepairService`, and only after an automation issue RCA. A `Product Bug` RCA never changes a script. A saved repair holds keys only, and a script whose rerun fails is restored. Script heals live in their own store (`script_heal_store.py`), never inside the test case record, so a test case save can't drop them. `WorkflowService` takes the script fields from the store before its post run test case save (spec 0011 amendment).
+* Self healing changes a stored script only through `ScriptRepairService`, and only after an automation issue RCA. A `Product Bug` RCA never changes a script. A saved repair holds keys only, and a script whose rerun fails is restored. The LLM never sees or edits the dataset rows of a data driven script. Script heals live in their own store (`script_heal_store.py`), never inside the test case record, so a test case save can't drop them. `WorkflowService` takes the script fields from the store before its post run test case save (spec 0011 amendment).
 * The `orx` strategy mapping exists in three places that must agree: the injected block in `object_repository_script.py`, `playwright_locator` in `object_repository_matcher.py`, and the in page match table in `backend/playwrightt/lib/object-harvest.js`.
 * Get the retriever with `get_retriever()`. With RAG off it is a `NullRetriever`.
 * Knowledge indexer queue items carry IDs only, and every remote RAGFlow delete is saved as a `KnowledgeRemoteDelete` row before it is sent (spec 0007).

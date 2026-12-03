@@ -75,7 +75,7 @@ _Make one suggestion and one applied heal first (an unclear match, and a confide
 
 ## Script repair from the RCA (amendment 2026-11-26)
 
-_Use a safe test environment project with self healing on and `object_repository.healing.script_repair.enabled: true`. Use a test case that is not data driven._
+_Use a safe test environment project with self healing on and `object_repository.healing.script_repair.enabled: true`._
 
 Manual:
 1. Run the test case once so it passes. Expect no `self_healing_agent` phase in the live log, and no heal or script heal saved. (AC-1, no errors, no processing)
@@ -85,15 +85,17 @@ Manual:
    - (AC-18, AC-19, AC-21, AC-11, AC-14)
 3. Combine both changes: rename the button as in manual step 3 above, and add the flow change. Expect a stage 1 heal, then a rerun that resolves the key but fails later, then a stage 2 script fix, then a second rerun that passes. Both badges show, and there were no more than 2 reruns. (AC-10, AC-18)
 4. Break the app with a real product defect, for example by making the success message show the wrong total. Expect a `Product Bug` RCA, no script change, and a bug report draft. (AC-18)
-5. Make the repair impossible, for example by removing the target page's success state. Expect stage 2 to run, the rerun to fail, and the old script to be back. Both the script heal and any stage 1 heal show as suggestions. (AC-10, AC-21)
+5. Make the repair impossible, for example by removing the target page's success state. Expect stage 2 to run up to twice, each rerun to fail, and the old script to be back. Both the script heal and any stage 1 heal show as suggestions. (AC-10, AC-21)
 6. Edit the test case's script while a script suggestion is pending, then accept it. Expect 409 `script changed, review again`. (AC-21, AC-12)
 7. Set `script_repair.enabled: false` and repeat step 2. Expect no script change, and the failure goes to bug reporting. (AC-18)
 8. As a user with only test case view permission, expect no Accept, Reject, or Revert buttons on the script heal, and a direct POST returns 403. (AC-13)
 9. (*) Repeat steps 2, 5, and 6 on PostgreSQL. (AC-17)
 
 Value sourcing:
-- [ ] Give the analysis StubLLM a `Product Bug` with confidence 0.9, then `Flaky Test / Automation Issue` with confidence 0.5, then 0.7. Expect script repair only for the last one. (AC-18, RCA category and confidence)
-- [ ] Leave one `ok: false` marker for a key that wasn't healed. Expect no script repair, even with an automation issue RCA. (AC-18, locators resolved)
+- [ ] Give the analysis StubLLM a `Product Bug` with confidence 0.9, then `Flaky Test / Automation Issue` with confidence 0.5. Expect script repair only for the second one. (AC-18, RCA category and confidence)
+- [ ] Leave one `ok: false` marker for a key with no confident match. Expect script repair after the heal phase, and the key named in the repair feedback. (AC-18, locators resolved)
+- [ ] Repeat manual step 2 with a data driven test case. Expect every dataset to pass in the rerun, and the diff to show no change in the dataset rows. (AC-29, AC-30)
+- [ ] Break two separate steps of a script. Expect two fixes, two reruns, a passed result, and a diff from the original script. (AC-31)
 - [ ] Capture the script generation prompt. It contains the RCA's `root_cause_summary` and `failing_step` inside the untrusted data delimiters, lists the healed key's new locator, and contains no credential or test data value. (AC-19, feedback, keys in the prompt)
 - [ ] Make the StubLLM return a script with one fewer `expect(`. Expect a suggestion whose reason names the assertion gate, and no rerun. (AC-20, gates)
 - [ ] After a stage 2 rerun fails, the stored `playwright_script` equals the heal's `old_script` byte for byte. (AC-21, script to restore)

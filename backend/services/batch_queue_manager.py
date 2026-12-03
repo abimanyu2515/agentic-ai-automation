@@ -148,6 +148,8 @@ class BatchQueueManager:
                 # Collect artifacts into ArtifactManager
                 if raw_result.screenshot_path:
                     am.collect_screenshot("Final Page State", raw_result.screenshot_path)
+                # The last attempt's only: each attempt clears the runner's folder.
+                am.step_screenshots = list(getattr(raw_result, "step_screenshots", None) or [])
                 if raw_result.video_path:
                     am.collect_video(raw_result.video_path)
                 if raw_result.trace_path:

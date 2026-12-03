@@ -77,8 +77,6 @@ def _skip_reason(state: WorkflowState, result, settings) -> str:
             "Self healing never changes a script to hide a product defect."
         )
     case = next((tc for tc in state.generated_test_cases if tc.id == result.test_case_id), None)
-    if case is not None and case.test_data_sets:
-        return "This test case is data driven. Self healing does not repair data driven scripts."
     if case is not None and not case.playwright_script:
         return "This test case has no stored script to repair."
     repair = settings.script_repair
@@ -90,6 +88,8 @@ def _skip_reason(state: WorkflowState, result, settings) -> str:
                 f"The failure analysis confidence ({(result.confidence or 0.0):.0%}) is below the "
                 f"{repair.min_rca_confidence:.0%} needed to repair the script, and no object repository locator failed."
             )
+        if state.healing_note:
+            return state.healing_note
         return "A locator failed but self healing found no confident match on the page."
     if not category:
         return "The failure analysis gave no category, so self healing had nothing to act on."
@@ -134,7 +134,7 @@ def _summarize(state: WorkflowState) -> dict:
             "verified": entry.get("verified"),
             "rca_category": entry.get("rca_category"),
         }
-        for entry in state.script_heal_results
+        for entry in state.latest_script_heals()
     ]
     summary = {"outcome": SKIPPED, "message": "", "locator_heals": locator_heals, "script_heals": script_heals}
 
@@ -145,7 +145,7 @@ def _summarize(state: WorkflowState) -> dict:
     changes = locator_heals + script_heals
     if changes:
         kept = [c for c in changes if c["status"] == "applied" and c["verified"] == "passed"]
-        tried = [c for c in changes if c["status"] == "applied"]
+        tried = [c for c in changes if c["status"] == "applied" or c["verified"] == "failed"]
         loc_word = f"{len(locator_heals)} locator{'s' if len(locator_heals) != 1 else ''}"
         script_word = f"{len(script_heals)} script{'s' if len(script_heals) != 1 else ''}"
         what = " and ".join(w for w, n in ((loc_word, len(locator_heals)), (script_word, len(script_heals))) if n)

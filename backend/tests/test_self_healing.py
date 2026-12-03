@@ -851,8 +851,10 @@ def test_healing_status_explains_why_it_was_skipped():
     assert env["outcome"] == "skipped" and "Test Environment Issue" in env["message"]
     bug = summarize_healing(_status_state("Product Bug"))
     assert bug["outcome"] == "skipped" and "Product Bug" in bug["message"]
-    low = summarize_healing(_status_state("Flaky Test / Automation Issue", confidence=0.2))
-    assert low["outcome"] == "skipped" and "confidence" in low["message"]
+    failed_repair = _status_state("Flaky Test / Automation Issue", confidence=0.2)
+    failed_repair.healing_note = "The script repair got no usable answer from the LLM."
+    skipped = summarize_healing(failed_repair)
+    assert skipped["outcome"] == "skipped" and skipped["message"] == failed_repair.healing_note
     assert summarize_healing(_status_state(status=ExecutionStatus.PASSED))["outcome"] == "not_needed"
     assert summarize_healing(_status_state("Product Bug", enabled=False))["outcome"] == "off"
 
@@ -870,6 +872,16 @@ def test_healing_status_reports_kept_and_reverted_changes():
     state.script_heal_results = [{"script_heal_id": "s1", "test_case_id": "t", "status": "applied", "verified": "failed"}]
     reverted = summarize_healing(state)
     assert reverted["outcome"] == "reverted" and "Test Cases view" in reverted["message"]
+    # A restored fix is stored as a suggestion, and two attempts are still one script.
+    state.script_heal_results = [
+        {"script_heal_id": "s1", "test_case_id": "t", "status": "suggested", "verified": "failed"},
+        {"script_heal_id": "s2", "test_case_id": "t", "status": "suggested", "verified": "failed"},
+    ]
+    assert summarize_healing(state)["outcome"] == "reverted"
+    state.script_heal_results[1].update(status="applied", verified="passed")
+    healed = summarize_healing(state)
+    assert healed["outcome"] == "healed" and "Healed 1 script;" in healed["message"]
+    assert [h["script_heal_id"] for h in healed["script_heals"]] == ["s2"]
 
     state.script_heal_results = [{"script_heal_id": "s1", "test_case_id": "t", "status": "suggested", "verified": None}]
     assert summarize_healing(state)["outcome"] == "suggested"

@@ -17,6 +17,8 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import ts from 'typescript';
 import { workspaceSecretHeaders } from './backend-auth';
+import { expect as playwrightExpect } from 'playwright/test';
+import { assertionKey, createEngineExpect, stripAnsi } from './engine-expect';
 import {
   capturePages as visualCapturePages,
   capVisualPayload,
@@ -58,11 +60,7 @@ function toJavaScript(script: string): string {
   return transpiled.outputText;
 }
 
-// Default wait for the expect() shim's web-first assertions when the script
-// passes no timeout. Pages that confirm after a server-side delay (a booking
-// that takes about 5s to show its order number) failed at 5000ms although
-// the page was correct.
-const EXPECT_TIMEOUT_MS = 15000;
+const engineExpect = createEngineExpect(playwrightExpect);
 
 const HARVEST_OFF: HarvestSettings = { enabled: false, maxPages: 0, budgetMs: 0 };
 
@@ -667,305 +665,9 @@ export class ExecutionEngine {
                 }
               }
             ),
-            expect: (actual: any, message?: string) => {
-              // Playwright's expect(value, 'message') puts the message on the
-              // failure. Keep that, so a script can say which step it was
-              // checking instead of surfacing a bare timeout.
-              const withMessage = (fn: any) => {
-                if (typeof fn !== 'function' || typeof message !== 'string' || !message.trim()) return fn;
-                const prefix = (error: any) => {
-                  if (error instanceof Error) {
-                    error.message = `${message}\n${error.message}`;
-                    return error;
-                  }
-                  return new Error(`${message}\n${String(error)}`);
-                };
-                return (...args: any[]) => {
-                  try {
-                    const result = fn(...args);
-                    return result && typeof result.then === 'function'
-                      ? result.catch((error: any) => { throw prefix(error); })
-                      : result;
-                  } catch (error) {
-                    throw prefix(error);
-                  }
-                };
-              };
-              const baseAssertions: any = {
-                toBeVisible: async (options?: { timeout?: number }) => {
-                  if (actual && typeof actual.waitFor === 'function') {
-                    const timeout = options?.timeout || EXPECT_TIMEOUT_MS;
-                    // A styled radio or checkbox hides its native input and shows its
-                    // <label> instead, so the input never becomes visible. Treat such an
-                    // input as visible once one of its labels is, as a user would see it.
-                    const choiceLabelVisible = async (): Promise<boolean> => {
-                      try {
-                        return await actual.evaluate((el: any) => {
-                          const type = String(el.getAttribute?.('type') || '').toLowerCase();
-                          if (el.tagName !== 'INPUT' || !['radio', 'checkbox'].includes(type)) return false;
-                          return Array.from(el.labels || []).some((label: any) => {
-                            const box = label.getBoundingClientRect();
-                            const style = getComputedStyle(label);
-                            return box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
-                          });
-                        }, undefined, { timeout: 250 });
-                      } catch {
-                        return false;
-                      }
-                    };
-                    const deadline = Date.now() + timeout;
-                    while (true) {
-                      const remaining = deadline - Date.now();
-                      try {
-                        await actual.waitFor({ state: 'visible', timeout: Math.max(1, Math.min(500, remaining)) });
-                        return;
-                      } catch (error) {
-                        if (await choiceLabelVisible()) return;
-                        if (Date.now() >= deadline) throw error;
-                      }
-                    }
-                  } else if (actual && typeof actual.isVisible === 'function') {
-                    const visible = await actual.isVisible();
-                    if (!visible) {
-                      throw new Error(`Expected element to be visible`);
-                    }
-                  } else {
-                    if (!actual) throw new Error(`Expected value to be truthy`);
-                  }
-                },
-                toBeHidden: async (options?: { timeout?: number }) => {
-                  if (actual && typeof actual.waitFor === 'function') {
-                    await actual.waitFor({ state: 'hidden', timeout: options?.timeout || EXPECT_TIMEOUT_MS });
-                  } else if (actual && typeof actual.isHidden === 'function') {
-                    const hidden = await actual.isHidden();
-                    if (!hidden) {
-                      throw new Error(`Expected element to be hidden`);
-                    }
-                  } else {
-                    if (actual) throw new Error(`Expected value to be falsy`);
-                  }
-                },
-                toContainText: async (expected: string, options?: { timeout?: number }) => {
-                  if (actual && typeof actual.textContent === 'function') {
-                    const timeout = options?.timeout || EXPECT_TIMEOUT_MS;
-                    const startTime = Date.now();
-                    let text = '';
-                    while (Date.now() - startTime < timeout) {
-                      text = await actual.textContent();
-                      if (text && text.includes(expected)) {
-                        return;
-                      }
-                      await new Promise(resolve => setTimeout(resolve, 100));
-                    }
-                    throw new Error(`Expected element to contain text "${expected}", but got "${text}" (timed out after ${timeout}ms)`);
-                  } else {
-                    throw new Error(`toContainText is only supported on Locators`);
-                  }
-                },
-                toHaveText: async (expected: string, options?: { timeout?: number }) => {
-                  if (actual && typeof actual.textContent === 'function') {
-                    const timeout = options?.timeout || EXPECT_TIMEOUT_MS;
-                    const startTime = Date.now();
-                    let text = '';
-                    while (Date.now() - startTime < timeout) {
-                      text = await actual.textContent();
-                      if (text && text.trim() === expected.trim()) {
-                        return;
-                      }
-                      await new Promise(resolve => setTimeout(resolve, 100));
-                    }
-                    throw new Error(`Expected element to have text "${expected}", but got "${text}" (timed out after ${timeout}ms)`);
-                  } else {
-                    throw new Error(`toHaveText is only supported on Locators`);
-                  }
-                },
-                toHaveValue: async (expected: string, options?: { timeout?: number }) => {
-                  if (actual && typeof actual.inputValue === 'function') {
-                    const timeout = options?.timeout || EXPECT_TIMEOUT_MS;
-                    const startTime = Date.now();
-                    let val = '';
-                    while (Date.now() - startTime < timeout) {
-                      val = await actual.inputValue();
-                      if (val && val.trim() === expected.trim()) {
-                        return;
-                      }
-                      await new Promise(resolve => setTimeout(resolve, 100));
-                    }
-                    throw new Error(`Expected element to have value "${expected}", but got "${val}" (timed out after ${timeout}ms)`);
-                  } else if (actual && typeof actual.getAttribute === 'function') {
-                    const val = await actual.getAttribute('value');
-                    if (val && val.trim() === expected.trim()) {
-                      return;
-                    }
-                    throw new Error(`Expected element to have value "${expected}", but got "${val}"`);
-                  } else {
-                    throw new Error(`toHaveValue is only supported on Locators`);
-                  }
-                },
-                toHaveAttribute: async (name: string, expected: string | RegExp, options?: { timeout?: number }) => {
-                  if (actual && typeof actual.getAttribute === 'function') {
-                    const timeout = options?.timeout || EXPECT_TIMEOUT_MS;
-                    const startTime = Date.now();
-                    let val = '';
-                    while (Date.now() - startTime < timeout) {
-                      val = await actual.getAttribute(name);
-                      if (val !== null) {
-                        if (expected instanceof RegExp) {
-                          if (expected.test(val)) return;
-                        } else if (val.trim() === expected.trim()) {
-                          return;
-                        }
-                      }
-                      await new Promise(resolve => setTimeout(resolve, 100));
-                    }
-                    throw new Error(`Expected element to have attribute "${name}" with value "${expected}", but got "${val}" (timed out after ${timeout}ms)`);
-                  } else {
-                    throw new Error(`toHaveAttribute is only supported on Locators`);
-                  }
-                },
-                toHaveURL: async (expected: string | RegExp, options?: { timeout?: number }) => {
-                  if (actual && typeof actual.url === 'function') {
-                    const timeout = options?.timeout || EXPECT_TIMEOUT_MS;
-                    const startTime = Date.now();
-                    let currentUrl = '';
-                    while (Date.now() - startTime < timeout) {
-                      currentUrl = actual.url();
-                      if (expected instanceof RegExp) {
-                        if (expected.test(currentUrl)) return;
-                      } else if (currentUrl.includes(expected as string) || currentUrl === expected) {
-                        return;
-                      }
-                      await new Promise(resolve => setTimeout(resolve, 100));
-                    }
-                    throw new Error(`Expected page to have URL "${expected}", but got "${currentUrl}" (timed out after ${timeout}ms)`);
-                  } else {
-                    throw new Error(`toHaveURL is only supported on Page objects`);
-                  }
-                },
-                toBeDisabled: async (options?: { timeout?: number }) => {
-                  if (actual && typeof actual.isDisabled === 'function') {
-                    const timeout = options?.timeout || EXPECT_TIMEOUT_MS;
-                    const startTime = Date.now();
-                    let disabled = false;
-                    while (Date.now() - startTime < timeout) {
-                      disabled = await actual.isDisabled();
-                      if (disabled) return;
-                      await new Promise(resolve => setTimeout(resolve, 100));
-                    }
-                    throw new Error(`Expected element to be disabled (timed out after ${timeout}ms)`);
-                  } else {
-                    throw new Error(`toBeDisabled is only supported on Locators`);
-                  }
-                },
-                toBeEnabled: async (options?: { timeout?: number }) => {
-                  if (actual && typeof actual.isEnabled === 'function') {
-                    const timeout = options?.timeout || EXPECT_TIMEOUT_MS;
-                    const startTime = Date.now();
-                    let enabled = false;
-                    while (Date.now() - startTime < timeout) {
-                      enabled = await actual.isEnabled();
-                      if (enabled) return;
-                      await new Promise(resolve => setTimeout(resolve, 100));
-                    }
-                    throw new Error(`Expected element to be enabled (timed out after ${timeout}ms)`);
-                  } else {
-                    throw new Error(`toBeEnabled is only supported on Locators`);
-                  }
-                },
-                toBeChecked: async (options?: { timeout?: number }) => {
-                  if (actual && typeof actual.isChecked === 'function') {
-                    const timeout = options?.timeout || EXPECT_TIMEOUT_MS;
-                    const startTime = Date.now();
-                    let checked = false;
-                    while (Date.now() - startTime < timeout) {
-                      checked = await actual.isChecked();
-                      if (checked) return;
-                      await new Promise(resolve => setTimeout(resolve, 100));
-                    }
-                    throw new Error(`Expected element to be checked (timed out after ${timeout}ms)`);
-                  } else {
-                    throw new Error(`toBeChecked is only supported on Locators`);
-                  }
-                },
-                toBe: (expected: any) => {
-                  if (actual !== expected) {
-                    throw new Error(`Expected ${actual} to be ${expected}`);
-                  }
-                },
-                toBeDefined: () => {
-                  if (actual === undefined) {
-                    throw new Error(`Expected value to be defined`);
-                  }
-                },
-                toBeTruthy: () => {
-                  if (!actual) {
-                    throw new Error(`Expected ${actual} to be truthy`);
-                  }
-                },
-                toBeFalsy: () => {
-                  if (actual) {
-                    throw new Error(`Expected ${actual} to be falsy`);
-                  }
-                },
-                toBeNull: () => {
-                  if (actual !== null) {
-                    throw new Error(`Expected ${actual} to be null`);
-                  }
-                },
-                toContain: (expected: any) => {
-                  if (typeof actual?.includes === 'function') {
-                    if (!actual.includes(expected)) {
-                      throw new Error(`Expected ${actual} to contain ${expected}`);
-                    }
-                  } else {
-                    throw new Error(`toContain is not supported for ${typeof actual}`);
-                  }
-                },
-                not: new Proxy({}, {
-                  get: (target, propName: string) => {
-                    const negations: any = {
-                      toBe: (expected: any) => {
-                        if (actual === expected) {
-                          throw new Error(`Expected ${actual} not to be ${expected}`);
-                        }
-                      },
-                      toContain: (expected: any) => {
-                        if (typeof actual?.includes === 'function') {
-                          if (actual.includes(expected)) {
-                            throw new Error(`Expected ${actual} not to contain ${expected}`);
-                          }
-                        } else {
-                          throw new Error(`toContain is not supported for ${typeof actual}`);
-                        }
-                      },
-                      toEqual: (expected: any) => {
-                        if (JSON.stringify(actual) === JSON.stringify(expected)) {
-                          throw new Error(`Expected ${actual} not to equal ${expected}`);
-                        }
-                      }
-                    };
-                    if (negations[propName]) return withMessage(negations[propName]);
-                    return () => {
-                      console.warn(`[Expect Proxy] Negated assertion expect().not.${propName}() is a mock fallback.`);
-                    };
-                  }
-                })
-              };
-
-              return new Proxy(baseAssertions, {
-                get: (target, propName: string) => {
-                  if (propName === 'not') return target[propName];
-                  if (propName in target) return withMessage(target[propName]);
-                  console.warn(`[Expect Proxy] Assertion expect().${propName}() not explicitly supported, using dynamic fallback.`);
-                  return async (...args: any[]) => {
-                    if (actual && typeof actual.waitFor === 'function') {
-                      await actual.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
-                    }
-                    console.log(`[Expect Proxy] Dynamic fallback for ${propName} resolved successfully.`);
-                  };
-                }
-              });
-            }
+            // Playwright's own expect, so a script gets the same verdict here as in
+            // the Python runner (self healing, batch runs). See engine-expect.ts.
+            expect: engineExpect,
           };
 
           // Execute user script with context
@@ -1160,8 +862,8 @@ export class ExecutionEngine {
                 repeatedErrors = 0;
               } catch (err: any) {
                 if (queuedTests.length === 1) throw err;
-                const message = err?.message || String(err);
-                const errorKey = message.split('\n')[0];
+                const message = stripAnsi(err?.message || String(err));
+                const errorKey = assertionKey(message);
                 repeatedErrors = errorKey === previousError ? repeatedErrors + 1 : 1;
                 previousError = errorKey;
                 failures.push(`${queued.name}: ${message}`);
@@ -1246,6 +948,7 @@ export class ExecutionEngine {
 
           success = true;
         } catch (error: any) {
+          if (typeof error?.message === 'string') error.message = stripAnsi(error.message);
           const recoveryMgr = new RecoveryManager();
           const { action, nextRetryCount } = recoveryMgr.getRecoveryAction(error.message, retryCount);
           

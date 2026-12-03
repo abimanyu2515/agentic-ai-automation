@@ -55,6 +55,7 @@ from backend.models.execution_result import ExecutionResult, ExecutionStatus
 from backend.models.state import WorkflowState
 from backend.models.test_case import TestCase, TestCaseStatus
 from backend.services.agent_activity import record_activity
+from backend.services.artifact_manager import publish_screenshots
 from backend.services.playwright_runner import PlaywrightRunner, PlaywrightRunnerError
 from backend.models.batch_context import BatchContext, QueueItem
 from backend.services.batch_queue_manager import BatchQueueManager
@@ -283,6 +284,7 @@ class ExecutionAgent(BaseAgent):
                 trace_path=trace_path,
                 project_config_snapshot=self.project_config,
             )
+            publish_screenshots(res, artifacts.get("step_screenshots"))
             # Attach timeline & console logs to the raw payload of ExecutionResult
             res._raw_payload = {
                 "timeline": artifacts.get("timeline", []),

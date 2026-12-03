@@ -305,6 +305,7 @@ class ExecutionService:
         from backend.models.batch_context import BatchContext, QueueItem
         from backend.models.execution_result import ExecutionStatus
         from backend.services.batch_queue_manager import BatchQueueManager
+        from backend.services.llm_context import llm_call_context
         from backend.services.object_repository_service import ObjectRepositoryService
         from backend.services.playwright_runner import PlaywrightRunner
 
@@ -374,6 +375,9 @@ class ExecutionService:
                 "etr": f"{remaining * 30}s" if remaining else "0s",
             })
 
+        # A batch started from chat runs in a plain thread, which has no request
+        # context, so its LLM calls would be recorded without a project.
+        @llm_call_context(operation="execute_batch", project_id=project_id, run_id=batch_id)
         def run() -> None:
             marker_lines: dict[str, list[str]] = {}
 
@@ -408,6 +412,7 @@ class ExecutionService:
                 from backend.agents.execution_agent import _STATUS_MAP
                 from backend.models.test_case import TestCaseStatus
                 from backend.services.accessibility_service import read_a11y_file
+                from backend.services.artifact_manager import publish_screenshots
                 from backend.services.object_repository_harvest import read_harvest_file
                 from backend.services.playwright_runner import ARTIFACTS_ROOT
                 from backend.services.report_service import ReportService
@@ -436,6 +441,7 @@ class ExecutionService:
                         project_config_snapshot=project_config,
                         timeline=artifacts.get("timeline", []),
                     )
+                    publish_screenshots(result, artifacts.get("step_screenshots"))
                     result._raw_payload = {
                         "timeline": artifacts.get("timeline", []),
                         "logs": artifacts.get("logs", []),

@@ -83,8 +83,16 @@ class WorkflowState(BaseModel):
     markers_applied_result_ids: list[str] = Field(default_factory=list)
     # Script repair (spec 0011, AC-18 to AC-21). Runtime only. Written by SelfHealingAgent.
     # script_heal_results entries: script_heal_id, test_case_id, status, rca_category, verified.
+    # A second attempt adds a second entry for the test case; latest_script_heals() is what counts.
+    # locator_stage_done: locator healing can do no more, so an unresolved key goes to script repair.
+    # healing_note: why a script repair produced nothing, for the run's self healing message.
+    # repair_source_script: set only on the repair's own sub state; PlaywrightAgent then edits
+    # this script in place (dataset rows are placeholders) instead of writing a new one.
     script_repair_attempts: int = 0
     script_heal_results: list[dict] = Field(default_factory=list)
+    locator_stage_done: bool = False
+    healing_note: str | None = None
+    repair_source_script: str | None = None
     # Self healing summary, queued for the weekly digest email (spec 0011 amendment). Runtime only.
     # requested_by_user_id: set by WorkflowService, the user who started the run.
     # heal_report_status: written once by SelfHealingAgent when it finishes, so a
@@ -100,6 +108,11 @@ class WorkflowState(BaseModel):
             latest[result.test_case_id] = result
         order = list(dict.fromkeys(r.test_case_id for r in self.execution_results))
         return [latest[test_case_id] for test_case_id in order]
+
+    def latest_script_heals(self) -> list[dict]:
+        """The last script fix of each test case; a later attempt replaces the earlier one (spec 0011, AC-31)."""
+        return list({str(entry.get("test_case_id")): entry for entry in self.script_heal_results}.values())
+
     # One accessibility report per execution result (spec 0011). Written only by AccessibilityAgent.
     accessibility_results: list[AccessibilityReport] = Field(default_factory=list)
     # One visual regression report per captured execution result (spec 0013).

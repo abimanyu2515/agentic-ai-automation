@@ -233,7 +233,7 @@ class HealingReportService:
                 "verified": fix.get("verified"),
                 "outcome": _script_outcome(fix),
             }
-            for fix in state.script_heal_results
+            for fix in state.latest_script_heals()
         ]
 
         requirement = state.requirement

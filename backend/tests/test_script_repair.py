@@ -8,6 +8,7 @@ import pytest
 from backend.agents.base import BaseAgent
 from backend.agents.bug_reporting_agent import BugReportingAgent
 from backend.agents.execution_agent import ExecutionAgent
+from backend.agents.playwright_agent import PlaywrightAgent
 from backend.agents.report_agent import PASSED_AFTER_HEAL
 from backend.agents.self_healing_agent import SelfHealingAgent
 from backend.graph.workflow import build_graph
@@ -16,6 +17,7 @@ from backend.models.script_heal import ScriptHeal, trim_script_heals
 from backend.models.state import WorkflowState
 from backend.models.test_case import EvaluationStatus, TestCase
 from backend.repository.script_heal_store import InMemoryScriptHealStore, set_script_heal_store
+from backend.services.data_driven_script import mask_datasets
 from backend.services.object_repository_service import ObjectRepositoryConflict
 from backend.services.playwright_runner import PlaywrightRunResult
 from backend.services.script_repair_service import (
@@ -24,6 +26,8 @@ from backend.services.script_repair_service import (
     ScriptRepairService,
     build_feedback,
     count_assertions,
+    dom_context_from_harvest,
+    failure_page,
     is_repair_candidate,
 )
 from backend.tests.test_self_healing import (  # noqa: F401  (fixtures)
@@ -127,6 +131,7 @@ class FakeAgent:
     """Stands in for PlaywrightAgent: returns `script` and records what it was given."""
 
     def __init__(self, script=NEW_SCRIPT, on_run=None):
+        """script: one reply, a list with one reply per call, or a function of the script to edit."""
         self.script = script
         self.on_run = on_run
         self.seen = []
@@ -135,10 +140,17 @@ class FakeAgent:
         return self
 
     def run(self, state):
-        self.seen.append(SimpleNamespace(feedback=state.repair_feedback, dom_context=state.dom_context))
+        self.seen.append(SimpleNamespace(
+            feedback=state.repair_feedback, dom_context=state.dom_context, source=state.repair_source_script,
+        ))
         if self.on_run:
             self.on_run()
-        state.generated_test_cases[0].playwright_script = self.script
+        reply = self.script
+        if isinstance(reply, list):
+            reply = reply[min(len(self.seen), len(reply)) - 1]
+        if callable(reply):
+            reply = reply(state.repair_source_script)
+        state.generated_test_cases[0].playwright_script = reply
         return state
 
 
@@ -219,6 +231,20 @@ def test_a_passed_run_is_never_processed(repo, project, objrepo, artifacts):
 
 
 # ------------------------------------------------------------------ stage 2 only: AC-18, AC-19, AC-20, AC-21, AC-11
+
+
+def test_repair_tokens_are_recorded_as_self_healing(repo, project, objrepo, artifacts):
+    from backend.services.llm_context import current_llm_context
+
+    _seed(objrepo, project.id)
+    contexts = []
+    agent = FakeAgent(on_run=lambda: contexts.append(current_llm_context()))
+    _, case, _ = _run(repo, project, objrepo, artifacts, FlowRunner(artifacts), _repair(repo, artifacts, objrepo, agent))
+
+    [context] = contexts
+    assert context["agent"] == "self_healing_agent"
+    assert context["project_id"] == str(project.id) and context["test_case_id"] == str(case.id)
+    assert "agent" not in current_llm_context()  # later calls keep their own agent name
 
 
 def test_automation_failure_repairs_the_script_reruns_once_and_passes(repo, project, objrepo, artifacts):
@@ -319,8 +345,9 @@ def test_two_stages_that_never_pass_put_back_both_changes(repo, project, objrepo
     assert drafted == []  # bug reporting drafts only Product Bugs; this is an automation issue
 
 
-def test_a_heal_whose_key_fails_again_is_reverted_without_a_script_repair(repo, project, objrepo, artifacts):
+def test_a_heal_whose_key_fails_again_is_put_back_and_the_script_is_repaired(repo, project, objrepo, artifacts):
     _seed(objrepo, project.id)
+    before = objrepo.load(project.id).element_by_key(KEY)
     agent = FakeAgent()
 
     class StillBroken(FlowRunner):
@@ -331,9 +358,11 @@ def test_a_heal_whose_key_fails_again_is_reverted_without_a_script_repair(repo, 
 
     runner = StillBroken(artifacts)
     final, _, _ = _run(repo, project, objrepo, artifacts, runner, _repair(repo, artifacts, objrepo, agent))
-    assert len(final.execution_results) == 2
-    assert final.heal_results[0]["verified"] == "failed" and final.script_heal_results == []
-    assert agent.seen == []
+    assert len(final.execution_results) == 3  # first run, locator rerun, script rerun
+    assert final.heal_results[0]["verified"] == "failed" and final.heal_results[0]["status"] == "suggested"
+    assert objrepo.load(project.id).element_by_key(KEY).locators_version == 2 + before.locators_version
+    assert f"use another locator: {KEY}" in agent.seen[0].feedback
+    assert final.script_heal_results[0]["verified"] == "failed"
 
 
 # ------------------------------------------------------------------ AC-18 trigger
@@ -341,9 +370,9 @@ def test_a_heal_whose_key_fails_again_is_reverted_without_a_script_repair(repo, 
 
 @pytest.mark.parametrize(
     "category, confidence",
-    [("Product Bug", 0.9), ("Test Environment Issue", 0.9), (AUTOMATION_ISSUE, 0.5)],
+    [("Product Bug", 0.9), ("Test Environment Issue", 0.9), ("Product Bug", 0.1)],
 )
-def test_only_a_confident_automation_issue_changes_a_script(repo, project, objrepo, artifacts, category, confidence):
+def test_only_an_automation_issue_changes_a_script(repo, project, objrepo, artifacts, category, confidence):
     _seed(objrepo, project.id)
     agent = FakeAgent()
     runner = FlowRunner(artifacts)
@@ -366,12 +395,15 @@ def test_trigger_rules_for_one_result():
 
     state.run_marker_lines[str(result.id)] = [_marker(False)]  # a locator still fails: stage 1's job
     assert not is_repair_candidate(state, result, case)
+    assert is_repair_candidate(state.model_copy(update={"locator_stage_done": True}), result, case)
+    assert is_repair_candidate(state.model_copy(update={"heal_attempts": 1}), result, case)
     state.run_marker_lines = {}
 
     data_driven = case.model_copy(update={"test_data_sets": [{"user": "a"}]})
-    assert not is_repair_candidate(state, result, data_driven)
+    assert is_repair_candidate(state, result, data_driven)
+    assert is_repair_candidate(state, result.model_copy(update={"confidence": 0.1}), case)
     assert not is_repair_candidate(state.model_copy(update={"healing_enabled": False}), result, case)
-    assert not is_repair_candidate(state.model_copy(update={"script_repair_attempts": 1}), result, case)
+    assert not is_repair_candidate(state.model_copy(update={"script_repair_attempts": 2}), result, case)
     passed = result.model_copy(update={"status": ExecutionStatus.PASSED})
     assert not is_repair_candidate(state, passed, case)
 
@@ -576,6 +608,338 @@ def test_an_llm_failure_during_repair_saves_nothing(repo, project, objrepo, arti
     final, case, drafted = _run(repo, project, objrepo, artifacts, FlowRunner(artifacts), _repair(repo, artifacts, objrepo, Failing(), store))
     assert store.list_heals(project.id) == [] and final.script_heal_results == []
     assert repo.get_test_case(case.id).playwright_script == OLD_SCRIPT
+
+
+# ------------------------------------------------------------------ AC-29, AC-30 data driven scripts
+
+
+DATA_ROWS = [
+    {"id": f"TD-{n:02d}", "type": "positive", "data": {"email": f"user{n}@corp.example", "city": f"Town-{n}]"}}
+    for n in range(1, 6)
+]
+DATA_TEMPLATE = """import { test, expect } from '@playwright/test';
+
+test('__ID__ Login works', async ({ page }) => {
+  await page.goto(process.env.TARGET_URL || 'https://app.example.test/login');
+  await page.locator('#email').fill('__M1__');
+  await page.locator('#city').fill('__M2__');
+  const btn = await orx(page, 'login.login');
+  await btn.click();
+  await expect(page.getByText('Dashboard')).toBeVisible();
+});
+"""
+DATA_SCRIPT = PlaywrightAgent._data_driven_loop_script([(
+    "datasets", "Datasets", DATA_TEMPLATE,
+    {"__ID__": "row.id", "__M1__": 'row.data["email"]', "__M2__": 'row.data["city"]'}, DATA_ROWS,
+)])
+
+
+def _confirm(source):
+    """The edit a good model makes: handle the new confirm dialog."""
+    return source.replace(
+        "await btn.click();", "await btn.click();\n      await page.getByRole('button', { name: 'Confirm' }).click(); // confirmDialog"
+    )
+
+
+def _data_case(repo, project, script=DATA_SCRIPT):
+    datasets = [row["data"] for row in DATA_ROWS]
+    return _case(repo, project, script=script, test_data=datasets[0], test_data_sets=datasets)
+
+
+def test_a_data_driven_script_is_repaired_rerun_and_kept_with_its_rows(repo, project, objrepo, artifacts):
+    from backend.services.healing_status import summarize_healing
+
+    _seed(objrepo, project.id)
+    requirement, case = _data_case(repo, project)
+    agent, store = FakeAgent(_confirm), InMemoryScriptHealStore()
+    final, _, _ = _run(
+        repo, project, objrepo, artifacts, FlowRunner(artifacts), _repair(repo, artifacts, objrepo, agent, store),
+        case=case, requirement=requirement,
+    )
+    assert [r.status for r in final.execution_results] == [ExecutionStatus.FAILED, ExecutionStatus.PASSED]
+    # The model never saw a row, and the saved script is the old one plus the edit.
+    assert "__DATASET_ROWS_1__" in agent.seen[0].source
+    assert "corp.example" not in agent.seen[0].source and "Town-" not in agent.seen[0].source
+    stored = repo.get_test_case(case.id)
+    assert stored.playwright_script == _confirm(DATA_SCRIPT)
+    assert stored.test_data_sets == case.test_data_sets
+    assert store.list_for_test_case(case.id)[0].old_script == DATA_SCRIPT
+    summary = summarize_healing(final)
+    assert summary["outcome"] == "healed" and "Healed 1 script;" in summary["message"]
+
+
+@pytest.mark.parametrize("bad, reason", [
+    (lambda s: _confirm(s).replace('row.data["city"]', "'Paris'"), "no longer used: city"),
+    (lambda s: _confirm(s).replace("await expect(page.getByText('Dashboard')).toBeVisible();", ""), "fewer assertions"),
+    (lambda s: _confirm(s).replace("await page.goto(", "test.skip(row.id === 'TD-02'); await page.goto("), "skips"),
+])
+def test_a_data_driven_fix_that_checks_less_is_never_applied(repo, project, objrepo, artifacts, bad, reason):
+    _seed(objrepo, project.id)
+    requirement, case = _data_case(repo, project)
+    agent, store = FakeAgent(bad), InMemoryScriptHealStore()
+    final, _, _ = _run(
+        repo, project, objrepo, artifacts, FlowRunner(artifacts), _repair(repo, artifacts, objrepo, agent, store),
+        case=case, requirement=requirement,
+    )
+    assert len(final.execution_results) == 1 and repo.get_test_case(case.id).playwright_script == DATA_SCRIPT
+    [heal] = store.list_for_test_case(case.id)
+    assert heal.status == "suggested" and reason in heal.reason
+    assert len(agent.seen) == 2 and reason in agent.seen[1].feedback  # told once what was wrong
+
+
+def test_a_fix_that_loses_the_rows_is_never_saved_and_the_run_says_why(repo, project, objrepo, artifacts):
+    from backend.services.healing_status import summarize_healing
+
+    _seed(objrepo, project.id)
+    requirement, case = _data_case(repo, project)
+    store = InMemoryScriptHealStore()
+    agent = FakeAgent(lambda s: _confirm(s).replace("__DATASET_ROWS_1__", "[]"))
+    final, _, _ = _run(
+        repo, project, objrepo, artifacts, FlowRunner(artifacts), _repair(repo, artifacts, objrepo, agent, store),
+        case=case, requirement=requirement,
+    )
+    assert store.list_heals(project.id) == [] and repo.get_test_case(case.id).playwright_script == DATA_SCRIPT
+    summary = summarize_healing(final)
+    assert summary["outcome"] == "skipped" and "no change that keeps" in summary["message"]
+
+
+def test_a_rejected_edit_is_corrected_in_the_same_attempt(repo, project, objrepo, artifacts):
+    _seed(objrepo, project.id)
+    requirement, case = _data_case(repo, project)
+    agent = FakeAgent([lambda s: _confirm(s).replace("__DATASET_ROWS_1__", "[]"), _confirm])
+    final, _, _ = _run(
+        repo, project, objrepo, artifacts, FlowRunner(artifacts), _repair(repo, artifacts, objrepo, agent),
+        case=case, requirement=requirement,
+    )
+    assert final.script_heal_results[0]["verified"] == "passed" and final.script_repair_attempts == 1
+
+
+def test_a_failed_second_edit_keeps_the_first_one_and_its_reason(repo, project, objrepo, artifacts):
+    _seed(objrepo, project.id)
+    requirement, case = _case(repo, project)
+    store = InMemoryScriptHealStore()
+    repair = _repair(repo, artifacts, objrepo, FakeAgent([WEAKER_SCRIPT, OLD_SCRIPT]), store)
+    _run(repo, project, objrepo, artifacts, FlowRunner(artifacts), repair, case=case, requirement=requirement)
+    [heal] = store.list_for_test_case(case.id)
+    assert heal.new_script == WEAKER_SCRIPT and "fewer assertions" in heal.reason
+
+
+def test_a_plain_script_with_saved_datasets_is_repaired_as_a_plain_script(repo, project, objrepo, artifacts):
+    _seed(objrepo, project.id)
+    requirement, case = _data_case(repo, project, script=OLD_SCRIPT)
+    agent = FakeAgent()
+    final, _, _ = _run(
+        repo, project, objrepo, artifacts, FlowRunner(artifacts), _repair(repo, artifacts, objrepo, agent),
+        case=case, requirement=requirement,
+    )
+    assert agent.seen[0].source == OLD_SCRIPT and final.script_heal_results[0]["verified"] == "passed"
+
+
+def test_an_unreadable_dataset_loop_is_left_alone_and_the_run_says_why(repo, project, objrepo, artifacts):
+    _seed(objrepo, project.id)
+    requirement, case = _data_case(repo, project, script=DATA_SCRIPT.replace("of datasets)", "of datasets.slice(1))"))
+    agent = FakeAgent(_confirm)
+    final, _, _ = _run(
+        repo, project, objrepo, artifacts, FlowRunner(artifacts), _repair(repo, artifacts, objrepo, agent),
+        case=case, requirement=requirement,
+    )
+    assert agent.seen == [] and "can't be repaired safely" in final.healing_note
+
+
+def test_the_repair_prompt_has_the_script_and_no_dataset_value(repo, project, objrepo, artifacts):
+    _seed(objrepo, project.id)
+    requirement, case = _data_case(repo, project)
+    case.steps = ['Enter "user1@corp.example" as the email', "Click Log in"]
+    repo.update_test_case(case)
+
+    class LLM:
+        prompts = []
+
+        def generate(self, system, user, **kwargs):
+            self.prompts.append(user)
+            return "```typescript\n" + _confirm(user.split("FAILING SCRIPT:\n")[1]).strip() + "\n```"
+
+    llm = LLM()
+    repair = _repair(repo, artifacts, objrepo, agent=lambda: PlaywrightAgent(llm_service=llm, repo=repo))
+    final, _, _ = _run(
+        repo, project, objrepo, artifacts, FlowRunner(artifacts), repair, case=case, requirement=requirement,
+    )
+    assert final.script_heal_results[0]["verified"] == "passed"
+    [prompt] = llm.prompts
+    assert "corp.example" not in prompt and "Town-" not in prompt and "secret_sauce" not in prompt
+    assert 'Enter "row.data["email"]" as the email' in prompt and "fields: email, city" in prompt
+    assert "login.login" in prompt and "A Confirm dialog now opens" in prompt
+    saved = repo.get_test_case(case.id).playwright_script
+    assert mask_datasets(saved).arrays == mask_datasets(DATA_SCRIPT).arrays
+
+
+# ------------------------------------------------------------------ AC-31 second attempt, and locators with no match
+
+
+class TwoFaults(FlowRunner):
+    """Needs two separate fixes, one for each rerun."""
+
+    def run(self, script, run_id, **kwargs):
+        self.calls.append(run_id)
+        _write_harvest(self.artifacts, run_id, RENAMED if self.needs_heal else ORIGINAL, CANCEL)
+        if self.needs_heal and '"Log in"' not in script:
+            return PlaywrightRunResult(status="failed", duration_seconds=1.0, stdout_lines=[_marker(False, 0, 3)])
+        passed = "confirmDialog" in script and "secondFix" in script and not self.always_fail
+        return PlaywrightRunResult(
+            status="passed" if passed else "failed", duration_seconds=1.0,
+            error_message=None if passed else "Timeout", stdout_lines=[_marker(True, 0, 1)],
+        )
+
+
+def _second_fix(source):
+    if "confirmDialog" not in source:
+        return _confirm(source)
+    return source.replace("// confirmDialog", "// confirmDialog secondFix")
+
+
+@pytest.mark.parametrize("needs_heal", [False, True])
+def test_the_second_attempt_continues_from_the_first_fix(repo, project, objrepo, artifacts, needs_heal):
+    """With needs_heal this is the longest path: three reruns inside one graph run."""
+    _seed(objrepo, project.id)
+    requirement, case = _data_case(repo, project)
+    agent, store = FakeAgent(_second_fix), InMemoryScriptHealStore()
+    final, _, _ = _run(
+        repo, project, objrepo, artifacts, TwoFaults(artifacts, needs_heal=needs_heal),
+        _repair(repo, artifacts, objrepo, agent, store), case=case, requirement=requirement,
+    )
+    assert len(final.execution_results) == (4 if needs_heal else 3)
+    assert final.execution_results[-1].status == ExecutionStatus.PASSED and final.execution_report is not None
+    assert final.script_repair_attempts == 2 and "confirmDialog" in agent.seen[1].source
+    assert repo.get_test_case(case.id).playwright_script == _second_fix(_confirm(DATA_SCRIPT))
+    heals = sorted(store.list_for_test_case(case.id), key=lambda h: h.created_at)
+    assert [h.status for h in heals] == ["rejected", "applied"]  # no stale suggestion is left
+    assert heals[1].old_script == DATA_SCRIPT  # a revert goes back to the tester's script
+    if needs_heal:
+        assert final.heal_results[0]["verified"] == "passed"
+    assert len([r for r in final.execution_report.self_healing if r["kind"] == "script"]) == 1
+
+
+def test_two_failed_attempts_restore_the_original_script(repo, project, objrepo, artifacts):
+    before = _seed(objrepo, project.id)
+    requirement, case = _data_case(repo, project)
+    store = InMemoryScriptHealStore()
+    final, _, _ = _run(
+        repo, project, objrepo, artifacts, TwoFaults(artifacts, needs_heal=True, always_fail=True),
+        _repair(repo, artifacts, objrepo, FakeAgent(_second_fix), store), case=case, requirement=requirement,
+    )
+    assert len(final.execution_results) == 4
+    assert repo.get_test_case(case.id).playwright_script == DATA_SCRIPT
+    assert [h.status for h in store.list_for_test_case(case.id)].count("suggested") == 1
+    # The locator heal waited for both attempts, then went back too.
+    assert final.heal_results[0]["verified"] == "failed"
+    assert objrepo.load(project.id).element_by_key(KEY).fingerprint == before.fingerprint
+
+
+def test_a_product_bug_found_by_the_rerun_stops_the_second_attempt(repo, project, objrepo, artifacts):
+    _seed(objrepo, project.id)
+    requirement, case = _data_case(repo, project)
+
+    class BugAfterRerun(Triage):
+        def run(self, state):
+            self.category = "Product Bug" if state.script_repair_attempts else AUTOMATION_ISSUE
+            return super().run(state)
+
+    agent = FakeAgent(_second_fix)
+    final, _, drafted = _run(
+        repo, project, objrepo, artifacts, TwoFaults(artifacts), _repair(repo, artifacts, objrepo, agent),
+        triage=BugAfterRerun(), case=case, requirement=requirement,
+    )
+    assert len(agent.seen) == 1 and len(drafted) == 1
+    assert repo.get_test_case(case.id).playwright_script == DATA_SCRIPT
+
+
+def test_a_broken_locator_with_no_match_is_fixed_in_the_script(repo, project, objrepo, artifacts):
+    _seed(objrepo, project.id)
+
+    class ButtonGone(FlowRunner):
+        def run(self, script, run_id, **kwargs):
+            self.calls.append(run_id)
+            _write_harvest(self.artifacts, run_id, CANCEL)  # nothing on the page looks like the old button
+            if "orx(page" in script.split("test('Login works'")[1]:
+                return PlaywrightRunResult(status="failed", duration_seconds=1.0, stdout_lines=[_marker(False, 0, 3)])
+            return PlaywrightRunResult(status="passed", duration_seconds=1.0)
+
+    fixed = OLD_SCRIPT.replace("await orx(page, 'login.login')", "page.locator('#cancel')")
+    agent = FakeAgent(fixed)
+    final, case, _ = _run(repo, project, objrepo, artifacts, ButtonGone(artifacts), _repair(repo, artifacts, objrepo, agent))
+    assert final.execution_results[-1].status == ExecutionStatus.PASSED
+    assert f"use another locator: {KEY}" in agent.seen[0].feedback
+    assert repo.get_test_case(case.id).playwright_script == fixed
+
+
+# ------------------------------------------------------------------ AC-30 locator gate, with the real validator
+
+
+def _field(label, placeholder, element_id):
+    return {
+        "element_type": "input", "role": "textbox", "label": label, "placeholder": placeholder,
+        "attributes": {"data-testid": "", "id": element_id, "name": "", "tag": "input", "type": "text"},
+        "locators": [
+            {"strategy": "role", "value": "textbox", "options": {"name": label}, "match_count": 1},
+            {"strategy": "label", "value": label, "options": {}, "match_count": 1},
+            {"strategy": "placeholder", "value": placeholder, "options": {}, "match_count": 1},
+            {"strategy": "css", "value": f"#{element_id}", "options": {}, "match_count": 1},
+        ],
+    }
+
+
+@pytest.mark.parametrize("locator, allowed", [
+    ("getByLabel('Work email')", True),
+    ("getByPlaceholder('name@company')", True),
+    ("locator('#work-email')", True),
+    ("getByRole('textbox', { name: 'Work email' })", True),
+    ("getByTestId('login-btn')", True),
+    ("getByRole('button', { name: 'Login' })", True),  # on both pages, unique on each
+    ("getByText('Dashboard')", True),                  # not captured, but the old script used it
+    ("getByLabel('Invented')", False),
+    ("locator('#invented')", False),
+])
+def test_a_new_locator_must_be_on_a_captured_page(locator, allowed):
+    from backend.services import playwright_script_validation as validation
+
+    dom = dom_context_from_harvest([
+        {"url": URL, "elements": [ORIGINAL, _field("Work email", "name@company", "work-email")]},
+        {"url": "https://app.example.test/help", "elements": [ORIGINAL]},
+    ], [], 20)
+    old = DATA_SCRIPT.replace("await orx(page, 'login.login')", "page.locator('#old')")
+    new = old.replace("page.locator('#email')", f"page.{locator}")
+    try:
+        assert validation.validate_repaired_script(old, old, dom, "The dashboard opens") == []
+        issues = validation.validate_repaired_script(new, old, dom, "The dashboard opens")
+        broken = validation.validate_repaired_script(new + "\n}", old, dom, "The dashboard opens")
+    except RuntimeError:
+        pytest.skip("The TypeScript compiler of the Playwright workspace is not installed")
+    assert (issues == []) is allowed, issues
+    assert "TypeScript compilation failed" in broken
+
+
+def test_controls_on_the_page_at_the_failure_are_evidence_and_its_text_is_not(tmp_path):
+    from backend.services.log_evidence_collector import LogEvidenceCollector
+    from backend.services.playwright_script_validation import _unobserved_locators
+
+    folder = tmp_path / "run" / "test-results" / "x"
+    folder.mkdir(parents=True)
+    (folder / "error-context.md").write_text(
+        '# Page snapshot\n\n```yaml\n- heading "Oops" [level=1] [ref=e1]\n' + "- text: filler\n" * 1000
+        + '- dialog:\n  - button "Say \\"OK\\"" [ref=e2]\n  - \'button "Confirm" [ref=e3]\'\n'
+        + '  - link "Hi secret_sauce"\n```\n',
+        encoding="utf-8",
+    )
+    result = ExecutionResult(test_case_id=uuid4(), status=ExecutionStatus.FAILED, trace_path=str(folder / "trace.zip"))
+    snapshot = LogEvidenceCollector(tmp_path).failure_snapshot(result, ["secret_sauce"])
+    page = failure_page(snapshot)
+    assert [e["name"] for e in page["elements"]] == ['Say "OK"', "Confirm"]
+    assert len(page["snapshot"]) == 6000 and "secret_sauce" not in snapshot
+    assert _unobserved_locators("page.getByRole('button', { name: 'Confirm' })", {"pages": [page]}) == set()
+    assert _unobserved_locators("page.getByRole('heading', { name: 'Oops' })", {"pages": [page]})
+    assert failure_page("") is None
+    outside = result.model_copy(update={"trace_path": str(tmp_path.parent / "trace.zip")})
+    assert LogEvidenceCollector(tmp_path).failure_snapshot(outside) == ""
 
 
 # ------------------------------------------------------------------ AC-12, AC-13 routes

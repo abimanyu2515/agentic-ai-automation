@@ -467,10 +467,12 @@ POST /api/v1/projects/{project_id}/requirements/{requirement_id}/generate-testca
 
 Triggers TestCaseAgent → EvaluationAgent → HumanApprovalAgent pipeline via LangGraph.
 
-**Prerequisites**: At least one approved scenario for the requirement.
+**Prerequisites**: At least one approved scenario without an approved test case.
 
-**Response**: `200` — Array of `TestCaseResponse`
-**Error**: `400` if no approved scenarios, `500` on generation failure.
+Scenarios that already have an approved (or frozen) test case are skipped, and all their test cases are kept. For the other approved scenarios, the new test cases replace the existing ones. To generate an approved test case again, reject or delete it first.
+
+**Response**: `200` — Array of `TestCaseResponse`, only the newly generated test cases
+**Error**: `400` if there are no approved scenarios or all of them already have an approved test case, `500` on generation failure.
 
 ---
 

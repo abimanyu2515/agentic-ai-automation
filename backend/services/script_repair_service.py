@@ -1,16 +1,19 @@
 """
 ScriptRepairService (spec 0011 amendment, AC-18 to AC-21).
 
-Stage 2 of self healing. When a test case still fails, every object repository
-locator resolved, and the log analyser's RCA says `Flaky Test / Automation
-Issue`, the script is regenerated through PlaywrightAgent's existing repair
-feedback path:
+Stage 2 of self healing. When a test case still fails, locator healing has
+nothing left to do, and the log analyser's RCA says `Flaky Test / Automation
+Issue`, PlaywrightAgent edits the failing script in place (`state.repair_source_script`):
 
+* a data driven script is edited with its dataset rows cut out, and the same
+  rows are put back afterwards (AC-29, see `data_driven_script.py`),
 * the feedback is built from the RCA and wrapped as untrusted data (AC-19),
-* the page evidence is the failed run's redacted `harvest.json` (AC-19),
+* the page evidence is the failed run's redacted `harvest.json` (AC-19) and
+  Playwright's snapshot of the page at the failure (AC-30),
 * the new script must pass the gates (AC-20) before it is applied,
 * an applied script is rerun once; a failed rerun restores the old script and
-  keeps the fix as a suggestion (AC-21).
+  keeps the fix as a suggestion (AC-21),
+* while attempts remain, the next one continues from the fix that failed (AC-31).
 
 Scripts change only here. A `Product Bug` or `Test Environment Issue` RCA
 never changes a script. The run phases (`repair`, `verify`) never raise
@@ -35,6 +38,14 @@ from backend.models.script_heal import ScriptHeal, trim_script_heals
 from backend.models.test_case import ScriptValidationStatus, TestCase
 from backend.repository.script_heal_store import ScriptHealIntegrityError, get_script_heal_store
 from backend.services import object_repository_harvest as harvest
+from backend.services.data_driven_script import (
+    DatasetLoopError,
+    count_assertions,
+    edit_issues,
+    mask_datasets,
+    restore_datasets,
+)
+from backend.services.llm_context import llm_call_context
 from backend.services.object_repository_service import (
     ObjectRepositoryConflict,
     ObjectRepositoryError,
@@ -49,7 +60,20 @@ REPAIRED_DIAGNOSTIC = "Repaired by self healing"
 SCRIPT_CHANGED = "script changed, review again"
 MAX_FEEDBACK_CHARS = 2000
 MAX_EVIDENCE_LINES = 8
-_EXPECT = re.compile(r"\bexpect\s*\(")
+MAX_ERROR_CHARS = 600
+# Edits asked for per attempt: the first one, then one that sees the failed checks.
+EDITS_PER_ATTEMPT = 2
+# Controls whose label and placeholder the page evidence lists as form fields.
+_FIELD_TYPES = ("input", "select", "checkbox", "radio", "textarea")
+MAX_SNAPSHOT_CHARS = 6000
+# Controls in Playwright's aria snapshot, such as `- button "Confirm" [ref=e4]`. Headings
+# and text are left out on purpose: an assertion must not be rewritten to whatever the page shows.
+_SNAPSHOT_CONTROL = re.compile(
+    r"^\s*-\s+'?(button|link|textbox|searchbox|combobox|listbox|option|checkbox|radio|switch|slider|spinbutton|tab|"
+    r"menuitem|menuitemcheckbox|menuitemradio|treeitem)\s+"
+    r'"((?:[^"\\]|\\.)+)"',
+    re.MULTILINE,
+)
 _FAILED = (ExecutionStatus.FAILED.value, ExecutionStatus.ERROR.value)
 _UNTRUSTED_OPEN = "<<<UNTRUSTED_RUN_DATA>>>"
 _UNTRUSTED_CLOSE = "<<<END_UNTRUSTED_RUN_DATA>>>"
@@ -72,18 +96,16 @@ def _settings():
     return get_settings().object_repository.healing
 
 
-def count_assertions(script: str | None) -> int:
-    return len(_EXPECT.findall(script or ""))
-
-
 def _latest(state) -> dict[str, ExecutionResult]:
     return {str(result.test_case_id): result for result in state.latest_results()}
 
 
-def _markers_resolved(state, result: ExecutionResult) -> bool:
-    """AC-18: no `ok: false` marker in this result. A remaining locator failure is stage 1's."""
+def broken_keys(state, result: ExecutionResult) -> list[str]:
+    """Object repository keys that did not resolve in this result."""
     lines = state.run_marker_lines.get(str(result.id)) or []
-    return all(marker["ok"] for marker in ObjectRepositoryService.parse_markers(lines))
+    return list(dict.fromkeys(
+        marker["key"] for marker in ObjectRepositoryService.parse_markers(lines) if not marker["ok"]
+    ))
 
 
 def is_repair_candidate(state, result: ExecutionResult, test_case: TestCase | None, settings=None) -> bool:
@@ -100,17 +122,25 @@ def is_repair_candidate(state, result: ExecutionResult, test_case: TestCase | No
         return False
     if (result.confidence or 0.0) < repair.min_rca_confidence:
         return False
-    if test_case is None or not test_case.playwright_script or test_case.test_data_sets:
+    if test_case is None or not test_case.playwright_script:
         return False
     if (getattr(test_case, "automation_framework", "playwright") or "playwright").lower() != "playwright":
         return False
-    return _markers_resolved(state, result)
+    # A broken locator is stage 1's job first. Once stage 1 can do no more, the script is repaired around it.
+    locators_done = state.locator_stage_done or state.heal_attempts >= settings.max_attempts_per_run
+    return locators_done or not broken_keys(state, result)
 
 
 def find_repair_targets(state, settings=None) -> list[ExecutionResult]:
-    """Latest results that AC-18 sends to stage 2, in first run order."""
+    """Latest results that AC-18 sends to stage 2, in first run order.
+
+    A test case is tried again only when its last fix was applied and the rerun
+    failed (AC-31); `is_repair_candidate` limits the attempts.
+    """
     cases = {str(tc.id): tc for tc in state.generated_test_cases}
-    healed_before = {str(heal.get("test_case_id")) for heal in state.script_heal_results}
+    healed_before = {
+        str(heal.get("test_case_id")) for heal in state.latest_script_heals() if heal.get("verified") != "failed"
+    }
     return [
         result for result in state.latest_results()
         if str(result.test_case_id) not in healed_before
@@ -123,7 +153,7 @@ def pending_script_verification(state) -> list[dict]:
     return [heal for heal in state.script_heal_results if heal.get("status") == "applied" and not heal.get("verified")]
 
 
-def build_feedback(result: ExecutionResult) -> str:
+def build_feedback(result: ExecutionResult, unresolved_keys: list[str] | None = None) -> str:
     """AC-19: the RCA as repair feedback, run text inside untrusted data delimiters, capped."""
     header = (
         "SELF HEALING SCRIPT REPAIR. The previous run failed for an automation reason, "
@@ -140,6 +170,12 @@ def build_feedback(result: ExecutionResult) -> str:
             f"Root cause: {result.root_cause_summary or ''}",
             f"Failing step: {result.failing_step or ''}",
             f"Trace: {result.trace_analysis or ''}",
+            (
+                "Object repository keys that no longer find their element, use another locator: "
+                + ", ".join(unresolved_keys)
+            ) if unresolved_keys else "",
+            # A data driven run has one line here for each dataset that failed.
+            f"Error: {(result.error_message or '')[:MAX_ERROR_CHARS]}" if result.error_message else "",
             ("Evidence:\n" + "\n".join(f"- {line}" for line in evidence)) if evidence else "",
         ] if part
     )
@@ -151,23 +187,63 @@ def build_feedback(result: ExecutionResult) -> str:
 
 def dom_context_from_harvest(snapshots, secrets: list, max_pages: int) -> dict:
     """AC-19: the run's redacted harvest in the `pages` shape the prompt and validator read."""
-    from backend.services.object_repository_healing import _candidate_signals
-
     pages = []
     for path, elements in harvest.parse_snapshots(snapshots, max_pages):
-        observed = []
+        observed, fields, selectors = [], [], []
         for element in harvest.clean_elements(elements, secrets):
-            signals = _candidate_signals(element)
+            locators: dict[str, dict] = {}
+            for locator in element.get("locators") or []:
+                locators.setdefault(locator.get("strategy"), locator)
+                if locator.get("strategy") == "css":
+                    selectors.append({"selector": locator["value"], "match_count": locator.get("match_count", 0)})
+                elif locator.get("strategy") == "test_id":
+                    selectors.append({
+                        "selector": f'[data-testid="{locator["value"]}"]', "match_count": locator.get("match_count", 0),
+                    })
+
+            def value(strategy: str) -> str | None:
+                return (locators.get(strategy) or {}).get("value") or None
+
             item = {
-                "role": (element.get("role") or signals["role"] or None),
-                "name": element.get("label") or signals["name"] or None,
-                "test_id": signals["test_id"] or None,
-                "placeholder": signals["placeholder"] or None,
+                "role": element.get("role") or value("role"),
+                "name": ((locators.get("role") or {}).get("options") or {}).get("name")
+                or element.get("label") or value("text"),
+                "test_id": value("test_id"),
                 "element_type": element.get("element_type"),
             }
             observed.append({k: v for k, v in item.items() if v})
-        pages.append({"url": path, "elements": observed})
+            if element.get("element_type") in _FIELD_TYPES:
+                form_field = {
+                    "label": value("label"),
+                    "placeholder": value("placeholder") or element.get("placeholder"),
+                    "selector": value("css"),
+                    "match_count": (locators.get("css") or {}).get("match_count"),
+                }
+                fields.append({k: v for k, v in form_field.items() if v})
+        page: dict = {"url": path, "elements": observed}
+        if any(fields):
+            page["forms"] = [{"fields": [f for f in fields if f]}]
+        if selectors:
+            page["navigation"] = selectors
+        pages.append(page)
     return {"pages": pages}
+
+
+def failure_page(snapshot: str) -> dict | None:
+    """The page at the failure as one more evidence page (AC-30).
+
+    The harvest captures each page when it loads, so a dialog opened later is only here.
+    """
+    if not snapshot.strip():
+        return None
+    return {
+        "url": "the page when the test failed",
+        "elements": [
+            {"role": role, "name": re.sub(r"\\(.)", r"\1", name)}
+            for role, name in _SNAPSHOT_CONTROL.findall(snapshot) if harvest.REDACTED not in name
+        ],
+        "snapshot": snapshot[:MAX_SNAPSHOT_CHARS],
+    }
 
 
 def default_audit(project_id: UUID, action: str, changes: dict) -> None:
@@ -261,12 +337,12 @@ class ScriptRepairService:
 
         return PlaywrightAgent(repo=self.project_repo, max_workers=1)
 
-    def _validate(self, script: str, dom_context: dict, expected_result: str | None) -> list[str]:
+    def _validate(self, script: str, known: str, dom_context: dict, expected_result: str | None) -> list[str]:
         if self._validator is not None:
             return self._validator(script, dom_context, expected_result)
-        from backend.services.playwright_script_validation import validate_playwright_script
+        from backend.services.playwright_script_validation import validate_repaired_script
 
-        return validate_playwright_script(script, dom_context, expected_result)
+        return validate_repaired_script(script, known, dom_context, expected_result)
 
     def _object_repository(self) -> ObjectRepositoryService:
         return ObjectRepositoryService(project_repo=self.project_repo)
@@ -284,6 +360,7 @@ class ScriptRepairService:
                 entry = self._repair_one(state, result)
             except Exception:
                 logger.exception("Script repair failed: project_id=%s test_case_id=%s", state.project_id, result.test_case_id)
+                state.healing_note = "The script repair stopped after an error, so the script was not changed. See the backend log."
                 entry = None
             if entry is not None:
                 entries.append(entry)
@@ -295,12 +372,20 @@ class ScriptRepairService:
         state_case = next((tc for tc in state.generated_test_cases if tc.id == result.test_case_id), None)
         if project_id is None or stored is None or state.requirement is None:
             return None
-        if not stored.playwright_script or stored.test_data_sets:
+        if not stored.playwright_script:
             return None
         project = self.project_repo.get_project(project_id)
         if project is None or (project.framework or "playwright").lower() != "playwright":
             return None
         old_script = stored.playwright_script
+        # AC-31: a later attempt edits the fix that just failed, because this
+        # failure analysis describes it. `old_script` stays the tester's script.
+        source = self._failed_fix(state, stored) or old_script
+        try:
+            masked = mask_datasets(source)
+        except DatasetLoopError as exc:
+            state.healing_note = f"The script can't be repaired safely: {exc}."
+            return None
 
         # AC-19: inputs.
         secrets = self.execution_service.harvest_secrets(project_id, stored.id)
@@ -308,40 +393,60 @@ class ScriptRepairService:
         from backend.config.settings import get_settings
 
         dom_context = dom_context_from_harvest(snapshots, secrets, get_settings().object_repository.harvest_max_pages)
-        feedback = build_feedback(result)
+        from backend.services.log_evidence_collector import LogEvidenceCollector
+
+        at_failure = failure_page(LogEvidenceCollector(self.artifacts_root).failure_snapshot(result, secrets))
+        if at_failure:
+            dom_context["pages"].append(at_failure)
+        feedback = build_feedback(result, broken_keys(state, result))
         patterns = [re.compile(re.escape(s), re.IGNORECASE) for s in harvest.secret_values(secrets)]
         feedback = harvest._redact(feedback, patterns)
 
-        from backend.models.state import WorkflowState
+        # `rejected` is what the next edit is told; `issues` belongs to `new_script`.
+        new_script, issues, rejected = "", [], []
+        for _ in range(EDITS_PER_ATTEMPT):
+            try:
+                generated, text = self._edit(state, stored, masked, dom_context, feedback, rejected)
+            except Exception as exc:
+                logger.warning("Script repair generation failed: test_case_id=%s error=%s", stored.id, type(exc).__name__)
+                if not new_script:
+                    state.healing_note = (
+                        f"The script repair got no usable answer from the LLM ({type(exc).__name__}), so the script "
+                        "was not changed. Check the generation LLM settings and the backend log, then run it again."
+                    )
+                    return None
+                break  # keep the first edit and its issues as the suggestion
+            try:
+                candidate = restore_datasets(text, masked.arrays)
+            except DatasetLoopError as exc:
+                # Without its rows this text is not a script, so it is never saved.
+                rejected = [f"Dataset loop: {exc}"]
+                continue
+            if candidate in (old_script, source):
+                rejected = ["The repaired script is the same as the failing one"]
+                continue
+            # AC-20, AC-30: gates.
+            rejected = self._gate_issues(project_id, stored, generated, old_script, source, candidate, dom_context)
+            if rejected is None:  # the validator is unavailable: save nothing
+                state.healing_note = (
+                    "The TypeScript checker is not available, so a repaired script can't be checked and nothing was "
+                    "changed. Run `pnpm --dir backend/playwrightt install` and run it again."
+                )
+                return None
+            new_script, issues = candidate, rejected
+            if not issues:
+                break
+        if not new_script:
+            state.healing_note = "The script repair found no change that keeps the test's checks and data, so the script was not changed."
+            return None  # nothing different to apply or suggest
 
-        working = stored.model_copy(deep=True)
-        sub_state = WorkflowState(
-            project_id=project_id,
-            requirement=state.requirement,
-            generated_test_cases=[working],
-            human_approved_test_case_ids=[working.id],
-            dom_context=dom_context,
-            repair_feedback=feedback,
-        )
-        try:
-            out = self._agent().run(sub_state)
-        except Exception as exc:
-            logger.warning("Script repair generation failed: test_case_id=%s error=%s", stored.id, type(exc).__name__)
-            return None
-        generated = next((tc for tc in out.generated_test_cases if tc.id == stored.id), None)
-        new_script = (generated.playwright_script if generated else None) or ""
-
-        # AC-20: gates.
-        issues = self._gate_issues(project_id, stored, generated, old_script, new_script, dom_context)
-        if issues is None:
-            return None  # the validator is unavailable: save nothing
         heal = ScriptHeal(
             test_case_id=stored.id,
             project_id=project_id,
             execution_id=result.id,
             status="applied" if not issues else "suggested",
             old_script=old_script,
-            new_script=new_script or old_script,
+            new_script=new_script,
             rca_category=result.failure_category or "",
             root_cause_summary=result.root_cause_summary or "",
             failing_step=result.failing_step or None,
@@ -350,9 +455,6 @@ class ScriptRepairService:
                 if not issues else "Not applied, the repaired script failed a gate: " + "; ".join(issues[:5])
             ),
         )
-        if not new_script or new_script == old_script:
-            return None  # nothing different to apply or suggest
-
         if heal.status == "applied":
             heal = self._apply(stored, heal)
             if heal.status == "applied" and state_case is not None:
@@ -373,13 +475,45 @@ class ScriptRepairService:
             "verified": None,
         }
 
-    def _gate_issues(self, project_id, stored, generated, old_script, new_script, dom_context) -> list[str] | None:
+    def _failed_fix(self, state, stored: TestCase) -> str | None:
+        """The previous attempt's script, when it failed its rerun and the stored script is still the one it replaced."""
+        entry = next((e for e in state.latest_script_heals() if e.get("test_case_id") == str(stored.id)), None)
+        if entry is None or entry.get("verified") != "failed":
+            return None
+        heal = self.store.get(UUID(entry["script_heal_id"]))
+        return heal.new_script if heal is not None and heal.old_script == stored.playwright_script else None
+
+    def _edit(self, state, stored: TestCase, masked, dom_context: dict, feedback: str, issues: list[str]):
+        """One LLM edit of the masked script: (the case as the agent left it, the script text)."""
+        from backend.models.state import WorkflowState
+
+        if issues:
+            feedback += (
+                "\n\nYour previous edit was rejected by these checks. Edit the failing script again without them:\n"
+                + "\n".join(f"- {issue[:300]}" for issue in issues[:8])
+            )
+        working = stored.model_copy(deep=True)
+        # PlaywrightAgent writes the edit, but its tokens are the cost of self healing.
+        with llm_call_context(agent="self_healing_agent", project_id=state.project_id, test_case_id=stored.id):
+            out = self._agent().run(WorkflowState(
+                project_id=state.project_id,
+                requirement=state.requirement,
+                generated_test_cases=[working],
+                human_approved_test_case_ids=[working.id],
+                dom_context=dom_context,
+                repair_feedback=feedback,
+                repair_source_script=masked.script,
+            ))
+        generated = next((tc for tc in out.generated_test_cases if tc.id == stored.id), None)
+        if generated is None or not generated.playwright_script:
+            raise ValueError("no script was generated")
+        return generated, generated.playwright_script
+
+    def _gate_issues(
+        self, project_id, stored, generated, old_script, source, new_script, dom_context
+    ) -> list[str] | None:
         issues: list[str] = []
-        if not new_script:
-            return ["No script was generated"]
-        if new_script == old_script:
-            issues.append("The repaired script is the same as the old one")
-        if generated is not None and (
+        if (
             generated.expected_result != stored.expected_result
             or generated.steps != stored.steps
             or generated.test_data != stored.test_data
@@ -390,13 +524,17 @@ class ScriptRepairService:
                 f"The repaired script has fewer assertions ({count_assertions(new_script)}) "
                 f"than the old one ({count_assertions(old_script)})"
             )
+        issues.extend(edit_issues(old_script, new_script))
         unknown = self._object_repository().unknown_keys(project_id, new_script)
         if unknown:
             issues.append("Unknown object repository keys: " + ", ".join(unknown))
-        candidate = stored.model_copy(update={"playwright_script": new_script})
-        rendered = self._object_repository().render_for_test_case(candidate) or new_script
+        def render(script: str) -> str:
+            candidate = stored.model_copy(update={"playwright_script": script})
+            return self._object_repository().render_for_test_case(candidate) or script
+
+        known = render(old_script) if source == old_script else render(old_script) + "\n" + render(source)
         try:
-            issues.extend(self._validate(rendered, dom_context, stored.expected_result))
+            issues.extend(self._validate(render(new_script), known, dom_context, stored.expected_result))
         except RuntimeError:
             logger.warning("Script repair skipped: the TypeScript validator is unavailable")
             return None
@@ -418,6 +556,8 @@ class ScriptRepairService:
             return heal
 
         def change(heals: list[ScriptHeal]) -> None:
+            # A suggestion for the script this fix replaces could never be accepted any more.
+            _reject_older_suggestions(heals, heal.id, _now())
             heals.append(heal)
             heals[:] = trim_script_heals(heals)
 

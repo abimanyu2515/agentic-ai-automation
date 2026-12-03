@@ -48,6 +48,7 @@ AGENT_STAGES: dict[str, str] = {
     "automation_orchestrator_agent": "Scripts",
     "playwright_agent": "Scripts",
     "script_generator_agent": "Scripts",
+    "self_healing_agent": "Self healing",
     "execution_analysis_agent": "Analysis",
     "defect_management_agent": "Analysis",  # retired; kept so old usage rows keep their group
     "bug_reporting_agent": "Analysis",

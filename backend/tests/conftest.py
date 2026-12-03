@@ -354,6 +354,20 @@ def offline_visual_store(tmp_path):
         set_visual_repository(None)
 
 
+@pytest.fixture(autouse=True)
+def offline_public_artifacts(tmp_path):
+    """Published run screenshots go under tmp_path, never the real artifacts
+    folder. Restores by hand for the reason given in `offline_visual_store`."""
+    from backend.services import artifact_manager
+
+    previous = artifact_manager.PUBLIC_ARTIFACTS_ROOT
+    artifact_manager.PUBLIC_ARTIFACTS_ROOT = tmp_path / "public-artifacts"
+    try:
+        yield artifact_manager.PUBLIC_ARTIFACTS_ROOT
+    finally:
+        artifact_manager.PUBLIC_ARTIFACTS_ROOT = previous
+
+
 # ---------------------------------------------------------------- spec 0009: users, roles, and secrets
 
 TEST_WORKSPACE_SECRET = "test-workspace-secret"
