@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -40,6 +41,7 @@ from backend.models.bug_report import (
 )
 from backend.models.execution_result import ExecutionResult, ExecutionStatus
 from backend.services import run_history
+from backend.services.agent_activity import record_activity
 from backend.services.accessibility_service import (
     BLOCK_SEVERITIES,
     DEFAULT_BLOCK_SEVERITY,
@@ -488,7 +490,9 @@ class BugReportService:
                 run_history=_block(self._history_text(result), "No earlier runs"),
             )
             prompt = with_project_knowledge(clean(prompt, patterns), retrieved_context)
+            started = time.perf_counter()
             draft = self.llm_service.structured_generate(user=prompt, response_model=_BugReportDraft)
+            seconds = time.perf_counter() - started
             content = {
                 "title": draft.title,
                 "summary": draft.summary,
@@ -498,8 +502,14 @@ class BugReportService:
                 "severity": draft.severity,
                 "priority": draft.priority,
             }
+            record_activity(
+                "Bug Reporter",
+                f"Wrote the bug report text: {len(content['steps_to_reproduce'])} step(s) to reproduce · LLM {seconds:.1f} s",
+                ai=True,
+            )
         except Exception as exc:
             logger.warning("Bug report LLM draft failed, using the fallback: %s", exc)
+            record_activity("Bug Reporter", "The LLM draft failed · using the run's own failure details")
             content = self._fallback(result, test_case, steps)
         return self._normalize(content, patterns)
 

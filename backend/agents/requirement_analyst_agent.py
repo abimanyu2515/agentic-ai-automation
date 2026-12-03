@@ -61,6 +61,8 @@ Design Philosophy:
     LLM path for ambiguous or unstructured requirements needing enrichment.
 """
 
+import time
+
 from backend.agents.base import BaseAgent
 from backend.models.state import WorkflowState
 from backend.services.llm import LLMService
@@ -98,6 +100,7 @@ class RequirementAnalystAgent(BaseAgent):
     """
     
     name = "Requirement Analyst Agent"
+    display_name = "Requirement Analyst"
 
     def __init__(self, llm_service: LLMService | None = None):
         """
@@ -160,6 +163,11 @@ class RequirementAnalystAgent(BaseAgent):
 
         if needs_llm:
             state.add_log(f"{self.name}: Invoking LLM for metadata enrichment and ambiguity resolution.")
+            self.report(
+                state,
+                f'Analysing "{req.title}" ({len(req.description):,} characters): rule parser found domain '
+                f"{business_domain}, priority {priority} · metadata incomplete, running LLM enrichment",
+            )
             try:
                 prompt = load_prompt(
                     "agents/requirement_analyst/roles_and_responsibilities.md",
@@ -167,10 +175,12 @@ class RequirementAnalystAgent(BaseAgent):
                     description=req.description
                 )
                 prompt = with_project_knowledge(prompt, state.retrieved_context)
+                started = time.perf_counter()
                 enrichment = self.llm_service.structured_generate(
                     user=prompt,
                     response_model=RequirementEnrichment
                 )
+                seconds = time.perf_counter() - started
                 
                 # Re-create the Requirement object with enriched values
                 enriched_req = Requirement(
@@ -198,10 +208,29 @@ class RequirementAnalystAgent(BaseAgent):
                 priority = enrichment.priority
                 business_domain = enrichment.business_domain
                 state.add_log(f"{self.name}: LLM enrichment complete (Domain: {business_domain}, Priority: {priority})")
+                self.report(
+                    state,
+                    f"Enriched: domain {business_domain}, priority {priority} · "
+                    f"{len(enrichment.functional_requirements)} functional, "
+                    f"{len(enrichment.non_functional_requirements)} non-functional requirement(s) · "
+                    f"{len(enrichment.business_rules)} business rule(s) · "
+                    f"{len(enrichment.acceptance_criteria)} acceptance criteria · "
+                    f"{len(enrichment.risks)} risk(s) · LLM {seconds:.1f} s",
+                    ai=True,
+                )
             except Exception as e:
                 state.add_log(f"{self.name}: LLM enrichment failed, falling back to deterministic parser: {e}")
+                self.report(
+                    state,
+                    f"LLM enrichment failed · keeping rule parser metadata: domain {business_domain}, priority {priority}",
+                )
         else:
             state.add_log(f"{self.name}: Using deterministic parser metadata (Domain: {business_domain}, Priority: {priority})")
+            self.report(
+                state,
+                f'Analysed "{req.title}" ({len(req.description):,} characters) with the rule parser: '
+                f"domain {business_domain}, priority {priority} · no LLM call needed",
+            )
 
         # Persist the finalized requirement to the project repository
         self.repo.save_requirement(state.requirement, priority=priority, business_domain=business_domain)

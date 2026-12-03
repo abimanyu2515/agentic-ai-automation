@@ -19,6 +19,7 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/llm.py` | The only litellm importer; reports every completion attempt for token usage |
 | `backend/services/token_usage_service.py` | Token usage recording (background writer), pricing, aggregation, budget and UI settings |
 | `backend/services/llm_context.py` | Attribution context (agent, operation, project, run) for token usage records |
+| `backend/services/agent_activity.py` | Live steps for the "What the agents are doing" panel: `record_activity`, the sink context, the in memory store, and the `X-Activity-Id` middleware |
 | `backend/services/navigation_planner.py` | Target agnostic navigation over generic states from `backend/config/app_states.json` |
 | `backend/services/chat_service.py` | Chat assistant turn loop (spec 0005): saves messages, streams SSE events, runs read tools, handles action confirm |
 | `backend/services/chat_tools.py` | Project scoped read tools the chat model may call |
@@ -57,7 +58,7 @@ Services contain backend business behavior that supports API routes and workflow
 * Resolve credentials through `VaultService` and pass them to runners through environment variables.
 * Capture the selected project configuration before queueing execution work.
 * Construct `LLMService(role=..., agent="<agent_name>")` so token usage is attributed. New `WorkflowService` operations get `@llm_operation("<name>")`.
-* Wrap callables handed to a `ThreadPoolExecutor` with `run_in_context(fn)`; otherwise LLM calls in worker threads lose their project and run attribution.
+* Wrap callables handed to a `ThreadPoolExecutor` with `run_in_context(fn)`; otherwise LLM calls in worker threads lose their project and run attribution, and agent steps never reach the activity panel. The same goes for `threading.Thread` targets.
 
 ## Gotchas
 
@@ -67,6 +68,7 @@ Services contain backend business behavior that supports API routes and workflow
 * The chat model can only propose an action through a `propose_<type>` tool. Nothing runs until the user confirms, and confirm runs the saved `params`, never values the browser sends.
 * Every chat tool checks that each ID belongs to the current project and never returns credentials, vault data, passwords, or API keys.
 * Script generation jobs live in memory. A backend restart loses running jobs, and polling then reports the job as not found.
+* Agent activity steps are shown to the user and kept in memory only. The browser polls them by `X-Activity-Id`, except the single test case run, which sends them as `Activity` events on its execution stream. `Completed` must stay the last event of that stream; chat reads it to see that a run ended.
 * Stored scripts hold object repository keys only. Strip happens only in `project_service`'s test case script update; render happens in the `TestCase` response mapper, the workspace responses, and `ExecutionAgent`. Never save a rendered script.
 * Only `ExecutionService.finalize_execution` applies `[OBJREPO]` markers, and only `ExecutionService.apply_object_repository_harvest` ingests harvests. A harvest error must never change a run's result or fail a webhook.
 * Heals change locators only through `LocatorHealingService`, inside one `ObjectRepositoryStore.mutate`, and never touch a stored script. `locators_version` changes only on tester edits, heals, accepts, and reverts (spec 0011).

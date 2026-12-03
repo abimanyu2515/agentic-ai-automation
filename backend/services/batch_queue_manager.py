@@ -3,6 +3,7 @@ import time
 from typing import Callable, Optional, Any
 from uuid import UUID
 from backend.models.batch_context import BatchContext, QueueItem
+from backend.services.agent_activity import record_activity
 from backend.services.recovery_manager import RecoveryManager, RecoveryAction
 from backend.services.app_state_resolver import ApplicationStateResolver
 from backend.services.navigation_planner import NavigationPlanner
@@ -208,6 +209,13 @@ class BatchQueueManager:
                     
                     if self.on_log:
                         self.on_log(f"[QueueManager] Execution failed. Recovery action: {action}")
+
+                    if action != RecoveryAction.FAIL:
+                        record_activity(
+                            "Test Runner",
+                            f"Attempt {context.current_retry_count + 1} {raw_result.status} after "
+                            f"{raw_result.duration_seconds:.1f} s · recovery: {action.replace('_', ' ')} · trying again",
+                        )
 
                     if action == RecoveryAction.FAIL:
                         item.status = raw_result.status

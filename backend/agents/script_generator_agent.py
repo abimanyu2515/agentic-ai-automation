@@ -17,11 +17,14 @@ import json
 import logging
 import os
 import re
+import time
+from collections import Counter
 from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Union
 
 from playwright.async_api import Page, async_playwright
 from pydantic import BaseModel, Field
 
+from backend.services.agent_activity import record_activity, script_size
 from backend.services.llm import DEFAULT_LLM_TIMEOUT, LLMService, LLMServiceError
 from backend.services.object_repository_script import use_object_keys
 
@@ -34,6 +37,10 @@ logger = logging.getLogger(__name__)
 STEP_LLM_TIMEOUT = 120
 MAX_ARIA_CHARS = 3000
 MAX_INTERACTIVE_ELEMENTS = 80
+
+# This agent's name in the "What the agents are doing" panel. Its steps give step
+# numbers and action kinds only: step text and fill values can hold test data.
+ACTIVITY_NAME = "Script Recorder"
 
 # The LLM only ever sees these placeholders; real credentials are swapped in
 # at fill time and never enter a prompt, the trace, or the generated script.
@@ -271,6 +278,22 @@ class _SelectorKeys:
         return use_object_keys(script, self.keys)
 
 
+def _activity_label(test_title: str) -> str:
+    """The test case title for the activity panel, without a template's markers."""
+    return f'"{test_title.removeprefix("__TEST_DATA_ID__ [__TEST_TYPE__] ")}"'
+
+
+def _report_script(
+    label: str, kind: str, script: str, history: List[Dict[str, Any]], keys: _SelectorKeys, seconds: float
+) -> None:
+    record_activity(
+        ACTIVITY_NAME,
+        f"{label}: {kind} written from {len(history)} verified action(s): {script_size(script)} · "
+        f"{len(keys.keys)} selector(s) matched to object repository keys · LLM {seconds:.1f} s",
+        ai=True,
+    )
+
+
 def _clean_ts_code(text: Optional[str]) -> str:
     clean_ts_code = re.sub(
         r"^```(?:typescript|ts)?\n?|```$", "", (text or "").strip(), flags=re.IGNORECASE | re.MULTILINE
@@ -336,6 +359,7 @@ Strict Requirements:
 {_credentials_script_rule(6, has_credentials)}
 """
 
+    started = time.perf_counter()
     final_text = await asyncio.to_thread(
         llm.generate,
         system="You are a senior QA automation engineer who writes TypeScript @playwright/test scripts.",
@@ -344,6 +368,10 @@ Strict Requirements:
         temperature=1.0,
     )
     clean_ts_code = selector_keys.apply(_clean_ts_code(final_text))
+    _report_script(
+        _activity_label(test_title), "TypeScript test", clean_ts_code, recorded_history, selector_keys,
+        time.perf_counter() - started,
+    )
 
     logger.info(
         "ScriptGeneratorAgent completed: verified_actions=%s", len(recorded_history)
@@ -452,7 +480,9 @@ Strict Requirements:
 
     clean_ts_code = ""
     feedback = ""
-    for _ in range(2):
+    label = _activity_label(test_title)
+    started = time.perf_counter()
+    for attempt in (1, 2):
         final_text = await asyncio.to_thread(
             llm.generate,
             system="You are a senior QA automation engineer who writes TypeScript @playwright/test scripts.",
@@ -468,6 +498,11 @@ Strict Requirements:
             "ScriptGeneratorAgent template dropped verified clicks, regenerating: count=%s",
             len(missing),
         )
+        record_activity(
+            ACTIVITY_NAME,
+            f"{label}: template draft {attempt}/2 dropped {len(missing)} verified click(s)"
+            + (" · regenerating" if attempt == 1 else " · kept as is"),
+        )
         feedback = (
             "\nREJECTED: your previous template left out these verified clicks from the trace: "
             + ", ".join(missing[:10])
@@ -477,6 +512,10 @@ Strict Requirements:
     logger.info(
         "ScriptGeneratorAgent template recording completed: verified_actions=%s",
         len(recorded_history),
+    )
+    _report_script(
+        label, "data-driven template", clean_ts_code, recorded_history, selector_keys,
+        time.perf_counter() - started,
     )
     # Selectors the template rewrote with markers no longer match and stay raw.
     return selector_keys.apply(clean_ts_code)
@@ -526,6 +565,13 @@ async def _record_verified_trace(
         else ""
     )
 
+    label = _activity_label(test_title)
+    record_activity(
+        ACTIVITY_NAME,
+        f"{label}: opening the target app in Chromium ({'headless' if headless else 'headed'}) "
+        f"to record {len(steps)} step(s) · up to 6 LLM decisions per step",
+    )
+
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=headless)
         context = await browser.new_context()
@@ -547,6 +593,9 @@ async def _record_verified_trace(
                 step_completed = False
                 sub_attempts = 0
                 llm_failures = 0
+                failed_actions = 0
+                llm_seconds = 0.0
+                recorded_before = len(recorded_history)
                 last_error = ""
                 # A verification step must record a check of the current page.
                 # Without one, the synthesis only has selectors from earlier
@@ -591,6 +640,7 @@ Rules:
 {credentials_rule}"""
 
                     # LLMService is synchronous; keep the event loop free for the browser.
+                    call_started = time.perf_counter()
                     try:
                         decision = await asyncio.to_thread(
                             llm.structured_generate,
@@ -610,6 +660,8 @@ Rules:
                             err,
                         )
                         continue
+                    finally:
+                        llm_seconds += time.perf_counter() - call_started
 
                     if decision.action == "done":
                         if needs_assertion and not step_asserted and not verify_nudged:
@@ -663,12 +715,29 @@ Rules:
                         last_error = ""
                     except Exception as err:
                         last_error = str(err)
+                        failed_actions += 1
                         logger.info(
                             "ScriptGeneratorAgent action failed, retrying: step=%s attempt=%s selector=%s",
                             idx,
                             sub_attempts,
                             decision.selector,
                         )
+
+                actions = Counter(entry["action"] for entry in recorded_history[recorded_before:])
+                summary = " · ".join(filter(None, [
+                    ", ".join(f"{name} ×{count}" if count > 1 else name for name, count in actions.items())
+                    or "no action recorded",
+                    f"{failed_actions} failed action(s)" if failed_actions else "",
+                    f"{llm_failures} failed LLM call(s)" if llm_failures else "",
+                    f"LLM {sub_attempts} call(s), {llm_seconds:.1f} s",
+                ]))
+                record_activity(
+                    ACTIVITY_NAME,
+                    f"{label} · step {idx}/{len(steps)} "
+                    + ("verified" if step_completed else f"not confirmed after {sub_attempts} attempts")
+                    + f": {summary}",
+                    ai=llm_failures < sub_attempts,
+                )
 
                 if llm_failures == sub_attempts and last_llm_error is not None:
                     # Every attempt failed at the provider, so a script built from

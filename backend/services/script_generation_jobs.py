@@ -19,6 +19,8 @@ from typing import Callable, Optional
 from uuid import UUID, uuid4
 
 from backend.models.test_case import TestCase
+from backend.services.agent_activity import Sink, activity_sink, current_sink
+from backend.services.llm_context import run_in_context
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +47,12 @@ class ScriptGenerationJob:
     error: str = ""
     # The HTTP status the synchronous route would have returned for this error.
     error_status: Optional[int] = None
+    # Activity feeds following this job: one per page that started or joined it.
+    sinks: list[Sink] = field(default_factory=list)
+
+    def publish(self, agent: str, message: str, ai: bool) -> None:
+        for sink in list(self.sinks):
+            sink(agent, message, ai)
 
 
 def _error_details(exc: Exception) -> tuple[str, int]:
@@ -68,8 +76,10 @@ class ScriptGenerationJobs:
         """Start a job, or return the one already running for this test case.
 
         Reusing the running job keeps a double click or a page reload from
-        recording the same test case twice at once.
+        recording the same test case twice at once. The caller's activity feed
+        then follows the running job from here on.
         """
+        sink = current_sink()
         with self._lock:
             self._prune()
             for job in self._jobs.values():
@@ -78,16 +88,25 @@ class ScriptGenerationJobs:
                     and job.project_id == project_id
                     and job.test_case_id == test_case_id
                 ):
+                    if sink is not None and sink not in job.sinks:
+                        sink(
+                            "Script Recorder",
+                            "Script generation for this test case was already running "
+                            f"({time.time() - job.started_at:.0f} s so far); showing its steps from here",
+                            False,
+                        )
+                        job.sinks.append(sink)
                     return job
             job = ScriptGenerationJob(
                 id=uuid4(),
                 project_id=project_id,
                 test_case_id=test_case_id,
                 framework=framework,
+                sinks=[sink] if sink is not None else [],
             )
             self._jobs[job.id] = job
         threading.Thread(
-            target=self._run, args=(job,), name=f"script-generation-{job.id}", daemon=True
+            target=run_in_context(self._run), args=(job,), name=f"script-generation-{job.id}", daemon=True
         ).start()
         return job
 
@@ -104,7 +123,8 @@ class ScriptGenerationJobs:
             "Script generation job started: job_id=%s test_case_id=%s", job.id, job.test_case_id
         )
         try:
-            test_case = self._generate(job.project_id, job.test_case_id, job.framework)
+            with activity_sink(job.publish):
+                test_case = self._generate(job.project_id, job.test_case_id, job.framework)
         except Exception as exc:
             error, error_status = _error_details(exc)
             if error_status == 500:

@@ -51,6 +51,9 @@ Design Decision:
     LLM generates only content: title, preconditions, steps, expected_result, test_data.
 """
 
+import threading
+import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 from pydantic import BaseModel, Field
@@ -128,6 +131,7 @@ class TestCaseAgent(BaseAgent):
     """
     
     name = "TestCase Agent"
+    display_name = "Test Case Designer"
 
     def __init__(self, llm_service: LLMService | None = None, max_workers: int = 1):
         """
@@ -181,6 +185,31 @@ class TestCaseAgent(BaseAgent):
             for start in range(0, len(scenarios), _MAX_SCENARIOS_PER_LLM_CALL)
         ]
 
+        workers = min(self.max_workers, len(scenario_batches))
+        context = f" · {len(state.retrieved_context)} knowledge chunk(s) in prompt" if state.retrieved_context else ""
+        self.report(
+            state,
+            f"Designing test cases for {len(scenarios)} scenario(s): {len(scenario_batches)} LLM batch(es) "
+            f"of up to {_MAX_SCENARIOS_PER_LLM_CALL} · {workers} parallel worker(s){context}",
+        )
+        progress_lock = threading.Lock()
+        scenarios_done = 0
+
+        def report_batch(generated_batch: list[TestCase], seconds: float) -> None:
+            nonlocal scenarios_done
+            steps = sum(len(test_case.steps) for test_case in generated_batch)
+            priorities = Counter(test_case.priority.value for test_case in generated_batch)
+            mix = ", ".join(f"{count} {priority}" for priority, count in priorities.most_common())
+            # Batches finish in any order in worker threads.
+            with progress_lock:
+                scenarios_done += len(generated_batch)
+                self.report(
+                    state,
+                    f"Generated {len(generated_batch)} test case(s), {steps} steps · priority: {mix} · "
+                    f"LLM {seconds:.1f} s · {scenarios_done}/{len(scenarios)} scenarios done",
+                    ai=True,
+                )
+
         def generate_batch(scenario_batch: list[Scenario]) -> list[TestCase]:
             prompt = load_prompt(
                 "test_case_prompt.txt",
@@ -191,12 +220,15 @@ class TestCaseAgent(BaseAgent):
             )
             prompt = with_project_knowledge(prompt, state.retrieved_context)
 
+            started = time.perf_counter()
             batch = self.llm_service.structured_generate(
                 user=prompt,
                 response_model=TestCaseListResponse,
                 timeout=_LLM_REQUEST_TIMEOUT_SECONDS,
                 max_retries=2,
             )
+
+            seconds = time.perf_counter() - started
 
             expected_numbers = list(range(1, len(scenario_batch) + 1))
             returned_numbers = [item.scenario_number for item in batch.test_cases]
@@ -220,6 +252,7 @@ class TestCaseAgent(BaseAgent):
                         test_data=item.test_data,
                     )
                 )
+            report_batch(generated_batch, seconds)
             return generated_batch
 
         if self.max_workers == 1 or len(scenario_batches) == 1:
@@ -231,7 +264,7 @@ class TestCaseAgent(BaseAgent):
             ]
         else:
             with ThreadPoolExecutor(
-                max_workers=min(self.max_workers, len(scenario_batches))
+                max_workers=workers
             ) as executor:
                 # run_in_context keeps token usage attribution (project, run) in worker threads.
                 generated_batches = executor.map(run_in_context(generate_batch), scenario_batches)

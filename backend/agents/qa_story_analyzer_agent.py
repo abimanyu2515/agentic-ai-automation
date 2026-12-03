@@ -66,6 +66,9 @@ Design Philosophy:
     With testing_context, ScenarioAgent produces more comprehensive test coverage.
 """
 
+import time
+from collections import Counter
+
 from backend.agents.base import BaseAgent
 from backend.models.state import WorkflowState
 from backend.services.llm import LLMService
@@ -113,6 +116,7 @@ class QAStoryAnalyzerAgent(BaseAgent):
     """
     
     name = "QA Story Analyzer Agent"
+    display_name = "QA Strategist"
 
     def __init__(self, llm_service: LLMService | None = None):
         """
@@ -164,14 +168,26 @@ class QAStoryAnalyzerAgent(BaseAgent):
                 user_story=story_text,
                 acceptance_criteria=ac_text
             )
+            started = time.perf_counter()
             analysis = self.llm_service.structured_generate(
                 user=prompt,
                 response_model=TestingContextResponse
             )
+            seconds = time.perf_counter() - started
             state.testing_context = analysis.model_dump()
             state.add_log(f"{self.name}: Analysis complete. Risks identified: {len(analysis.risk_analysis)}")
+            levels = Counter(risk.risk_level.lower() for risk in analysis.risk_analysis).most_common()
+            mix = f" ({', '.join(f'{count} {level}' for level, count in levels)})" if levels else ""
+            self.report(
+                state,
+                f"Risk analysis: {len(analysis.risk_analysis)} risk(s){mix} · "
+                f"{len(analysis.test_scope.in_scope)} in scope, {len(analysis.test_scope.out_scope)} out of scope · "
+                f"{len(analysis.coverage_suggestions)} coverage suggestion(s) · LLM {seconds:.1f} s",
+                ai=True,
+            )
         except Exception as e:
             state.add_log(f"{self.name}: Story analysis failed, falling back to empty context: {e}")
+            self.report(state, "Story analysis failed · using the standard QA strategy with no risk data")
             state.testing_context = {
                 "risk_analysis": [],
                 "test_strategy": {"approach": "standard QA", "environment": "QA"},

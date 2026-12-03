@@ -2,7 +2,7 @@
 // Shows the run's release gate, counts by impact, and the findings grouped as
 // violations and as needs human review. Every control is a native element
 // (details and summary, buttons, links), so it works by keyboard.
-import { API } from './api.js?v=33';
+import { API } from './api.js?v=35';
 import { escapeHTML, showToast } from './components.js?v=13';
 
 const esc = (value) => escapeHTML(value === null || value === undefined ? '' : String(value));

@@ -26,6 +26,7 @@ You are in the workflow agent area when you change how requirements become scena
 | `backend/agents/self_healing_agent.py` | Verifies locator heals, repairs automation issue scripts, reruns failed test cases, and queues the summary for the weekly digest email when it finishes. Runs only on the backend run of one test case (**Run with self healing** or chat), never on workspace or batch runs |
 | `backend/agents/test_data_agent.py` | Row by row test data for each test case |
 | `backend/agents/application_reconnaissance_agent.py` | Live, sanitized DOM inspection of the project target URL for grounded scripts |
+| `backend/agents/script_generator_agent.py` | Live browser recording of test steps into scripts and templates. Plain functions, not a `BaseAgent` |
 | `backend/prompts/agents/` | Prompt text for each agent, one folder per agent |
 
 ## Conventions
@@ -33,6 +34,7 @@ You are in the workflow agent area when you change how requirements become scena
 * You may read only the fields your agent needs from `WorkflowState` and update only your owned fields, then return the state
 * You may validate preconditions first and raise `ValueError` when input is missing, so failures stay clear and early
 * You may log start and completion to `state.logs`, so runs stay easy to trace
+* Set `display_name` and describe each meaningful step with `self.report(state, message, ai=False)`, which also feeds the "What the agents are doing" panel. Use counts, scores, and titles (`self.case_title`), never credentials, test data values, record ids, or raw exception text. Pass `ai=True` only after a successful LLM call
 * You may keep prompt text in `backend/prompts/agents/` separate from logic, so wording changes stay small and safe
 * You may route through `SupervisorAgent` and `backend/graph/workflow.py` instead of calling the next agent directly, so order stays in one place
 * You may keep project URL, framework, and credentials as project data from the repository and vault, never as fixed values in prompts
@@ -40,9 +42,9 @@ You are in the workflow agent area when you change how requirements become scena
 ## Gotchas
 
 * You may find `HumanApprovalAgent` used twice, once after scenarios and once after evaluation, with auto approval when human review is off
-* You may find `TestDataAgent` and `ApplicationReconnaissanceAgent` are not graph nodes. `WorkflowService` runs `TestDataAgent`, and `GroundedPlaywrightScriptService` runs reconnaissance before `PlaywrightAgent`
+* You may find `TestDataAgent` and `ApplicationReconnaissanceAgent` are not graph nodes. `WorkflowService` runs `TestDataAgent`, and `WorkflowService`, `GroundedPlaywrightScriptService`, and object repository scans run reconnaissance
 * You may find `EvaluationAgent` marks duplicates by word overlap and low relevance items for review, then sorts the rest by confidence
-* You may find `PlaywrightAgent` branches into UI scripts, API scripts, or human readable steps through the automation orchestrator choice
+* You may find `PlaywrightAgent` picks Playwright, Selenium, or Cucumber from the project and test case framework. `QAAutomationOrchestratorAgent` exists, but nothing calls it
 * You may find `docs/agents.md` holds the full per agent reference, while this file stays the short local guide you can trust first
 
 ## Related specs

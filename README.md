@@ -206,7 +206,7 @@ Settings can also be modified at runtime via the **Settings** panel in the UI or
 Agentic-AI-Automation/
 ├── backend/
 │   ├── main.py                  # FastAPI application + all routes
-│   ├── agents/                  # LangGraph agent nodes (17 agents)
+│   ├── agents/                  # 22 agents (19 are LangGraph nodes)
 │   │   ├── base.py              # Abstract BaseAgent
 │   │   ├── supervisor_agent.py  # Routing and orchestration
 │   │   ├── scenario_agent.py    # Test scenario generation

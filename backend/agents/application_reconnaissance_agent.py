@@ -39,6 +39,7 @@ import json
 import logging
 import re
 import socket
+import time
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 from uuid import UUID
@@ -46,6 +47,7 @@ from uuid import UUID
 from backend.agents.base import BaseAgent
 from backend.models.state import WorkflowState
 from backend.models.test_case import TestCase
+from backend.services.agent_activity import record_activity
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +150,7 @@ class ApplicationReconnaissanceAgent(BaseAgent):
     """Live DOM inspection agent for application reconnaissance."""
 
     name = "Application Reconnaissance Agent"
+    display_name = "Application Inspector"
 
     def __init__(self, repo=None):
         self.repo = repo
@@ -220,6 +223,12 @@ class ApplicationReconnaissanceAgent(BaseAgent):
                 f"{self.name}: selected project has no configured target URL",
             )
         logger.info("%s started: project_id=%s", self.name, project_id)
+        record_activity(
+            self.display_name,
+            f"Inspecting the live DOM of the target app for {len(test_cases)} test case(s) · "
+            + ("invalid-login probe allowed" if allow_invalid_login_probe else "read only, nothing is submitted"),
+        )
+        started = time.perf_counter()
         evidence = asyncio.run(
             self._reconnoiter(
                 state=None,
@@ -233,6 +242,13 @@ class ApplicationReconnaissanceAgent(BaseAgent):
             self.name,
             project_id,
             len(evidence.get("pages", [])),
+        )
+        pages = evidence.get("pages", [])
+        record_activity(
+            self.display_name,
+            f"Inspected {len(pages)} page(s) in {time.perf_counter() - started:.1f} s: "
+            f"{sum(len(page.get('elements') or []) for page in pages)} interactive element(s), "
+            f"{sum(len(page.get('forms') or []) for page in pages)} form(s)",
         )
         return evidence
 

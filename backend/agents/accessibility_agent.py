@@ -30,9 +30,10 @@ this agent never raises: a run without a project is logged and skipped.
 """
 
 from backend.agents.base import BaseAgent
-from backend.models.accessibility import AccessibilityReport
+from backend.models.accessibility import AccessibilityReport, GateStatus
 from backend.models.state import WorkflowState
-from backend.services.accessibility_service import AccessibilityService, read_a11y_file
+from backend.services.accessibility_service import GATE_REASON_DISABLED, AccessibilityService, read_a11y_file
+from backend.services.agent_activity import record_activity
 
 
 def _default_raw_reader(result):
@@ -44,6 +45,7 @@ def _default_raw_reader(result):
 
 class AccessibilityAgent(BaseAgent):
     name = "Accessibility Agent"
+    display_name = "Accessibility Auditor"
 
     def __init__(self, accessibility_service: AccessibilityService | None = None, raw_reader=None):
         self.accessibility_service = accessibility_service or AccessibilityService()
@@ -74,6 +76,23 @@ class AccessibilityAgent(BaseAgent):
                 f"{self.name}: {result.id} gate {report.gate_status.value}{reason}, "
                 f"{len(report.findings)} finding(s) on {len(report.pages)} page(s)"
             )
+            self._report_scan(state, report)
 
         state.add_log(f"{self.name} completed")
         return state
+
+    def _report_scan(self, state: WorkflowState, report: AccessibilityReport) -> None:
+        if report.gate_reason == GATE_REASON_DISABLED:
+            return
+        title = self.case_title(state, report.test_case_id)
+        if report.gate_status == GateStatus.NOT_SCANNED:
+            record_activity(self.display_name, f"{title}: the axe scan returned no usable result, the gate is not set")
+            return
+        counts = ", ".join(f"{count} {name.replace('_', ' ')}" for name, count in report.counts.items() if count)
+        explained = sum(finding.ai_source == "llm" for finding in report.findings)
+        record_activity(
+            self.display_name,
+            f"{title}: axe scanned {len(report.pages)} page(s) · {counts or 'no findings'} · gate {report.gate_status.value}"
+            + (f" · {explained} finding(s) explained by the LLM" if explained else ""),
+            ai=explained > 0,
+        )

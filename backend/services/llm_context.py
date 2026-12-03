@@ -75,7 +75,7 @@ def llm_operation(operation: str) -> Callable:
 
 
 _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-_PROJECT_RE = re.compile(r"^/api/v1/projects/(" + _UUID_RE.pattern + r")")
+PROJECT_PATH_RE = re.compile(r"^/api/v1/projects/(" + _UUID_RE.pattern + r")")
 
 
 class LLMContextMiddleware:
@@ -91,7 +91,7 @@ class LLMContextMiddleware:
         if not path.startswith("/api/v1/") or path.startswith("/api/v1/token-usage"):
             await self.app(scope, receive, send)
             return
-        match = _PROJECT_RE.match(path)
+        match = PROJECT_PATH_RE.match(path)
         operation = f"{scope.get('method', '')} {_UUID_RE.sub('{id}', path[len('/api/v1'):])}"
         with llm_call_context(operation=operation, project_id=match.group(1) if match else None):
             await self.app(scope, receive, send)

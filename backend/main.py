@@ -184,6 +184,7 @@ from backend.dependencies.auth_dependencies import (
 )
 from backend.services.auth_service import hash_password, verify_password, create_access_token, create_refresh_token, decode_token
 from backend.services.audit_service import log_audit
+from backend.services.agent_activity import AgentActivityMiddleware, agent_activity_store, record_activity
 from backend.services.llm_context import LLMContextMiddleware
 from backend.services.token_usage_service import get_token_usage_service
 from backend.models.token_usage import TokenUsageFilters
@@ -265,6 +266,8 @@ app = FastAPI(
 
 # Attributes LLM token usage to the route and project of each API request.
 app.add_middleware(LLMContextMiddleware)
+# Records agent steps for requests that send X-Activity-Id (live activity panel).
+app.add_middleware(AgentActivityMiddleware)
 
 
 def _configured_worker_count() -> int:
@@ -1453,7 +1456,7 @@ def create_requirement(
 
 
 @app.post("/api/v1/projects/{project_id}/requirements/import", response_model=list[RequirementResponse])
-async def import_requirements(
+def import_requirements(
     project_id: UUID,
     release_id: UUID | None = None,
     file: UploadFile = File(...),
@@ -1463,11 +1466,17 @@ async def import_requirements(
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    file_bytes = await file.read()
+    # A plain def route: the analyst's LLM calls would block the event loop,
+    # and with it every other request, if this ran there.
+    file_bytes = file.file.read()
     filename = file.filename
 
     try:
         parsed_blocks = project_service.parse_requirements_from_file(filename, file_bytes)
+        record_activity(
+            "Requirement Importer",
+            f"Parsed {filename}: {len(file_bytes) / 1024:,.1f} KB → {len(parsed_blocks)} requirement(s)",
+        )
         
         finalized_requirements = []
         for block in parsed_blocks:
@@ -1538,6 +1547,7 @@ def import_jira_story(
     summary = fields.get("summary") or f"JIRA User Story: {issue_key}"
     description = fields.get("description") or ""
     priority_name = fields.get("priority", {}).get("name", "Medium")
+    record_activity("Requirement Importer", f"Fetched Jira issue {issue_key}: priority {priority_name}")
     
     # Create the requirement draft
     req = project_service.create_requirement(
@@ -1692,6 +1702,19 @@ def duplicate_scenario(
     if not duplicated:
         raise HTTPException(status_code=404, detail="Scenario not found")
     return resolve_scenario_response(duplicated)
+
+
+@app.get("/api/v1/projects/{project_id}/agent-activity/{activity_id}")
+def get_agent_activity(
+    project_id: UUID,
+    activity_id: UUID,
+    after: int = 0,
+    user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Steps the agents reported for one request, after the given sequence number."""
+    require_project_access(user, project_id, db)
+    return {"steps": agent_activity_store.steps(project_id, activity_id, after)}
 
 
 @app.post("/api/v1/projects/{project_id}/requirements/{requirement_id}/generate-testcases", response_model=list[TestCaseResponse])

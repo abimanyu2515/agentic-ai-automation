@@ -551,6 +551,59 @@ def test_run_execution_and_stream_via_langgraph(mock_llm_service, fake_playwrigh
     assert events[-1]["status"] == "Completed" and events[-1]["healing"]["outcome"] == "not_needed"
 
 
+def _single_run_case(ws):
+    project = ws.repo.create_project("Run", "Testing", target_url="https://run.example.com")
+    req = ws.repo.create_requirement(project.id, "Req", "Desc", "high", "finance")
+    sc = Scenario(requirement_id=req.id, scenario_name="Login", description="desc", approved=True)
+    ws.repo.save_scenarios([sc])
+    tc = TestCase(scenario_id=sc.id, title="Verify Login", steps=["Step 1"], expected_result="In",
+                  evaluation_status=EvaluationStatus.APPROVED, playwright_script="await page.goto('/')")
+    ws.repo.save_test_cases([tc])
+    return project, tc
+
+
+def _activity(tc):
+    return [event["activity"] for event in active_execution_events[str(tc.id)] if "activity" in event]
+
+
+def test_single_run_streams_the_steps_of_its_agents(mock_llm_service, fake_playwright_runner):
+    ws = WorkflowService()
+    project, tc = _single_run_case(ws)
+    with mock.patch("backend.agents.execution_agent.PlaywrightRunner", return_value=fake_playwright_runner):
+        run_execution_and_stream(ws, project.id, tc.id)
+
+    steps = _activity(tc)
+    assert [step["seq"] for step in steps] == list(range(1, len(steps) + 1))
+    messages = [f"{step['agent']}: {step['message']}" for step in steps]
+    assert messages[0].startswith("Test Runner: Running 1 script(s) in Playwright: 1 lines")
+    assert messages[1].startswith('Test Runner: "Verify Login": passed in 1.5 s')
+    assert messages[-1].startswith("Report Writer: Report ready: 1/1 passed (100%)")
+    assert not any("Failure Analyst" in message or "Self Healer" in message for message in messages)
+    assert active_execution_events[str(tc.id)][-1]["status"] == "Completed"
+
+
+def test_failed_run_explains_triage_without_the_error_text_or_ids(mock_llm_service):
+    from backend.services.llm import LLMServiceError
+    from backend.services.playwright_runner import PlaywrightRunResult
+    from backend.tests.conftest import FakePlaywrightRunner
+
+    ws = WorkflowService()
+    project, tc = _single_run_case(ws)
+    runner = FakePlaywrightRunner(PlaywrightRunResult(status="failed", duration_seconds=2.0, error_message="secret-value missing"))
+    with mock.patch("backend.agents.execution_agent.PlaywrightRunner", return_value=runner), \
+         mock.patch.object(LLMService, "structured_generate", side_effect=LLMServiceError("sk-secret rejected")):
+        run_execution_and_stream(ws, project.id, tc.id)
+
+    steps = _activity(tc)
+    text = " | ".join(f"{step['agent']}: {step['message']}" for step in steps)
+    assert 'Failure Analyst: "Verify Login": the LLM analysis failed' in text
+    assert "Self Healer: The failure analysis could not run" in text
+    assert "Bug Reporter: " in text and "Report Writer: The LLM summary failed" in text
+    assert not any(step["ai"] for step in steps)
+    for hidden in ("secret", str(tc.id), str(project.id)):
+        assert hidden not in text
+
+
 def test_script_issues_ignore_unobserved_locators_but_catch_placeholders():
     """Live failure: repairing against login-page-only evidence produced
     locator('// TODO: locator for FirstName field') in every test."""

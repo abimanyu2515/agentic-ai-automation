@@ -69,11 +69,13 @@ Tolerance:
 """
 
 import logging
+import time
 
 from backend.agents.base import BaseAgent
 from backend.models.execution_report import ExecutionReport, TestCaseReportEntry
 from backend.models.state import WorkflowState
 from backend.models.test_case import EvaluationStatus, TestCase, TestCaseStatus
+from backend.services.agent_activity import record_activity
 
 # Spec 0011, AC-11: shown for a latest result that passed on a heal rerun.
 PASSED_AFTER_HEAL = "Passed after heal"
@@ -90,6 +92,7 @@ class ReportAgent(BaseAgent):
     """
     
     name = "Report Agent"
+    display_name = "Report Writer"
 
     def _generate_executive_summary(self, state: WorkflowState, report_metrics: dict) -> str:
         """
@@ -151,12 +154,15 @@ Generate a concise, keyword-focused executive summary that:
 4. Focuses on CONTENT and OUTCOMES, not technical implementation details
 """
             
+            started = time.perf_counter()
             result = llm.structured_generate(
                 user=user_prompt,
                 response_model=ExecutiveSummary,
                 system="You are an expert QA reporting analyst. You create concise, business-focused executive summaries that highlight key insights and actionable recommendations. You use keywords from the requirements and focus on business value, not technical details."
             )
             
+            seconds = time.perf_counter() - started
+
             # Format the summary as markdown
             summary_text = f"""## Executive Summary
 
@@ -172,10 +178,17 @@ Generate a concise, keyword-focused executive summary that:
 {chr(10).join([f'- {item}' for item in result.recommendations])}
 """
             
+            record_activity(
+                self.display_name,
+                f"Wrote the executive summary: {len(result.key_achievements)} achievement(s), "
+                f"{len(result.critical_issues)} issue(s), {len(result.recommendations)} recommendation(s) · LLM {seconds:.1f} s",
+                ai=True,
+            )
             return summary_text
             
         except Exception as e:
             logger.warning(f"Failed to generate AI executive summary: {e}")
+            record_activity(self.display_name, "The LLM summary failed · using the plain metrics")
             # Fallback to basic summary
             return f"""## Executive Summary
 
@@ -322,4 +335,10 @@ Executed {report_metrics['executed_count']} test cases with a {report_metrics['p
 
         state.execution_report = report
         state.add_log(f"{self.name} finished: {report.passed_count}/{report.executed_count} passed ({report.pass_rate:.0%})")
+        record_activity(
+            self.display_name,
+            f"Report ready: {report.passed_count}/{report.executed_count} passed ({report.pass_rate:.0%}) · "
+            f"{report.total_execution_seconds:.1f} s of test time"
+            + (f" · {len(passed_after_heal)} passed after healing" if passed_after_heal else ""),
+        )
         return state

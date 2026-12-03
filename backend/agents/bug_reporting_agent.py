@@ -37,6 +37,7 @@ All drafting, dedupe, redaction and Jira rules live in BugReportService.
 from backend.agents.base import BaseAgent
 from backend.models.execution_result import ExecutionStatus
 from backend.models.state import WorkflowState
+from backend.services.agent_activity import record_activity
 from backend.services.bug_report_service import BugReportService
 
 _FAILED = (ExecutionStatus.FAILED.value, ExecutionStatus.ERROR.value)
@@ -44,6 +45,7 @@ _FAILED = (ExecutionStatus.FAILED.value, ExecutionStatus.ERROR.value)
 
 class BugReportingAgent(BaseAgent):
     name = "Bug Reporting Agent"
+    display_name = "Bug Reporter"
 
     def __init__(self, bug_report_service: BugReportService | None = None, llm_service=None):
         self.bug_report_service = bug_report_service or BugReportService(llm_service=llm_service)
@@ -79,6 +81,11 @@ class BugReportingAgent(BaseAgent):
         for result in failed:
             if result.failure_category != "Product Bug":
                 state.add_log(f"{self.name}: skipped {result.id}, category is {result.failure_category}")
+                record_activity(
+                    self.display_name,
+                    f"{self.case_title(state, result.test_case_id)}: no bug report, the failure is not a Product Bug "
+                    f"({result.failure_category or 'not analysed'})",
+                )
                 continue
             report = self.bug_report_service.draft_from_execution(
                 state.project_id,
@@ -88,6 +95,9 @@ class BugReportingAgent(BaseAgent):
             )
             if report is None:
                 state.add_log(f"{self.name}: could not draft a bug report for {result.id}")
+                record_activity(
+                    self.display_name, f"{self.case_title(state, result.test_case_id)}: the bug report could not be drafted"
+                )
                 continue
             self._remember(state, report.id)
             drafted += 1
@@ -96,6 +106,14 @@ class BugReportingAgent(BaseAgent):
             state.add_log(
                 f"{self.name}: {verb} bug report {report.id} ({report.status.value}, "
                 f"{occurrences} occurrence(s)) for {result.id}"
+            )
+            record_activity(
+                self.display_name,
+                f"{self.case_title(state, result.test_case_id)}: "
+                + (f"same failure as an open bug, added occurrence {occurrences}" if occurrences > 1
+                   else "bug report saved as " + report.status.value.replace("_", " "))
+                + f" · severity {report.severity}, priority {report.priority}"
+                + (f" · Jira {report.jira_key}" if report.jira_key else ""),
             )
         return drafted
 
@@ -118,6 +136,10 @@ class BugReportingAgent(BaseAgent):
             if bugs:
                 state.add_log(
                     f"{self.name}: {len(bugs)} accessibility bug(s) for report {a11y_report.id}"
+                )
+                record_activity(
+                    self.display_name,
+                    f"{self.case_title(state, a11y_report.test_case_id)}: {len(bugs)} accessibility bug(s) drafted or updated",
                 )
         return drafted
 

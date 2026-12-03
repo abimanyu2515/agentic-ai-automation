@@ -35,17 +35,21 @@ trace.zip (text only), plus earlier runs of the same test case. It falls back to
 "Test Environment Issue" with suggest_retry=True when the LLM call fails.
 """
 
+import time
+
 from backend.agents.base import BaseAgent
 from backend.models.execution_result import ExecutionStatus
 from backend.models.state import WorkflowState
+from backend.services.agent_activity import record_activity
 from backend.services.llm import LLMService
-from backend.services.log_analysis_service import LogAnalysisService
+from backend.services.log_analysis_service import ANALYSIS_FAILED_PREFIX, LogAnalysisService
 
 
 class ExecutionAnalysisAgent(BaseAgent):
     """Log analyser: triages every failed execution result in the state."""
 
     name = "Execution Analysis Agent"
+    display_name = "Failure Analyst"
 
     def __init__(
         self,
@@ -82,8 +86,13 @@ class ExecutionAnalysisAgent(BaseAgent):
             return state
 
         state.add_log(f"{self.name} started analysis of {len(failed)} failed execution(s)")
+        record_activity(
+            self.display_name,
+            f"Triaging {len(failed)} failed run(s) from the Playwright report, error context, trace and run history",
+        )
         cases = {tc.id: tc for tc in state.generated_test_cases}
         for result in pending:
+            started = time.perf_counter()
             self.analysis_service.analyze(
                 state.project_id,
                 result,
@@ -97,5 +106,25 @@ class ExecutionAnalysisAgent(BaseAgent):
                 f"Confidence={result.confidence}, Flaky score={result.flaky_score}, "
                 f"Root Cause={result.root_cause_summary}"
             )
+            self._report_triage(state, result, time.perf_counter() - started)
         state.add_log(f"{self.name} completed analysis")
         return state
+
+    def _report_triage(self, state: WorkflowState, result, seconds: float) -> None:
+        """The triage in numbers. The root cause text can quote page data, so it stays in the report."""
+        title = self.case_title(state, result.test_case_id)
+        if (result.root_cause_summary or "").startswith(ANALYSIS_FAILED_PREFIX):
+            record_activity(
+                self.display_name, f"{title}: the LLM analysis failed · defaulted to {result.failure_category}"
+            )
+            return
+        details = [
+            f"confidence {result.confidence:.2f}" if result.confidence is not None else "",
+            f"flaky score {result.flaky_score:.2f}" if result.flaky_score is not None else "",
+            f"{len(result.evidence or [])} evidence line(s)",
+            "retry suggested" if result.suggest_retry else "",
+            f"LLM {seconds:.1f} s",
+        ]
+        record_activity(
+            self.display_name, f"{title}: {result.failure_category} · " + " · ".join(filter(None, details)), ai=True
+        )
