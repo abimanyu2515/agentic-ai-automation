@@ -643,6 +643,30 @@ class TestCaseScriptHealDB(Base):
     )
 
 
+class HealingRunDB(Base):
+    """One backend run started with self healing (spec 0011). The id is the execution id."""
+
+    __tablename__ = "healing_runs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True)
+    project_id = Column(UUID(as_uuid=True), nullable=False)
+    test_case_id = Column(UUID(as_uuid=True), nullable=False)
+    test_case_title = Column(Text, nullable=False, default="")
+    requested_by_user_id = Column(UUID(as_uuid=True), nullable=True)
+    status = Column(String(20), nullable=False)
+    stage = Column(String(30), nullable=False)
+    outcome = Column(String(20), nullable=True)
+    message = Column(Text, nullable=False, default="")
+    locator_heals = Column(JSON, nullable=False, default=list)
+    script_heals = Column(JSON, nullable=False, default=list)
+    test_status = Column(String(20), nullable=True)
+    started_at = Column(DateTime(timezone=True), nullable=False)
+    updated_at = Column(DateTime(timezone=True), nullable=False)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (Index("ix_healing_runs_project_started", "project_id", "started_at"),)
+
+
 class ChatThreadDB(Base):
     """Chat assistant thread (spec 0005). One user, one project."""
     __tablename__ = "chat_threads"

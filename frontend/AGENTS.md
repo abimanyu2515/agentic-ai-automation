@@ -16,8 +16,11 @@ The frontend is a vanilla HTML, CSS, and JavaScript single page application serv
 | `frontend/js/chat.js` | Chat assistant floating button and panel (spec 0005) |
 | `frontend/js/chat-context.js` | Pure open item bookkeeping per list view, sent to chat as view context |
 | `frontend/js/object-repository.js` | Object repository view |
+| `frontend/js/bug-reports.js` | Bugs view: review, edit, and submit bug report drafts to Jira |
+| `frontend/js/accessibility.js` / `frontend/js/visual.js` | Accessibility and visual regression sections of execution details, and their scan panels on the project page |
 | `frontend/js/agent-activity.js` | "What the agents are doing" panel: `start` polls the steps of a request, `follow` takes steps from an open stream |
 | `frontend/js/sidebar-toggle.js` | Sidebar open/close button, Ctrl+B shortcut, and the collapsed state hint in `localStorage` |
+| `frontend/js/healing-runs.js` | Self healing runs section of the Execution Workspace page, and the healing card of the live and finished run views |
 | `frontend/css/styles.css` | Global layout, themes, forms, tables, and dashboard styling |
 
 ## Conventions

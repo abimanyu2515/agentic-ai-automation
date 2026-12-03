@@ -16,6 +16,7 @@ The backend exposes the FastAPI application and coordinates the requirement to e
 | `backend/repository/` | JSON and PostgreSQL persistence through one repository interface |
 | `backend/services/playwright_runner.py` | The only direct Playwright subprocess integration |
 | `backend/services/vault_service.py` | Encrypted project credential storage |
+| `backend/dependencies/auth_dependencies.py` | Login, role permission, project access, and webhook secret checks for routes (spec 0009) |
 | `backend/tests/` | pytest tests with stub LLM services and fake browser runners |
 | `backend/agents/self_healing_agent.py` | Two stage locator and script healing between execution analysis and reruns |
 
@@ -52,7 +53,8 @@ uvicorn backend.main:app --reload --port 8000
 * PostgreSQL uses a scoped SQLAlchemy session. A failed query or write must be followed by rollback and session removal before another repository operation.
 * Avoid editing generated artifacts, local databases, vault data, or cached files unless the task specifically targets them.
 * Chat routes depend on `require_chat_enabled`. Chat settings live under `chat:` in `default_config.yaml`, and `CHAT_*` env vars override them. Unset `CHAT_LLM_*` values fall back to the `analysis` LLM role.
-* LLM roles are `generation`, `analysis`, and `chat` (`backend/config/settings.py`).
+* LLM roles are `generation`, `analysis`, `chat`, and `retrieval` (`backend/config/settings.py`).
+* An empty `WORKSPACE_WEBHOOK_SECRET` or `JIRA_WEBHOOK_SECRET` closes the routes that need it with 503. A missing secret never opens a route.
 
 ## Context files
 

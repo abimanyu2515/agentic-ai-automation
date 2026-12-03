@@ -39,12 +39,16 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/email_service.py` | Outgoing email; the only `smtplib` importer (`SmtpEmailSender`, `EmailSender` protocol) |
 | `backend/services/healing_report_service.py` | Self healing summary: build, render, recipients (the user who ran it and the project owner), `queue` per healed run, and the weekly digest (`send_weekly_digest`, `healing_digest_worker`, Friday 18:00 by default); never raises |
 | `backend/services/healing_status.py` | `summarize_healing(state)`: the self healing outcome (running, healed, reverted, suggested, skipped with a reason, not needed, off) sent on the single test case execution stream for the live indicator |
+| `backend/services/healing_run_service.py` | Saved self healing runs (id = execution id) for the Execution Workspace: start, stage, finish, and the startup sweep of interrupted runs; run time writes never raise |
 | `backend/services/knowledge_service.py` | Per project knowledge base upload and search (spec 0006) |
 | `backend/services/knowledge_indexer.py` | Background worker that indexes project knowledge into RAGFlow |
 | `backend/services/retrieval/` | Retriever interface, RAGFlow implementation, and test doubles |
 | `backend/services/visual_regression_service.py` | Visual regression (spec 0013): baselines, diffs, review, live gate, guarded image reads |
 | `backend/services/visual_diff.py` | Pure pixel diff and triage crops (Pillow and numpy) |
 | `backend/services/visual_scan_service.py` | Standalone visual checks, mirroring `AccessibilityScanService` |
+| `backend/services/accessibility_service.py` | Turns raw axe results into a stored accessibility report and release gate (spec 0011); `process` never raises |
+| `backend/services/accessibility_scan_service.py` | Standalone accessibility scans: same origin paths, one active scan per project, login only on safe test environments |
+| `backend/services/redaction.py` | Secret redaction shared by bug reports and accessibility reports |
 
 ## Conventions
 

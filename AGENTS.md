@@ -24,13 +24,16 @@ pnpm --dir backend/playwrightt install
 # Start the backend and served frontend
 uvicorn backend.main:app --reload --port 8000
 
+# Apply database migrations (PostgreSQL only; the JSON provider creates its tables at startup)
+alembic upgrade head
+
 # Build the Playwright execution workspace
 pnpm --dir backend/playwrightt build
 
 # Run backend tests
 pytest -q
 
-# Run browser tests in backend/e2e (start the backend first for the object repository view test)
+# Run browser tests in backend/e2e (start the backend first; most of these tests sign in to it)
 cd backend && npx playwright test --project=chromium
 ```
 
@@ -46,6 +49,7 @@ Each spec is a numbered folder, `docs/specs/NNNN-title/`, holding `index.md`, `r
 * Use the repository abstraction for project, requirement, test case, and execution persistence. The JSON store is the default and PostgreSQL is optional.
 * Treat project target URLs, frameworks, and credentials as project data. Do not add a global application URL or demo application fallback.
 * Keep credentials in `VaultService` and pass them to runners through environment variables.
+* Every route that changes data checks a signed in user or a webhook secret through `backend/dependencies/auth_dependencies.py`. `backend/tests/test_route_audit.py` fails when one does not.
 * Use dependency injection in `backend/graph/workflow.py` so agent and runner tests do not require live LLM or browser calls.
 * Use pytest for Python tests and Playwright tests for browser behavior. Keep generated artifacts and local databases out of source changes.
 * After any SQLAlchemy database error, roll back and clear the session before another database operation. Do not reuse a failed transaction.

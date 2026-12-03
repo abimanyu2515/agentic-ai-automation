@@ -8,6 +8,7 @@ const BASE_URL = process.env.OBJREPO_BASE_URL || 'http://127.0.0.1:8000';
 const PROJECT_ID = 'a0000000-0000-4000-8000-000000000021';
 const REQUIREMENT_ID = 'b0000000-0000-4000-8000-000000000021';
 const SCENARIO_ID = 'c0000000-0000-4000-8000-000000000021';
+const EXECUTION_ID = 'e0000000-0000-4000-8000-000000000021';
 const NOW = '2026-12-03T05:56:35+00:00';
 
 const STEPS = [
@@ -265,10 +266,11 @@ for (const { name, last, state } of [
     await page.route('**/execution-stream', (route) => route.fulfill({
       contentType: 'text/event-stream', body: events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''),
     }));
-    await page.evaluate((id) => {
-      (window as Window & { appInstance?: { liveTestCaseStreamId?: string } }).appInstance!.liveTestCaseStreamId = id;
-      window.location.hash = `#/execution/${id}`;
-    }, 'd0000000-0000-4000-8000-000000000021');
+    // The page follows the live stream of a run whose saved healing record is still running.
+    await page.route(`**/healing-runs/${EXECUTION_ID}`, (route) => route.fulfill({
+      json: { execution_id: EXECUTION_ID, test_case_id: 'd0000000-0000-4000-8000-000000000021', test_case_title: 'Login works', status: 'running' },
+    }));
+    await page.evaluate((id) => { window.location.hash = `#/execution/${id}`; }, EXECUTION_ID);
 
     const panel = page.locator('#execution-agent-activity .agent-activity');
     await expect(panel.getByRole('status')).toHaveText(state);

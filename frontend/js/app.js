@@ -9,6 +9,7 @@ import { BugReportsView } from './bug-reports.js?v=9';
 import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=9';
 import { AgentActivityPanel } from './agent-activity.js?v=5';
 import { VisualScansPanel, renderVisualSection } from './visual.js?v=4';
+import { HealingRunsPanel, bindLiveHealingCard, healingProgressText, liveHealingCardHtml, savedHealingCardHtml } from './healing-runs.js?v=2';
 
 // Log analyser scores (0 to 1) shown as a percentage, or N/A when absent.
 function formatTriagePercent(value) {
@@ -1278,6 +1279,9 @@ class App {
       safeCall('renderTestCaseApproval', () => this.renderTestCaseApproval());
       safeCall('renderDocuments', () => this.renderDocuments());
       safeCall('renderExecutions', () => this.renderExecutions());
+      safeCall('renderHealingRuns', () => {
+        if (window.location.hash === '#/executions') this.renderHealingRuns();
+      });
       safeCall('renderReports', () => this.renderReports());
       safeCall('renderLangSmithTraces', () => this.renderLangSmithTraces());
     } catch (err) {
@@ -1327,6 +1331,7 @@ class App {
     if (viewName === 'testdatagent') this.renderTestDataAgent();
     if (viewName === 'jira-traceability') this.renderJiraTraceability();
     if (viewName === 'reports') this.renderReports();
+    if (viewName === 'executions') this.renderHealingRuns();
     if (viewName === 'project') this.renderProjectPage();
     // Knowledge Base status polling runs only while that screen is open.
     if (viewName === 'documents') this.renderDocuments(); else this.stopKnowledgePolling();
@@ -3571,6 +3576,26 @@ class App {
     container.innerHTML = Components.ExecutionsTable(this.filteredExecutions);
   }
 
+  // Self healing runs section of the Execution Workspace page (spec 0011).
+  renderHealingRuns() {
+    this.healingRuns = this.healingRuns || new HealingRunsPanel({
+      // A run that ends while this page is open adds a row to the history table.
+      onRunFinished: async () => {
+        const projectId = this.currentProject?.id;
+        if (!projectId) return;
+        try {
+          const executions = await API.getExecutionResults(projectId);
+          if (this.currentProject?.id !== projectId) return;
+          this.executions = executions;
+          this.renderExecutions();
+        } catch (err) {
+          console.warn('Executions refresh failed:', err);
+        }
+      }
+    });
+    this.healingRuns.render(this.currentProject).catch(e => console.error('Self healing runs:', e));
+  }
+
   // Runs the stored script through the backend workflow (spec 0011), the only
   // path with self healing, then follows its live log. Workspace and batch runs
   // never heal; this button is the way to start healing.
@@ -3582,12 +3607,9 @@ class App {
       btn.innerText = 'Starting...';
     }
     try {
-      await API.executeTestCase(this.currentProject.id, testCaseId);
+      const started = await API.executeTestCase(this.currentProject.id, testCaseId);
       this.addLog('Test case run started with self healing');
-      // The observer route takes an execution id; this marks it as a live
-      // test case stream so the observer skips the execution detail lookup.
-      this.liveTestCaseStreamId = testCaseId;
-      window.location.hash = `#/execution/${testCaseId}`;
+      window.location.hash = `#/execution/${started.execution_id}`;
     } catch (err) {
       if (!err.shown) alert(`Could not start the run: ${err.message}`);
     } finally {
@@ -3607,15 +3629,35 @@ class App {
       this.activeExecutionStream = null;
     }
 
-    if (execId === this.liveTestCaseStreamId) {
-      this.renderRealTimeObserver(execId, false);
-      return;
-    }
-
     const isBatch = execId.startsWith('BATCH-');
 
     if (!isBatch) {
       container.innerHTML = Components.Spinner("Loading execution details...");
+      // Spec 0011: a run started with self healing has a saved record, also
+      // while it runs. The live stream is keyed by its test case.
+      const hash = window.location.hash;
+      const healingRun = await API.getHealingRun(this.currentProject.id, execId).catch(() => null);
+      if (window.location.hash !== hash) return;
+      if (healingRun && healingRun.status === 'running') {
+        this.renderRealTimeObserver(healingRun.test_case_id, false, healingRun.test_case_title);
+        return;
+      }
+      if (healingRun) {
+        const descEl = document.getElementById('obs-title-desc');
+        if (descEl) descEl.textContent = 'Saved result of a run started with self healing.';
+        let detail = null;
+        try {
+          detail = await API.getExecutionDetail(this.currentProject.id, execId);
+        } catch (err) {
+          // An interrupted or crashed run has no execution result.
+          if (err.status !== 404) console.warn('Execution detail failed:', err);
+        }
+        if (window.location.hash !== hash) return;
+        if (detail) this.renderHistoricalExecution(detail);
+        else container.innerHTML = '';
+        container.insertAdjacentHTML('afterbegin', `<div style="margin-bottom: 24px;">${savedHealingCardHtml(healingRun)}</div>`);
+        return;
+      }
       try {
         const data = await API.getExecutionDetail(this.currentProject.id, execId);
         const ex = data.execution;
@@ -3636,11 +3678,13 @@ class App {
     }
   }
 
-  renderRealTimeObserver(batchOrExecId, isBatch) {
+  renderRealTimeObserver(batchOrExecId, isBatch, healingTitle = null) {
     const container = document.getElementById('execution-observer-body');
     const descEl = document.getElementById('obs-title-desc');
     if (descEl) {
-      descEl.textContent = `Monitoring ${isBatch ? 'batch execution' : 'test case'} stream in real-time. Survives page refreshes.`;
+      descEl.textContent = healingTitle !== null
+        ? `Live status of ${healingTitle || 'the test case'}. You can leave this page and reopen the run from the Execution Workspace.`
+        : `Monitoring ${isBatch ? 'batch execution' : 'test case'} stream in real-time. Survives page refreshes.`;
     }
 
     // Spec 0012, AC-16: the route carries `BATCH-<batch_id>`; the stream and the
@@ -3669,14 +3713,14 @@ class App {
 
         <!-- RIGHT PANEL: Structured Status Dashboard -->
         <div style="display: flex; flex-direction: column; gap: 20px; height: 100%;">
-          ${isBatch ? '' : this.selfHealingIndicatorHtml()}
+          ${isBatch ? '' : liveHealingCardHtml(this.currentProject?.self_healing_enabled !== false)}
           <!-- Progress Bar Card -->
           <div class="section-card">
-            <h2>Batch Execution Progress</h2>
+            <h2>${isBatch ? 'Batch Execution Progress' : 'Self healing progress'}</h2>
             <div style="margin-top: 16px;">
               <div style="display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 8px;">
                 <span id="obs-progress-text">Progress: 0%</span>
-                <span id="obs-etr-text">ETR: --</span>
+                <span id="obs-etr-text" ${isBatch ? '' : 'hidden'}>ETR: --</span>
               </div>
               <div style="background-color: var(--bg-primary); height: 12px; border-radius: 6px; overflow: hidden; border: 1px solid var(--border-color);">
                 <div id="obs-progress-bar" style="background-color: var(--color-success); width: 0%; height: 100%; transition: width 0.3s ease;"></div>
@@ -3789,7 +3833,7 @@ class App {
       source.close();
     };
 
-    const healingIndicator = isBatch ? null : this.bindSelfHealingIndicator();
+    const healingIndicator = isBatch ? null : bindLiveHealingCard();
     // Only a backend run of one test case reports agent steps, so the panel opens with the first one.
     let activity = null;
 
@@ -3810,7 +3854,9 @@ class App {
 
       if (data.progress !== undefined) {
         progressBar.style.width = `${data.progress}%`;
-        progressText.textContent = `Progress: ${data.progress}% (${data.total_tasks - data.remaining_tasks}/${data.total_tasks} Tasks)`;
+        progressText.textContent = isBatch
+          ? `Progress: ${data.progress}% (${data.total_tasks - data.remaining_tasks}/${data.total_tasks} Tasks)`
+          : healingProgressText(data);
       }
       if (data.etr !== undefined) {
         etrText.textContent = `ETR: ${data.etr}`;
@@ -3850,100 +3896,6 @@ class App {
         this.refreshProjectData();
         if (isBatch && (data.status === 'Completed' || data.untracked !== true)) {
           showBatchReportButton();
-        }
-      }
-    };
-  }
-
-  // ── Self healing indicator (spec 0011) ─────────────────────────────
-  // A live status card for the backend run of one test case. It reads the
-  // `Self Healing` events and the `healing` payload from the execution stream.
-  selfHealingIndicatorHtml() {
-    const enabled = this.currentProject?.self_healing_enabled !== false;
-    return `
-      <section class="section-card heal-indicator" id="obs-heal-indicator" data-state="${enabled ? 'waiting' : 'off'}" aria-labelledby="obs-heal-title">
-        <div class="heal-indicator-head">
-          <span class="heal-indicator-dot" aria-hidden="true"></span>
-          <h2 id="obs-heal-title" class="heal-indicator-title">Self healing</h2>
-          <span class="heal-indicator-state" id="obs-heal-state" role="status" aria-live="polite">${enabled ? 'Waiting' : 'Off'}</span>
-        </div>
-        <p class="heal-indicator-text" id="obs-heal-text">${enabled
-          ? 'Watching the run. Self healing starts after the failure analysis if a locator or the script needs fixing.'
-          : 'Self healing is off for this project. Turn it on in Project Settings.'}</p>
-        <ul class="heal-indicator-changes" id="obs-heal-changes" hidden></ul>
-        <div class="heal-indicator-links" id="obs-heal-links" hidden>
-          <a href="#/object-repository" class="btn btn-secondary heal-indicator-link" id="obs-heal-link-objrepo" hidden>Open Object Repository</a>
-          <a href="#/testcases" class="btn btn-secondary heal-indicator-link" id="obs-heal-link-testcases" hidden>Open Test Cases</a>
-        </div>
-      </section>`;
-  }
-
-  bindSelfHealingIndicator() {
-    const card = document.getElementById('obs-heal-indicator');
-    if (!card) return null;
-    const stateEl = document.getElementById('obs-heal-state');
-    const textEl = document.getElementById('obs-heal-text');
-    const changesEl = document.getElementById('obs-heal-changes');
-    const linksEl = document.getElementById('obs-heal-links');
-    const objrepoLink = document.getElementById('obs-heal-link-objrepo');
-    const testcasesLink = document.getElementById('obs-heal-link-testcases');
-    const LABELS = {
-      waiting: 'Waiting', analyzing: 'Waiting for analysis', running: 'Running',
-      healed: 'Healed', suggested: 'Suggestion waiting', reverted: 'Not kept',
-      skipped: 'Skipped', not_needed: 'Not needed', off: 'Off'
-    };
-    let finalOutcome = null;
-
-    const set = (state, text) => {
-      card.dataset.state = state;
-      stateEl.textContent = LABELS[state] || state;
-      if (text) textEl.textContent = text;
-    };
-
-    const describe = (status, verified) => {
-      if (status === 'applied' && verified === 'passed') return 'kept, the rerun passed';
-      if (status === 'applied' && verified === 'failed') return 'put back as a suggestion, the rerun failed';
-      if (status === 'applied' && verified === 'pending_script_repair') return 'resolved, script repair follows';
-      if (status === 'applied') return 'applied, checking with a rerun';
-      if (status === 'suggested') return 'saved as a suggestion for review';
-      return status || '';
-    };
-
-    const showChanges = (healing) => {
-      const locators = healing.locator_heals || [];
-      const scripts = healing.script_heals || [];
-      const items = [
-        ...locators.map(h => `<li><strong>Locator</strong> <code>${escapeHTML(h.key || '')}</code>${h.new_main_locator ? ` → <code>${escapeHTML(h.new_main_locator)}</code>` : ''} <span class="heal-indicator-muted">${escapeHTML(describe(h.status, h.verified))}</span></li>`),
-        ...scripts.map(h => `<li><strong>Script</strong> repaired from the failure analysis <span class="heal-indicator-muted">${escapeHTML(describe(h.status, h.verified))}</span></li>`)
-      ];
-      changesEl.innerHTML = items.join('');
-      changesEl.hidden = items.length === 0;
-      objrepoLink.hidden = locators.length === 0;
-      testcasesLink.hidden = scripts.length === 0;
-      linksEl.hidden = locators.length === 0 && scripts.length === 0;
-    };
-
-    return {
-      onEvent: (data) => {
-        if (finalOutcome || card.dataset.state === 'off') return;
-        const healing = data.healing;
-        if (healing && healing.outcome && healing.outcome !== 'running') {
-          finalOutcome = healing.outcome;
-          set(healing.outcome, healing.message);
-          showChanges(healing);
-          return;
-        }
-        if (data.status === 'Self Healing' || (healing && healing.outcome === 'running')) {
-          set('running', data.timeline ? `${data.timeline}. ${data.log || ''}`.trim() : data.log);
-          if (healing) showChanges(healing);
-          return;
-        }
-        if (data.status === 'Execution Analysis') {
-          set('analyzing', 'The run failed. Waiting for the failure analysis to decide whether self healing can help.');
-          return;
-        }
-        if (data.status === 'Completed') {
-          set('skipped', 'The run ended before self healing reported a result.');
         }
       }
     };

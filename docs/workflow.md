@@ -374,6 +374,8 @@ A heal rerun runs only the healed test cases, once, with `RecoveryManager` retri
 
 So a test case runs at most three times: the first run, stage 1, and stage 2. A `Product Bug` or `Test Environment Issue` RCA never changes a script.
 
+**Saved runs.** `HealingRunService` saves each run's stage and final outcome under its execution id, so the Execution Workspace can reopen a run while it goes on and after it ends. The event stream itself stays in memory.
+
 ### Retrieval stage (spec 0006)
 
 When `RAG_WORKFLOW_RETRIEVAL_ENABLED` is true, `SupervisorAgent._via_retrieval(target)` sends each route that would reach `requirement_analyst_agent`, `scenario_agent`, `test_case_agent`, or `execution_analysis_agent` to that consumer's retrieval node first. It is used in `route_start` (INGEST, GENERATE_SCENARIOS, the no operation fallback, GENERATE_TESTCASES), `route_after_human_approval_1`, and two routers that replaced former fixed edges: `route_after_qa_story_analyzer` (to `scenario_agent`) and `route_after_execution` (to `execution_analysis_agent`). The flag is read on every route call, so the module level `graph` built at import time follows a settings change. With the flag off, the order is the same as before and the retrieval nodes are never reached.

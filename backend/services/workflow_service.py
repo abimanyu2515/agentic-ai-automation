@@ -1090,22 +1090,8 @@ def persist_graph_execution(
 
 @llm_operation("execute_test_case")
 def run_execution_and_stream(workflow_service: WorkflowService, project_id: UUID, test_case_id: UUID, execution_id: UUID = None, background_tasks = None, project_config: dict | None = None, requested_by_user_id: UUID | None = None) -> None:
-    tc_id_str = str(test_case_id)
     events = []
-    active_execution_events[tc_id_str] = events
-
-    def log_event(status, timeline, log, screenshot=None, artifact=None, healing=None):
-        event = {
-            "status": status,
-            "timeline": timeline,
-            "log": log,
-            "screenshot": screenshot,
-            "artifact": artifact
-        }
-        if healing is not None:
-            # Spec 0011: the self healing indicator in the live run view reads this.
-            event["healing"] = healing
-        events.append(event)
+    active_execution_events[str(test_case_id)] = events
 
     def log_activity(agent, message, ai):
         """A step for the "What the agents are doing" panel, sent on the same stream."""
@@ -1123,15 +1109,50 @@ def run_execution_and_stream(workflow_service: WorkflowService, project_id: UUID
     with activity_sink(log_activity):
         _run_execution(
             workflow_service, project_id, test_case_id, execution_id, background_tasks, project_config,
-            requested_by_user_id, log_event,
+            requested_by_user_id, events,
         )
 
 
 def _run_execution(
     workflow_service, project_id, test_case_id, execution_id, background_tasks, project_config,
-    requested_by_user_id, log_event,
+    requested_by_user_id, events,
 ) -> None:
+    from backend.services.healing_run_service import HealingRunService
+    from backend.services.healing_status import STAGE_PROGRESS, count_results, summarize_healing
+
     tc_id_str = str(test_case_id)
+    # Spec 0011: the saved run the Execution Workspace lists. Its writes never raise.
+    healing_runs = HealingRunService()
+    # The final self healing outcome, once it was reported.
+    reported_summary: dict | None = None
+    # Sent with every event, for the progress bar and the counters of the live view.
+    progress = {
+        "stage": "queued", "progress": STAGE_PROGRESS["queued"],
+        "passed_count": 0, "failed_count": 0, "skipped_count": 0,
+    }
+
+    def show_stage(stage: str) -> None:
+        # A rerun goes back through earlier stages; the bar never does.
+        progress.update(stage=stage, progress=max(progress["progress"], STAGE_PROGRESS[stage]))
+
+    def enter_stage(stage: str) -> None:
+        show_stage(stage)
+        healing_runs.set_stage(project_id, execution_id, stage)
+
+    def log_event(status, timeline, log, screenshot=None, artifact=None, healing=None):
+        event = {
+            "status": status,
+            "timeline": timeline,
+            "log": log,
+            "screenshot": screenshot,
+            "artifact": artifact,
+            **progress,
+        }
+        if healing is not None:
+            # Spec 0011: the self healing indicator in the live run view reads this.
+            event["healing"] = healing
+        events.append(event)
+
     try:
         log_event("Queued", "Queued in runner pipeline", "Waiting for runner slot allocation...")
         log_event("Preparing Environment", "Preparing execution runner environment", "Initiating process group for Playwright...")
@@ -1161,6 +1182,7 @@ def _run_execution(
         if not requirement:
             raise ValueError(f"Requirement {scenario.requirement_id} not found")
 
+        enter_stage("running_test")
         log_event("Running", "Running Playwright TypeScript tests", "npx playwright test --reporter=json --trace=on")
 
         human_approved = []
@@ -1189,15 +1211,13 @@ def _run_execution(
         # Spec 0011 amendment: the summary email goes to this user and the project owner.
         state.requested_by_user_id = requested_by_user_id
 
-        from backend.services.healing_status import summarize_healing
-
-        healing_reported = {"done": False}
-
         def report_healing_outcome(current_state: WorkflowState) -> dict:
             """Emit the final self healing outcome once per run (spec 0011)."""
+            nonlocal reported_summary
             summary = summarize_healing(current_state)
-            if not healing_reported["done"]:
-                healing_reported["done"] = True
+            first_report = reported_summary is None
+            reported_summary = summary
+            if first_report:
                 log_event(
                     "Self Healing",
                     f"Self healing: {summary['outcome'].replace('_', ' ')}",
@@ -1234,6 +1254,7 @@ def _run_execution(
 
         class LoggingExecutionAnalysisAgent(ExecutionAnalysisAgent):
             def run(self, state: WorkflowState) -> WorkflowState:
+                enter_stage("analyzing")
                 log_event("Execution Analysis", "Analyzing execution failure", "Identifying root cause and flakiness...")
                 return super().run(state)
 
@@ -1242,17 +1263,21 @@ def _run_execution(
                 from backend.services.object_repository_healing import find_heal_targets
                 from backend.services.script_repair_service import pending_script_verification
 
-                running = {"outcome": "running"}
+                def log_phase(phase: str, timeline: str, log: str) -> None:
+                    enter_stage(phase)
+                    log_event("Self Healing", timeline, log, healing={"outcome": "running", "phase": phase})
+
                 if pending_script_verification(state):
-                    log_event("Self Healing", "Checking the repaired script", "Comparing the rerun with the script fix...", healing={**running, "phase": "verify_script"})
+                    log_phase("verify_script", "Checking the repaired script", "Comparing the rerun with the script fix...")
                 elif state.heal_results and not state.heal_rerun_test_case_ids:
-                    log_event("Self Healing", "Checking the healed locators", "Comparing the rerun with the heal...", healing={**running, "phase": "verify_locators"})
+                    log_phase("verify_locators", "Checking the healed locators", "Comparing the rerun with the heal...")
                 elif not find_heal_targets(state):
-                    log_event("Self Healing", "Repairing the script", "Using the failure analysis to fix the script...", healing={**running, "phase": "repair_script"})
+                    log_phase("repair_script", "Repairing the script", "Using the failure analysis to fix the script...")
                 else:
-                    log_event("Self Healing", "Healing broken locators", "Looking for the failed elements in the run's harvest...", healing={**running, "phase": "heal_locators"})
+                    log_phase("heal_locators", "Healing broken locators", "Looking for the failed elements in the run's harvest...")
                 state = super().run(state)
                 if state.heal_rerun_test_case_ids:
+                    enter_stage("rerun")
                     count = len(state.heal_rerun_test_case_ids)
                     log_event(
                         "Self Healing", "Rerunning with the fix",
@@ -1266,6 +1291,7 @@ def _run_execution(
         class LoggingBugReportingAgent(BugReportingAgent):
             def run(self, state: WorkflowState) -> WorkflowState:
                 # Self healing is finished once bug reporting starts.
+                show_stage("reporting")
                 report_healing_outcome(state)
                 log_event("Bug Report", "Drafting bug report", "Writing a bug report draft for product defects...")
                 return super().run(state)
@@ -1274,7 +1300,13 @@ def _run_execution(
         from backend.graph.workflow import build_graph
         from backend.models.operation import WorkflowOperation
         
-        exec_agent = ExecutionAgent(
+        class CountingExecutionAgent(ExecutionAgent):
+            def run(self, state: WorkflowState) -> WorkflowState:
+                state = super().run(state)
+                progress.update(count_results(state))
+                return state
+
+        exec_agent = CountingExecutionAgent(
             on_log=on_log_callback, project_id=project_id, repo=workflow_service.repo, project_config=project_config,
         )
         class LoggingAccessibilityAgent(AccessibilityAgent):
@@ -1337,9 +1369,14 @@ def _run_execution(
         )
 
         # Spec 0011: the final self healing outcome, including why it was skipped.
+        show_stage("reporting")
         healing_summary = report_healing_outcome(final_state)
 
         log_event("Reporting", "Finalizing execution report", "Exporting JUnit XML and JSON report format...")
+
+        # Saved before `Completed`, so a page that reloads on that event sees the result.
+        healing_runs.finish(project_id, execution_id, healing_summary, result.status.value)
+        show_stage("completed")
         
         log_event(
             "Completed", 
@@ -1361,7 +1398,12 @@ def _run_execution(
             healing=healing_summary,
         )
     except Exception as exc:
-        log_event("Completed", "Execution completed with error", str(exc), healing={
+        summary = reported_summary or {
             "outcome": "skipped", "message": "The run stopped with an error before self healing could finish.",
             "locator_heals": [], "script_heals": [],
-        })
+        }
+        healing_runs.finish(project_id, execution_id, summary, "error")
+        show_stage("completed")
+        if not (progress["passed_count"] or progress["failed_count"] or progress["skipped_count"]):
+            progress["failed_count"] = 1  # the run stopped before the test had a result
+        log_event("Completed", "Execution completed with error", str(exc), healing=summary)

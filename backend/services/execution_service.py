@@ -254,13 +254,19 @@ class ExecutionService:
         from threading import Thread
         from uuid import uuid4
 
+        from backend.services.healing_run_service import HealingRunService
         from backend.services.workflow_service import active_execution_events, run_execution_and_stream
-        if self.repo.get_test_case(test_case_id) is None:
+        test_case = self.repo.get_test_case(test_case_id)
+        if test_case is None:
             raise ValueError(f"Test case {test_case_id} not found")
         # Spec 0001, AC-3 and AC-4: refuse an unready project before anything is
         # queued, and capture the configuration this run must use.
         project_config = self._capture_snapshot(project_id)
         execution_id = uuid4()
+        # Spec 0011: saved before queueing, so the run can be reopened right away.
+        HealingRunService().start(
+            project_id, execution_id, test_case_id, getattr(test_case, "title", ""), requested_by_user_id
+        )
         # Reset the test case's event log before queueing, so a reader never
         # mistakes the previous run's "Completed" event for this run's.
         active_execution_events[str(test_case_id)] = []

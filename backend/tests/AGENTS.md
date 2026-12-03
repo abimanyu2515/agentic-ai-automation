@@ -31,5 +31,6 @@ This area contains pytest coverage for API routes, workflow agents, repositories
 * A successful unit test does not prove queue recovery or live PostgreSQL behavior.
 * The shared scenario fixture requires `path_type` because the scenario schema validates it.
 * `test_object_harvest_browser.py` launches Chromium and skips when no browser is installed, so a green run without a browser does not cover harvesting.
+* Autouse fixtures in `conftest.py` must save and restore values by hand, never through `monkeypatch`. Its late undo can bring back a value another fixture already restored.
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching it, later runs treat it as curated and will flag rather than overwrite it._
