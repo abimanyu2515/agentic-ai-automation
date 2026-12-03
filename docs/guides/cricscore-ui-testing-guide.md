@@ -324,7 +324,11 @@ Choose a requirement with `#jira-trace-req-select`.
 The browser stops waiting after five minutes and restores the test-case view. A timeout
 does not guarantee the backend operation was cancelled; check backend logs before retrying.
 
-If the button is disabled, go back to **Scenarios** and approve at least one scenario.
+Scenarios that already have an approved test case are skipped, so approved test cases never
+change. To generate one again, reject or delete it first.
+
+If the button is disabled, go back to **Scenarios** and approve at least one scenario. It is also
+disabled when every approved scenario already has an approved test case.
 
 ### 3.2 Review test cases (Human Gate 2)
 

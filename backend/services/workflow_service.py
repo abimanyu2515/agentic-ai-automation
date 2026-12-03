@@ -184,13 +184,21 @@ class WorkflowService:
         if not approved_scenarios:
             raise ValueError("Cannot generate test cases: no approved scenarios exist for this requirement")
 
+        # Approved test cases are final: their scenarios are never sent to the LLM again.
+        open_scenarios = [s for s in approved_scenarios if not self._has_approved_test_case(s.id)]
+        if not open_scenarios:
+            raise ValueError(
+                "Nothing to generate: every approved scenario already has an approved test case. "
+                "Reject or delete a test case to generate it again."
+            )
+
         # New LangGraph-based Orchestration:
         from backend.graph.workflow import build_graph
         from backend.models.operation import WorkflowOperation
         from backend.agents.test_case_agent import TestCaseAgent
         
         local_graph = build_graph(test_case_agent=TestCaseAgent(max_workers=5))
-        state = WorkflowState(project_id=project_id, requirement=requirement, generated_scenarios=approved_scenarios)
+        state = WorkflowState(project_id=project_id, requirement=requirement, generated_scenarios=open_scenarios)
         state.add_log("Starting test case generation and evaluation steps from service via LangGraph")
         
         config = {"configurable": {"operation": WorkflowOperation.GENERATE_TESTCASES}}
@@ -199,17 +207,29 @@ class WorkflowService:
 
         # Replace existing cases only after generation succeeds, so failures preserve them.
         replaced = []
-        for scenario in approved_scenarios:
+        replaced_scenario_ids = set()
+        for scenario in open_scenarios:
+            # Generation can take minutes, so a case may have been approved meanwhile. Keep it.
+            if self._has_approved_test_case(scenario.id):
+                continue
+            replaced_scenario_ids.add(scenario.id)
             replaced += self.repo.get_test_cases(scenario.id)
             self.repo.delete_test_cases_for_scenario(scenario.id)
-        self.repo.save_test_cases(final_state.generated_test_cases)
+        new_cases = [c for c in final_state.generated_test_cases if c.scenario_id in replaced_scenario_ids]
+        self.repo.save_test_cases(new_cases)
         # Knowledge (spec 0006, AC-15): replaced cases leave the index, approved new ones join it.
         for case in replaced:
             queue_knowledge_source(project_id, "test_case", case.id, remove=True)
         # Their bug keys, read before the delete, are checked for a remaining link (AC-14a).
         queue_defect_keys(project_id, [case.jira_issue_key for case in replaced])
-        self._queue_test_cases(project_id, final_state.generated_test_cases)
-        return final_state.generated_test_cases
+        self._queue_test_cases(project_id, new_cases)
+        return new_cases
+
+    def _has_approved_test_case(self, scenario_id: UUID) -> bool:
+        return any(
+            case.is_frozen or case.evaluation_status == EvaluationStatus.APPROVED
+            for case in self.repo.get_test_cases(scenario_id)
+        )
 
     @staticmethod
     def _queue_test_cases(project_id: UUID, test_cases) -> None:

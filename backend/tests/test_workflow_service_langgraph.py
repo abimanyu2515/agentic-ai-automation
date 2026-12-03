@@ -110,6 +110,88 @@ def test_generate_test_cases_preserves_existing_cases_when_generation_fails(mock
     assert ws.repo.get_test_cases(scenario.id) == [existing_case]
 
 
+def _scenarios_with_cases(ws, *cases):
+    """One approved scenario per entry; an entry holds TestCase fields, or None for no case."""
+    project = ws.repo.create_project("LangGraph Project", "Testing LangGraph integration")
+    req = ws.repo.create_requirement(project.id, "Req Title", "Req Description", "high", "finance")
+    scenarios, saved = [], []
+    for index, fields in enumerate(cases):
+        scenario = Scenario(requirement_id=req.id, scenario_name=f"Scenario {index}", description="desc", approved=True)
+        scenarios.append(scenario)
+        saved.append(None if fields is None else TestCase(
+            scenario_id=scenario.id, title=f"Old case {index}", steps=["Step"], expected_result="Result", **fields,
+        ))
+    ws.repo.save_scenarios(scenarios)
+    ws.repo.save_test_cases([case for case in saved if case])
+    return project, req, scenarios, saved
+
+
+class _GraphStub:
+    """Writes one new case per scenario it is given, and records those scenarios."""
+
+    def __init__(self, during_run=lambda: None):
+        self.scenario_ids = []
+        self.during_run = during_run
+
+    def invoke(self, state, config):
+        self.scenario_ids = [s.id for s in state.generated_scenarios]
+        state.generated_test_cases = [
+            TestCase(scenario_id=s.id, title=f"New {s.scenario_name}", steps=["Step"], expected_result="Result")
+            for s in state.generated_scenarios
+        ]
+        self.during_run()
+        return dict(state)
+
+
+def test_generate_test_cases_keeps_approved_and_frozen_cases():
+    ws = WorkflowService()
+    project, req, scenarios, old = _scenarios_with_cases(
+        ws,
+        {"evaluation_status": EvaluationStatus.APPROVED, "playwright_script": "// reviewed script"},
+        {"evaluation_status": EvaluationStatus.NEEDS_REVIEW, "is_frozen": True},
+        {"evaluation_status": EvaluationStatus.NEEDS_REVIEW},
+        {"evaluation_status": EvaluationStatus.REJECTED},
+        None,
+    )
+    graph = _GraphStub()
+
+    with mock.patch("backend.graph.workflow.build_graph", return_value=graph):
+        created = ws.generate_test_cases(project.id, req.id)
+
+    assert graph.scenario_ids == [s.id for s in scenarios[2:]]
+    assert [case.scenario_id for case in created] == [s.id for s in scenarios[2:]]
+    assert ws.repo.get_test_cases(scenarios[0].id) == [old[0]]
+    assert ws.repo.get_test_cases(scenarios[1].id) == [old[1]]
+    for scenario, case in zip(scenarios[2:], created):
+        assert ws.repo.get_test_cases(scenario.id) == [case]
+
+
+def test_generate_test_cases_does_not_run_when_every_scenario_has_an_approved_case():
+    ws = WorkflowService()
+    project, req, scenarios, old = _scenarios_with_cases(ws, {"evaluation_status": EvaluationStatus.APPROVED})
+
+    with mock.patch("backend.graph.workflow.build_graph") as build_graph:
+        with pytest.raises(ValueError, match="already has an approved test case"):
+            ws.generate_test_cases(project.id, req.id)
+
+    build_graph.assert_not_called()
+    assert ws.repo.get_test_cases(scenarios[0].id) == [old[0]]
+
+
+def test_generate_test_cases_keeps_a_case_approved_while_generation_runs():
+    ws = WorkflowService()
+    project, req, scenarios, old = _scenarios_with_cases(ws, {}, {})
+
+    def approve_first():
+        ws.repo.update_test_case(old[0].model_copy(update={"evaluation_status": EvaluationStatus.APPROVED}))
+
+    with mock.patch("backend.graph.workflow.build_graph", return_value=_GraphStub(approve_first)):
+        created = ws.generate_test_cases(project.id, req.id)
+
+    assert [case.id for case in ws.repo.get_test_cases(scenarios[0].id)] == [old[0].id]
+    assert [case.scenario_id for case in created] == [scenarios[1].id]
+
+
 def _data_driven_case(ws, *, safe=False):
     project = ws.repo.create_project(
         "LangGraph Project",
