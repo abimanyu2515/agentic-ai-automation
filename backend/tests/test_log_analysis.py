@@ -7,6 +7,7 @@ browser, or vault: every dependency is injected.
 """
 
 import json
+import threading
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -641,12 +642,16 @@ def test_batch_run_triages_failed_items_before_saving(monkeypatch):
         def save_execution_result(self, project_id, result):
             saved.append((result.status, result.failure_category))
 
+    from backend.services.llm_context import current_llm_context
+
     class Analysis:
         def __init__(self):
             self.seen = []
+            self.contexts = []
 
         def analyze(self, project_id, result, test_case=None, retrieved_context=None):
             self.seen.append(test_case.title)
+            self.contexts.append(current_llm_context())
             if test_case.title == "Search":
                 raise RuntimeError("analysis exploded")
             result.failure_category = PRODUCT_BUG
@@ -690,9 +695,15 @@ def test_batch_run_triages_failed_items_before_saving(monkeypatch):
     batch_id = ExecutionService(analysis_service=analysis).start_batch_run(
         project_id, [case.id for case in cases], background_tasks=tasks
     )
-    tasks.tasks[0][0]()
+    # In a plain thread, as a batch started from chat runs: no request context.
+    worker = threading.Thread(target=tasks.tasks[0][0])
+    worker.start()
+    worker.join()
 
     assert analysis.seen == ["Checkout", "Search"]
+    # Token usage of the triage calls is attributed to the project and the batch.
+    expected = {"operation": "execute_batch", "project_id": str(project_id), "run_id": str(batch_id)}
+    assert analysis.contexts == [expected, expected]
     assert saved == [
         (ExecutionStatus.FAILED, PRODUCT_BUG),
         (ExecutionStatus.PASSED, None),

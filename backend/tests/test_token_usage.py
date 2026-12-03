@@ -421,3 +421,119 @@ def test_traces_route_reports_real_usage(client, token_usage_service):
     body = client.get(f"/api/v1/projects/{project_id}/traces").json()
     assert body["input_tokens"] == 7 and body["output_tokens"] == 3 and body["total_calls"] == 1
     assert body["traces"][0]["agent"] == "scenario_agent"
+
+
+# ── stages ─────────────────────────────────────────────────────────────────
+
+def test_every_agent_that_calls_the_llm_has_a_stage():
+    """A name missing from AGENT_STAGES shows up as "Other" on the page."""
+    import re
+    from pathlib import Path
+
+    from backend.services.token_usage_service import AGENT_STAGES
+
+    backend = Path(__file__).resolve().parent.parent
+    names = set()
+    for folder in ("agents", "services"):
+        for path in (backend / folder).rglob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            names.update(re.findall(r'(?:LLMService|llm_call_context)\([^)]*?\bagent="(\w+)"', source))
+            if re.search(r"LLMService\([^)]*?\bagent=\w*AGENT_NAME", source):
+                names.update(re.findall(r'^\w*AGENT_NAME = "(\w+)"', source, re.MULTILINE))
+    assert {"self_healing_agent", "knowledge_retrieval_agent", "accessibility_agent"} <= names
+    assert names - set(AGENT_STAGES) == set()
+
+
+# ── PostgreSQL store ───────────────────────────────────────────────────────
+
+@pytest.fixture
+def sql_store(tmp_path, monkeypatch):
+    """The real PostgresTokenUsageStore on a throwaway SQLite file."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    import backend.repository.postgres_token_usage_store as module
+    from backend.database.db_models import TokenUsageDB
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'usage.db'}")
+    TokenUsageDB.__table__.create(engine)
+    monkeypatch.setattr(module, "SessionLocal", sessionmaker(bind=engine))
+    yield module.PostgresTokenUsageStore()
+    engine.dispose()
+
+
+def _without_timezone(record):
+    # SQLite drops the timezone that PostgreSQL keeps.
+    return {**record.model_dump(), "created_at": record.created_at.replace(tzinfo=None)}
+
+
+def test_sql_store_round_trips_every_field(sql_store):
+    record = _record(
+        operation="execute_batch", project_id=uuid4(), requirement_id=uuid4(), test_case_id=uuid4(), run_id=uuid4(),
+        status="rate_limited", error_type="RateLimitError", attempt=3,
+    )
+    sql_store.add_many([])
+    sql_store.add_many([record])
+    [loaded] = sql_store.query(TokenUsageFilters())
+    assert _without_timezone(loaded) == _without_timezone(record)
+
+
+def test_sql_store_filters_and_returns_oldest_first(sql_store):
+    now = datetime.now(timezone.utc)
+    project_id = uuid4()
+    new = _record(created_at=now, project_id=project_id, model="a", status="error")
+    old = _record(created_at=now - timedelta(days=3), agent="test_data_agent", provider="gemini", role="generation")
+    sql_store.add_many([new, old])
+
+    def ids(**filters):
+        return [r.id for r in sql_store.query(TokenUsageFilters(**filters))]
+
+    assert ids() == [old.id, new.id]
+    assert ids(project_id=project_id) == ids(model="a") == ids(status="error") == [new.id]
+    assert ids(agent="test_data_agent") == ids(provider="gemini") == ids(role="generation") == [old.id]
+    # The start is included and the end is not.
+    assert ids(start=now) == [new.id]
+    assert ids(end=now) == [old.id]
+
+
+def test_sql_store_recovers_after_a_failed_write(sql_store):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    record = _record()
+    sql_store.add_many([record])
+    with pytest.raises(SQLAlchemyError):
+        sql_store.add_many([_record(), record])  # duplicate id: the whole batch is rolled back
+    sql_store.add_many([_record()])
+    assert len(sql_store.query(TokenUsageFilters())) == 2
+
+
+# ── permissions ────────────────────────────────────────────────────────────
+
+_READ_ROUTES = ("summary", "timeseries", "breakdown", "calls", "facets", "export.csv", "pricing", "settings")
+_SETTINGS = {"monthly_budget_usd": 5, "alert_threshold_pct": 80, "pricing_overrides": {}}
+
+
+@pytest.mark.parametrize("role, can_view, can_edit", [
+    ("Admin", True, True), ("Project Manager", True, False), ("Tester", False, False), ("Stakeholder", False, False),
+])
+def test_token_usage_routes_follow_the_role(sign_in, token_usage_service, role, can_view, can_edit):
+    from backend.main import app
+
+    client, user = TestClient(app), sign_in(role)
+    for route in _READ_ROUTES:
+        response = client.get(f"/api/v1/token-usage/{route}", headers=user.headers)
+        assert response.status_code == (200 if can_view else 403), route
+    response = client.put("/api/v1/token-usage/settings", json=_SETTINGS, headers=user.headers)
+    assert response.status_code == (200 if can_edit else 403)
+    assert token_usage_service.get_settings().monthly_budget_usd == (5 if can_edit else 0)
+
+
+def test_token_usage_routes_need_a_login(monkeypatch):
+    import backend.dependencies.auth_dependencies as auth_module
+    from backend.main import app
+
+    monkeypatch.setattr(auth_module, "is_running_tests", lambda: False)
+    client = TestClient(app)
+    for route in _READ_ROUTES:
+        assert client.get(f"/api/v1/token-usage/{route}").status_code == 401, route
+    assert client.put("/api/v1/token-usage/settings", json=_SETTINGS).status_code == 401

@@ -233,6 +233,20 @@ def test_a_passed_run_is_never_processed(repo, project, objrepo, artifacts):
 # ------------------------------------------------------------------ stage 2 only: AC-18, AC-19, AC-20, AC-21, AC-11
 
 
+def test_repair_tokens_are_recorded_as_self_healing(repo, project, objrepo, artifacts):
+    from backend.services.llm_context import current_llm_context
+
+    _seed(objrepo, project.id)
+    contexts = []
+    agent = FakeAgent(on_run=lambda: contexts.append(current_llm_context()))
+    _, case, _ = _run(repo, project, objrepo, artifacts, FlowRunner(artifacts), _repair(repo, artifacts, objrepo, agent))
+
+    [context] = contexts
+    assert context["agent"] == "self_healing_agent"
+    assert context["project_id"] == str(project.id) and context["test_case_id"] == str(case.id)
+    assert "agent" not in current_llm_context()  # later calls keep their own agent name
+
+
 def test_automation_failure_repairs_the_script_reruns_once_and_passes(repo, project, objrepo, artifacts):
     _seed(objrepo, project.id)
     agent, store, audits = FakeAgent(), InMemoryScriptHealStore(), []

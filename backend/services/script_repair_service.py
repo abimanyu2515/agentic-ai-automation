@@ -45,6 +45,7 @@ from backend.services.data_driven_script import (
     mask_datasets,
     restore_datasets,
 )
+from backend.services.llm_context import llm_call_context
 from backend.services.object_repository_service import (
     ObjectRepositoryConflict,
     ObjectRepositoryError,
@@ -492,15 +493,17 @@ class ScriptRepairService:
                 + "\n".join(f"- {issue[:300]}" for issue in issues[:8])
             )
         working = stored.model_copy(deep=True)
-        out = self._agent().run(WorkflowState(
-            project_id=state.project_id,
-            requirement=state.requirement,
-            generated_test_cases=[working],
-            human_approved_test_case_ids=[working.id],
-            dom_context=dom_context,
-            repair_feedback=feedback,
-            repair_source_script=masked.script,
-        ))
+        # PlaywrightAgent writes the edit, but its tokens are the cost of self healing.
+        with llm_call_context(agent="self_healing_agent", project_id=state.project_id, test_case_id=stored.id):
+            out = self._agent().run(WorkflowState(
+                project_id=state.project_id,
+                requirement=state.requirement,
+                generated_test_cases=[working],
+                human_approved_test_case_ids=[working.id],
+                dom_context=dom_context,
+                repair_feedback=feedback,
+                repair_source_script=masked.script,
+            ))
         generated = next((tc for tc in out.generated_test_cases if tc.id == stored.id), None)
         if generated is None or not generated.playwright_script:
             raise ValueError("no script was generated")
