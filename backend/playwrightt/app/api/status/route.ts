@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { executionQueue } from '@/lib/execution-queue';
 import * as fs from 'fs/promises';
-import * as path from 'path';
+import { artifactPath } from '@/lib/artifact-path';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,8 +31,8 @@ export async function GET(request: NextRequest) {
 
           // Attempt to load timeline from report.html if it exists
           let timeline: any[] = [];
-          const nextReportPath = path.join(process.cwd(), 'public', 'artifacts', id, 'report.html');
           try {
+            const nextReportPath = artifactPath(id, 'report.html');
             const reportContent = await fs.readFile(nextReportPath, 'utf8');
             const matches = Array.from(reportContent.matchAll(/<span class="step-num">Step (\d+)<\/span>\s*<span class="step-title">([^<]+)<\/span>/g));
             if (matches.length > 0) {

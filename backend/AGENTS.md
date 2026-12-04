@@ -54,6 +54,8 @@ uvicorn backend.main:app --reload --port 8000
 * Avoid editing generated artifacts, local databases, vault data, or cached files unless the task specifically targets them.
 * Chat routes depend on `require_chat_enabled`. Chat settings live under `chat:` in `default_config.yaml`, and `CHAT_*` env vars override them. Unset `CHAT_LLM_*` values fall back to the `analysis` LLM role.
 * LLM roles are `generation`, `analysis`, `chat`, and `retrieval` (`backend/config/settings.py`).
+* `JWT_SECRET_KEY` signs login tokens and has no default. Startup fails when it is missing, shorter than 32 characters, or the old key from git history. `decode_token` needs the expected type, `ACCESS` or `REFRESH`.
+* `get_current_user` accepts a Bearer token or the `agentic_access` cookie. Writes that use the cookie must be same origin. Keep CORS `allow_credentials` off while any origin is allowed.
 * An empty `WORKSPACE_WEBHOOK_SECRET` or `JIRA_WEBHOOK_SECRET` closes the routes that need it with 503. A missing secret never opens a route.
 
 ## Context files

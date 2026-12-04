@@ -112,11 +112,11 @@ def test_list_messages_hides_tool_rows_and_pages_by_seq(store):
 
 def test_thread_list_is_per_user_and_project_newest_first_with_cursor(store):
     repo, project_id, other_project_id, user_id = store
-    threads = []
+    start = utc_now()
     for index in range(3):
         thread = repo.create_thread(project_id, user_id, f"t{index}")
-        repo.append_message(thread.id, "user", "x")
-        threads.append(thread)
+        # Set times: a coarse clock can give two threads the same one, and a tie is ordered by random id.
+        repo.append_message(thread.id, "user", "x", created_at=start + timedelta(minutes=index))
     repo.create_thread(other_project_id, user_id, "elsewhere")
 
     page, cursor = repo.list_threads(project_id, user_id, limit=2)

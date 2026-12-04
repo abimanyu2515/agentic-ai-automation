@@ -4065,14 +4065,14 @@ class App {
               <div style="font-size: 1.5rem;">📸</div>
               <div style="font-weight: 600; font-size: 0.85rem;">Last Screenshot</div>
               ${ex.screenshot_path ? `
-                <a href="/api/v1/projects/${this.currentProject.id}/executions/${ex.id}/screenshot?path=${encodeURIComponent(ex.screenshot_path)}" target="_blank" class="btn btn-secondary" style="padding: 6px 12px; font-size: 0.8rem;">View Screenshot</a>
+                <a href="/api/v1/projects/${this.currentProject.id}/executions/${ex.id}/screenshot" target="_blank" class="btn btn-secondary" style="padding: 6px 12px; font-size: 0.8rem;">View Screenshot</a>
               ` : `<span style="font-size: 0.75rem; color: var(--text-muted);">No screenshot captured</span>`}
             </div>
             <div style="background: var(--bg-secondary); border-radius: var(--border-radius-md); border: 1px solid var(--border-color); display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 20px; gap: 10px;">
               <div style="font-size: 1.5rem;">🎬</div>
               <div style="font-weight: 600; font-size: 0.85rem;">Video Recording</div>
               ${ex.video_path ? `
-                <a href="/api/v1/projects/${this.currentProject.id}/executions/${ex.id}/video?path=${encodeURIComponent(ex.video_path)}" target="_blank" class="btn btn-secondary" style="padding: 6px 12px; font-size: 0.8rem;">Replay Video</a>
+                <a href="/api/v1/projects/${this.currentProject.id}/executions/${ex.id}/video" target="_blank" class="btn btn-secondary" style="padding: 6px 12px; font-size: 0.8rem;">Replay Video</a>
               ` : `<span style="font-size: 0.75rem; color: var(--text-muted);">No video recorded</span>`}
             </div>
           </div>

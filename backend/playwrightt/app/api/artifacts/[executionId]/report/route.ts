@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as fs from 'fs/promises';
-import * as path from 'path';
+import { artifactPath } from '@/lib/artifact-path';
 
 export async function GET(
   request: NextRequest,
@@ -10,13 +10,7 @@ export async function GET(
   try {
     const { executionId } = await params;
     console.log("GET REPORT executionId:", executionId);
-    const reportPath = path.join(
-      process.cwd(),
-      'public',
-      'artifacts',
-      executionId,
-      'report.html'
-    );
+    const reportPath = artifactPath(executionId, 'report.html');
 
     const fileBuffer = await fs.readFile(reportPath);
     return new Response(fileBuffer, {

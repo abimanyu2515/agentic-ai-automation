@@ -18,6 +18,8 @@ This workspace is a Next.js application and a local Playwright test runner used 
 | `backend/playwrightt/lib/a11y-scan-session.ts` / `a11y-standalone-scan.ts` | Accessibility scans after a run, and standalone scans (spec 0011) |
 | `backend/playwrightt/lib/visual-capture.ts` / `visual-standalone-scan.ts` | Visual regression screenshots after a run, and standalone checks (spec 0013) |
 | `backend/playwrightt/lib/backend-auth.ts` | Webhook secret header for calls to FastAPI. Server side only: never import it from a client component |
+| `backend/playwrightt/proxy.ts` | Refuses requests for any host but localhost, and writes from other websites. The workspace has no login, so do not add a matcher or drop `--hostname 127.0.0.1` from the scripts |
+| `backend/playwrightt/lib/artifact-path.ts` | Safe paths under `public/artifacts/`. Every route that builds an artifact path from a request uses `artifactPath` |
 | `backend/services/playwright_runner.py` | Python side that creates and invokes generated Playwright tests |
 
 ## Commands

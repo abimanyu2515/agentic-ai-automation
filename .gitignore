@@ -28,6 +28,8 @@ npm-debug.log*
 *.gif
 *.mp4
 trace/
+# The workspace route that serves traces is source code
+!backend/playwrightt/app/**/trace/
 playwright-report/
 test-results/
 backend/playwrightt/artifacts/
