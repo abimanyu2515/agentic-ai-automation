@@ -1,0 +1,40 @@
+import { MutationCache, QueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { ApiError } from '@/lib/api/client';
+
+// Keys start with the area, then the project.
+export const keys = {
+  me: ['me'],
+  projects: ['projects'],
+  project: (projectId: string) => ['project', projectId],
+  access: (projectId: string, need: string | null) => ['access', projectId, need],
+  releases: (projectId: string) => ['releases', projectId],
+  cycles: (projectId: string, releaseId: string | null) => ['cycles', projectId, releaseId],
+  requirements: (projectId: string) => ['requirements', projectId],
+};
+
+declare module '@tanstack/react-query' {
+  interface Register {
+    /** `ownsErrors`: the form shows its errors itself. A 403 is a toast anyway (AC-10). */
+    mutationMeta: { ownsErrors?: boolean };
+  }
+}
+
+export function createQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      // The client refreshes the login, and the backend banner asks again when
+      // FastAPI is back, so a failed request is not repeated here. The servers are
+      // on this machine, so they work without internet.
+      queries: { retry: false, staleTime: 10_000, networkMode: 'always' },
+      mutations: { retry: false, networkMode: 'always' },
+    },
+    mutationCache: new MutationCache({
+      onError: (error, _variables, _result, mutation) => {
+        const status = error instanceof ApiError ? error.status : null;
+        if (status === 401) return; // the sign in dialog says it
+        if (status === 403 || !mutation.meta?.ownsErrors) toast.error(error.message);
+      },
+    }),
+  });
+}

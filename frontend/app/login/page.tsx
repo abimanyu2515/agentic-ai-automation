@@ -1,7 +1,10 @@
-import { LoginForm } from '@/components/login-form';
+import type { Metadata } from 'next';
+import { LoginPage } from '@/components/login-page';
 import { safeNext } from '@/lib/routes';
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
+export const metadata: Metadata = { title: 'Sign in' };
+
+export default async function Login({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
   const { next } = await searchParams;
-  return <LoginForm next={safeNext(typeof next === 'string' ? next : null)} />;
+  return <LoginPage next={safeNext(typeof next === 'string' ? next : null)} />;
 }

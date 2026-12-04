@@ -14,3 +14,8 @@ export function workspaceSecretHeaders(): Record<string, string> {
   const secret = process.env.WORKSPACE_WEBHOOK_SECRET;
   return secret ? { [WORKSPACE_SECRET_HEADER]: secret } : {};
 }
+
+/** A view of the old UI, which FastAPI serves until the cutover (spec 0014, task 14). */
+export function oldAppUrl(view: string): string {
+  return `${backendUrl().replace('//127.0.0.1', '//localhost')}/#/${view}`;
+}

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Editor from '@monaco-editor/react';
+import { useTheme } from 'next-themes';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -15,7 +16,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { ExecutionList } from '@/components/execution-list';
-import { Play, Code2, Save, Sun, Moon, ChevronDown } from 'lucide-react';
+import { Play, Code2, Save, ChevronDown } from 'lucide-react';
 import type { Execution, ExecutionStatus } from '@/lib/playwright/execution-queue';
 import { ApiError } from '@/lib/api/client';
 import { isFinished } from '@/lib/api/stream';
@@ -93,60 +94,7 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
   const [batchResults, setBatchResults] = useState<Record<string, BatchResult>>({});
   const [isAskingToRun, setIsAskingToRun] = useState(false);
 
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-
-  useEffect(() => {
-    // Default to dark theme to match portal
-    document.documentElement.classList.add('dark');
-  }, []);
-
-  const toggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
-    const nextTheme = theme === 'dark' ? 'light' : 'dark';
-    
-    const changeTheme = () => {
-      setTheme(nextTheme);
-      if (typeof window !== 'undefined') {
-        if (nextTheme === 'dark') {
-          document.documentElement.classList.add('dark');
-        } else {
-          document.documentElement.classList.remove('dark');
-        }
-      }
-    };
-
-    if (!(document as any).startViewTransition) {
-      changeTheme();
-      return;
-    }
-
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = rect.left + rect.width / 2;
-    const y = rect.top + rect.height / 2;
-    const endRadius = Math.hypot(
-      Math.max(x, window.innerWidth - x),
-      Math.max(y, window.innerHeight - y)
-    );
-
-    const transition = (document as any).startViewTransition(() => {
-      changeTheme();
-    });
-
-    transition.ready.then(() => {
-      document.documentElement.animate(
-        {
-          clipPath: [
-            `circle(0px at ${x}px ${y}px)`,
-            `circle(${endRadius}px at ${x}px ${y}px)`,
-          ],
-        },
-        {
-          duration: 400,
-          easing: 'ease-out',
-          pseudoElement: '::view-transition-new(root)',
-        }
-      );
-    });
-  };
+  const { resolvedTheme } = useTheme();
 
   // Fetch executions. Answers true when asking again cannot help.
   const fetchExecutions = useCallback(async () => {
@@ -336,7 +284,7 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground transition-colors duration-300">
+    <div className="-m-6">
       <AlertDialog open={isAskingToRun} onOpenChange={(open) => !open && closeQuestion()}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -374,15 +322,6 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
             </p>
           </div>
           <div className="flex items-center gap-3">
-            <Button
-              onClick={toggleTheme}
-              variant="outline"
-              size="icon"
-              className="border-border text-foreground hover:bg-muted rounded-full w-10 h-10 flex items-center justify-center cursor-pointer"
-              title="Toggle Theme"
-            >
-              {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-            </Button>
             {testCaseId && (
               <Button
                 onClick={handleSave}
@@ -521,7 +460,7 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
                   defaultLanguage="typescript"
                   value={script}
                   onChange={(val) => setScript(val || '')}
-                  theme={theme === 'dark' ? 'vs-dark' : 'vs'}
+                  theme={resolvedTheme === 'light' ? 'vs' : 'vs-dark'}
                   options={{
                     minimap: { enabled: false },
                     fontSize: 13,

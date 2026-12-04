@@ -25,6 +25,20 @@ export function onSession(listener: (state: SessionState) => void): () => void {
   };
 }
 
+const troubleListeners = new Set<() => void>();
+
+/** Told when a request failed in a way that FastAPI being down would explain. */
+export function onTrouble(listener: () => void): () => void {
+  troubleListeners.add(listener);
+  return () => {
+    troubleListeners.delete(listener);
+  };
+}
+
+function reportTrouble() {
+  troubleListeners.forEach((listener) => listener());
+}
+
 function announce(state: SessionState) {
   sessionListeners.forEach((listener) => listener(state));
 }
@@ -46,8 +60,9 @@ export function refreshLogin(): Promise<boolean> {
       }
       // Only a 401 ends the login. A backend that is down does not.
       if (response.status === 401) announce('signed-out');
+      else if (response.status >= 500) reportTrouble();
     } catch {
-      // FastAPI or Next.js is not reachable
+      reportTrouble();
     } finally {
       refreshing = null;
     }
@@ -61,12 +76,18 @@ async function send(path: string, init: RequestInit): Promise<Response> {
     return await fetch(path, init);
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    reportTrouble();
     throw new ApiError(0, 'The server could not be reached');
   }
 }
 
+/** The `detail` of FastAPI. A few routes send their error object as the body itself. */
+function detailOf(body: any): unknown {
+  return body?.detail ?? (typeof body?.code === 'string' ? body : undefined);
+}
+
 function messageOf(body: any, status: number): string {
-  const detail = body?.detail ?? body?.error;
+  const detail: any = detailOf(body) ?? body?.error;
   if (typeof detail === 'string' && detail) return detail;
   if (typeof detail?.message === 'string') return detail.message;
   // FastAPI validation errors are a list
@@ -78,14 +99,17 @@ export interface RequestOptions {
   method?: string;
   /** Sent as JSON. */
   json?: unknown;
+  /** Sent as it is, for a file upload. */
+  body?: FormData;
+  headers?: Record<string, string>;
   signal?: AbortSignal;
 }
 
 /** Send a request and read its JSON answer. Throws `ApiError` when it is refused. */
-export async function api<T>(path: string, { method = 'GET', json, signal }: RequestOptions = {}): Promise<T> {
-  const init: RequestInit = { method, signal };
+export async function api<T>(path: string, { method = 'GET', json, body: form, headers, signal }: RequestOptions = {}): Promise<T> {
+  const init: RequestInit = { method, signal, headers, body: form };
   if (json !== undefined) {
-    init.headers = { 'Content-Type': 'application/json' };
+    init.headers = { ...headers, 'Content-Type': 'application/json' };
     init.body = JSON.stringify(json);
   }
 
@@ -97,6 +121,7 @@ export async function api<T>(path: string, { method = 'GET', json, signal }: Req
   }
 
   const body = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(response.status, messageOf(body, response.status), body?.detail);
+  if (response.status >= 500) reportTrouble();
+  if (!response.ok) throw new ApiError(response.status, messageOf(body, response.status), detailOf(body));
   return body as T;
 }

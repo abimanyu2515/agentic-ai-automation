@@ -1,48 +1,63 @@
 'use client';
 
-import { type FormEvent, useState } from 'react';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useForm } from 'react-hook-form';
+import { z } from 'zod';
+import { Alert, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { login } from '@/lib/api/auth';
+import { Spinner } from '@/components/ui/spinner';
+import { type User, login } from '@/lib/api/auth';
 
-/** Plain on purpose. Task 5 of spec 0014 gives it the design and the form library. */
-export function LoginForm({ next }: { next: string }) {
-  const [error, setError] = useState<string | null>(null);
-  const [isSending, setIsSending] = useState(false);
+const schema = z.object({
+  email: z.string().trim().min(1, 'Enter your email'),
+  password: z.string().min(1, 'Enter your password'),
+});
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    setIsSending(true);
-    setError(null);
+/** Used by the login page and by the sign in dialog. `onDone` gets the user who signed in. */
+export function LoginForm({ onDone }: { onDone: (user: User) => void }) {
+  const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm({
+    resolver: zodResolver(schema),
+    defaultValues: { email: '', password: '' },
+  });
+
+  const submit = handleSubmit(async ({ email, password }) => {
     try {
-      await login(String(form.get('email')), String(form.get('password')));
-      // A full load, so nothing of an earlier user stays in memory.
-      window.location.assign(next);
+      onDone((await login(email, password)).user);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-      setIsSending(false);
+      setError('root', { message: reason instanceof Error ? reason.message : String(reason) });
     }
-  };
+  });
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background px-4 text-foreground">
-      {/* POST, so a click before the scripts load never puts the password in the address. */}
-      <form method="post" onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-lg border border-border bg-card p-6">
-        <h1 className="text-xl font-bold">Sign in</h1>
-        <div className="space-y-1">
-          <label htmlFor="email" className="text-sm">Email</label>
-          <Input id="email" name="email" type="email" autoComplete="username" required autoFocus />
-        </div>
-        <div className="space-y-1">
-          <label htmlFor="password" className="text-sm">Password</label>
-          <Input id="password" name="password" type="password" autoComplete="current-password" required />
-        </div>
-        {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
-        <Button type="submit" disabled={isSending} className="w-full">
-          {isSending ? 'Signing in...' : 'Sign in'}
+    // POST, so a click before the scripts load never puts the password in the address.
+    <form method="post" onSubmit={submit} noValidate>
+      <FieldGroup>
+        {errors.root && <Alert variant="destructive"><AlertTitle>{errors.root.message}</AlertTitle></Alert>}
+        <Field data-invalid={errors.email ? true : undefined}>
+          <FieldLabel htmlFor="login-email">Email</FieldLabel>
+          <Input
+            id="login-email" type="email" autoComplete="username" autoFocus
+            aria-invalid={!!errors.email} aria-describedby={errors.email && 'login-email-error'}
+            {...register('email')}
+          />
+          <FieldError id="login-email-error" errors={[errors.email]} />
+        </Field>
+        <Field data-invalid={errors.password ? true : undefined}>
+          <FieldLabel htmlFor="login-password">Password</FieldLabel>
+          <Input
+            id="login-password" type="password" autoComplete="current-password"
+            aria-invalid={!!errors.password} aria-describedby={errors.password && 'login-password-error'}
+            {...register('password')}
+          />
+          <FieldError id="login-password-error" errors={[errors.password]} />
+        </Field>
+        <Button type="submit" size="lg" disabled={isSubmitting}>
+          {isSubmitting && <Spinner data-icon="inline-start" />}
+          {isSubmitting ? 'Signing in' : 'Sign in'}
         </Button>
-      </form>
-    </main>
+      </FieldGroup>
+    </form>
   );
 }

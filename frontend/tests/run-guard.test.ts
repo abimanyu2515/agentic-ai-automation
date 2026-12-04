@@ -146,6 +146,8 @@ test('every Next.js API route uses the run guard', () => {
   const files = fs.readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('route.ts'));
   expect(files.length).toBeGreaterThan(5);
   for (const file of files) {
+    // Says only whether FastAPI answers, also to someone whose login ended.
+    if (path.dirname(file) === 'backend-status') continue;
     const source = fs.readFileSync(path.join(root, file), 'utf8');
     const handlers = source.match(/export (async )?function (GET|POST|PUT|PATCH|DELETE)/g) ?? [];
     const checks = source.match(/await guard(Project|Execution)\(/g) ?? [];

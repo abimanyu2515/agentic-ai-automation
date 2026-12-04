@@ -12,13 +12,76 @@ function withQuery(path: string, query: Query = {}): string {
   return search ? `${path}?${search}` : path;
 }
 
+const inProject = (projectId: string, view: string) => `/projects/${encodeURIComponent(projectId)}/${view}`;
+
 export const routes = {
   login: (next?: string) => withQuery('/login', { next }),
-  workspace: (projectId: string, query?: Query) =>
-    withQuery(`/projects/${encodeURIComponent(projectId)}/workspace`, query),
+  allProjectsDashboard: () => '/dashboard',
+  projects: () => '/projects',
+  tokenUtilization: () => '/token-utilization',
+  settings: (tab = 'general') => `/settings/${tab}`,
+  dashboard: (projectId: string) => inProject(projectId, 'dashboard'),
+  requirements: (projectId: string) => inProject(projectId, 'requirements'),
+  scenarios: (projectId: string, query?: { requirement?: string }) => withQuery(inProject(projectId, 'scenarios'), query),
+  testCases: (projectId: string) => inProject(projectId, 'test-cases'),
+  objectRepository: (projectId: string) => inProject(projectId, 'object-repository'),
+  documents: (projectId: string) => inProject(projectId, 'documents'),
+  jiraTraceability: (projectId: string) => inProject(projectId, 'jira-traceability'),
+  workspace: (projectId: string, query?: Query) => withQuery(inProject(projectId, 'workspace'), query),
   workspaceRun: (projectId: string, executionId: string) =>
-    `/projects/${encodeURIComponent(projectId)}/workspace/runs/${encodeURIComponent(executionId)}`,
+    inProject(projectId, `workspace/runs/${encodeURIComponent(executionId)}`),
+  executions: (projectId: string) => inProject(projectId, 'executions'),
+  bugs: (projectId: string) => inProject(projectId, 'bugs'),
+  reports: (projectId: string) => inProject(projectId, 'reports'),
+  langsmith: (projectId: string) => inProject(projectId, 'langsmith'),
 };
+
+// The views of the old UI, `/#/<name>`, and where each one lives now.
+const OLD_PROJECT_VIEWS: Record<string, string> = {
+  dashboard: 'dashboard',
+  requirements: 'requirements',
+  scenarios: 'scenarios',
+  'scenario-approval': 'scenarios/review',
+  testcases: 'test-cases',
+  'testcase-approval': 'test-cases/review',
+  testdatagent: 'test-data',
+  'object-repository': 'object-repository',
+  documents: 'documents',
+  'jira-traceability': 'jira-traceability',
+  playwright: 'workspace',
+  executions: 'executions',
+  'execution-workspace': 'executions',
+  bugs: 'bugs',
+  reports: 'reports',
+  langsmith: 'langsmith',
+};
+const OLD_GLOBAL_VIEWS: Record<string, string> = {
+  project: routes.projects(),
+  'project-start': routes.projects(),
+  'token-utilization': routes.tokenUtilization(),
+  settings: routes.settings(),
+};
+
+/** The new address of an old link such as `#/executions`, or null when it names no view. */
+export function fromOldHash(hash: string, lastProjectId: string | null): string | null {
+  const [view, id] = hash.replace(/^#\/?/, '').split('/');
+  if (view === 'execution' && id) return `/execution/${encodeURIComponent(id)}`;
+  if (Object.hasOwn(OLD_GLOBAL_VIEWS, view)) return OLD_GLOBAL_VIEWS[view];
+  if (!Object.hasOwn(OLD_PROJECT_VIEWS, view)) return null;
+  return lastProjectId ? inProject(lastProjectId, OLD_PROJECT_VIEWS[view]) : routes.projects();
+}
+
+/**
+ * The old view behind a page that has not moved yet, or null for an unknown page.
+ * `path` is the address, without the project. Goes away at the cutover.
+ */
+export function oldViewOf(path: string, isProjectPage: boolean): string | null {
+  const views = isProjectPage
+    ? Object.entries(OLD_PROJECT_VIEWS)
+    : [['dashboard', 'dashboard'], ['token-utilization', 'token-utilization'], ['settings', 'settings']];
+  const page = isProjectPage ? path : path.split('/')[0];
+  return views.find(([, address]) => address === page)?.[0] ?? null;
+}
 
 /** Where to go after sign in: a path inside this app, else the start page. */
 export function safeNext(next: string | null | undefined): string {

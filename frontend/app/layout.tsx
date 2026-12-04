@@ -1,9 +1,12 @@
 import type { Metadata, Viewport } from 'next'
+import { GeistMono } from 'geist/font/mono'
+import { GeistSans } from 'geist/font/sans'
+import { ThemeProvider } from 'next-themes'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'Agentic AI Automation - Playwright Execution',
-  description: 'AI-powered test automation execution workspace',
+  title: { default: 'Agentic AI Automation', template: '%s · Agentic AI Automation' },
+  description: 'Requirements, test cases, and test runs with AI agents',
   icons: {
     icon: [
       {
@@ -37,9 +40,12 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="en">
+    // The theme script sets the class before React starts, so the two differ.
+    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`} suppressHydrationWarning>
       <body className="antialiased">
-        {children}
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} disableTransitionOnChange>
+          {children}
+        </ThemeProvider>
       </body>
     </html>
   )
