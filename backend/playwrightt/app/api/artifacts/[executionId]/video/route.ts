@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { artifactPath } from '@/lib/artifact-path';
 
 export async function GET(
   request: NextRequest,
@@ -8,13 +9,7 @@ export async function GET(
 ) {
   try {
     const { executionId } = await params;
-    const videoDir = path.join(
-      process.cwd(),
-      'public',
-      'artifacts',
-      executionId,
-      'video'
-    );
+    const videoDir = artifactPath(executionId, 'video');
 
     const files = await fs.readdir(videoDir);
     const videoFile = files.find(f => f.endsWith('.webm'));

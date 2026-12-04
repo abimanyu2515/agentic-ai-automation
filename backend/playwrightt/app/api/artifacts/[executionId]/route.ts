@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { executionQueue } from '@/lib/execution-queue';
 import * as fs from 'fs/promises';
-import * as path from 'path';
+import { artifactPath } from '@/lib/artifact-path';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,15 +39,8 @@ export async function GET(
     }
 
     // If execution not in queue, try to read screenshots from disk
-    const screenshotsDir = path.join(
-      process.cwd(),
-      'public',
-      'artifacts',
-      executionId,
-      'screenshots'
-    );
-
     try {
+      const screenshotsDir = artifactPath(executionId, 'screenshots');
       const files = await fs.readdir(screenshotsDir);
       // Filter for named screenshots (not live-XXXXX.png)
       const namedScreenshots = files

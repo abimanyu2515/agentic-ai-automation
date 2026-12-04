@@ -183,6 +183,7 @@ from backend.dependencies.auth_dependencies import (
     require_workspace_secret, warn_missing_webhook_secrets, workspace_or_user, workspace_or_project_permission, Caller,
 )
 from backend.services.auth_service import hash_password, verify_password, create_access_token, create_refresh_token, decode_token
+from backend.services.artifact_manager import find_published_screenshot, find_run_artifact
 from backend.services.audit_service import log_audit
 from backend.services.agent_activity import AgentActivityMiddleware, agent_activity_store, record_activity
 from backend.services.llm_context import LLMContextMiddleware
@@ -2660,24 +2661,20 @@ def get_execution_detail(project_id: UUID, execution_id: UUID):
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/screenshot")
-def get_execution_screenshot(project_id: UUID, execution_id: UUID, path: str = None):
-    if not path:
-        result = project_service.get_execution_result(project_id, execution_id)
-        if not result or not result.screenshot_path:
-            raise HTTPException(status_code=404, detail="Screenshot not found")
-        path = result.screenshot_path
-    
-    file_path = Path(path)
-    if not file_path.exists():
-        raise HTTPException(status_code=404, detail="File does not exist")
+def get_execution_screenshot(project_id: UUID, execution_id: UUID):
+    # The file always comes from the saved execution, never from the caller.
+    result = project_service.get_execution_result(project_id, execution_id)
+    file_path = find_run_artifact(result.screenshot_path) if result else None
+    if not file_path:
+        raise HTTPException(status_code=404, detail="Screenshot not found")
     return FileResponse(file_path)
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/screenshot/{filename}")
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/screenshots/{filename}")
 def get_execution_screenshot_by_filename(project_id: UUID, execution_id: UUID, filename: str):
-    file_path = Path("backend/playwrightt/public/artifacts") / str(execution_id) / "screenshots" / filename
-    if not file_path.exists():
+    file_path = find_published_screenshot(execution_id, filename)
+    if not file_path:
         raise HTTPException(status_code=404, detail="Screenshot does not exist")
     return FileResponse(file_path)
 
@@ -2685,38 +2682,30 @@ def get_execution_screenshot_by_filename(project_id: UUID, execution_id: UUID, f
 @app.get("/api/artifacts/{execution_id}/screenshot/{filename}")
 @app.get("/api/artifacts/{execution_id}/screenshots/{filename}")
 def get_execution_screenshot_alias(execution_id: UUID, filename: str):
-    file_path = Path("backend/playwrightt/public/artifacts") / str(execution_id) / "screenshots" / filename
-    if not file_path.exists():
+    file_path = find_published_screenshot(execution_id, filename)
+    if not file_path:
         raise HTTPException(status_code=404, detail="Screenshot does not exist")
     return FileResponse(file_path)
 
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/video")
-def get_execution_video(project_id: UUID, execution_id: UUID, path: str = None):
-    if not path:
-        result = project_service.get_execution_result(project_id, execution_id)
-        if not result or not result.video_path:
-            raise HTTPException(status_code=404, detail="Video not found")
-        path = result.video_path
-        
-    file_path = Path(path)
-    if not file_path.exists():
-        raise HTTPException(status_code=404, detail="File does not exist")
+def get_execution_video(project_id: UUID, execution_id: UUID):
+    # The file always comes from the saved execution, never from the caller.
+    result = project_service.get_execution_result(project_id, execution_id)
+    file_path = find_run_artifact(result.video_path) if result else None
+    if not file_path:
+        raise HTTPException(status_code=404, detail="Video not found")
     return FileResponse(file_path)
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/trace")
-def get_execution_trace(project_id: UUID, execution_id: UUID, path: str = None):
-    if not path:
-        result = project_service.get_execution_result(project_id, execution_id)
-        if not result or not result.trace_path:
-            raise HTTPException(status_code=404, detail="Trace not found")
-        path = result.trace_path
-        
-    file_path = Path(path)
-    if not file_path.exists():
-        raise HTTPException(status_code=404, detail="File does not exist")
+def get_execution_trace(project_id: UUID, execution_id: UUID):
+    # The file always comes from the saved execution, never from the caller.
+    result = project_service.get_execution_result(project_id, execution_id)
+    file_path = find_run_artifact(result.trace_path) if result else None
+    if not file_path:
+        raise HTTPException(status_code=404, detail="Trace not found")
     return FileResponse(file_path, filename=file_path.name)
 
 

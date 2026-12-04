@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as fs from 'fs/promises';
-import * as path from 'path';
+import { artifactPath } from '@/lib/artifact-path';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,15 +11,7 @@ export async function GET(
   try {
     const { executionId, filename } = await params;
     
-    // Construct path to screenshot in public/artifacts
-    const screenshotPath = path.join(
-      process.cwd(),
-      'public',
-      'artifacts',
-      executionId,
-      'screenshots',
-      filename
-    );
+    const screenshotPath = artifactPath(executionId, 'screenshots', filename);
 
     // Read the image file
     const fileBuffer = await fs.readFile(screenshotPath);
@@ -31,9 +23,9 @@ export async function GET(
       },
     });
   } catch (error: any) {
-    console.error(`[Screenshot API] Error serving ${params}:`, error.message);
+    console.error('[Screenshot API] Error serving screenshot:', error.message);
     return NextResponse.json(
-      { error: 'Screenshot not found', details: error.message },
+      { error: 'Screenshot not found' },
       { status: 404 }
     );
   }

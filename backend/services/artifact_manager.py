@@ -11,6 +11,39 @@ logger = logging.getLogger(__name__)
 PUBLIC_ARTIFACTS_ROOT = Path(__file__).parent.parent / "playwrightt" / "public" / "artifacts"
 
 
+def _file_inside(path: Path, root: Path) -> Path | None:
+    """`path` resolved, when it is a file inside `root`. Resolving first means
+    `..` and links cannot lead out of the folder."""
+    try:
+        resolved = path.resolve()
+        if resolved.is_relative_to(root.resolve()) and resolved.is_file():
+            return resolved
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def find_run_artifact(saved_path: str | None) -> Path | None:
+    """The file behind an execution's saved screenshot, video, or trace path,
+    or None when it is missing or outside the two artifact folders."""
+    from backend.services.playwright_runner import ARTIFACTS_ROOT
+
+    if not saved_path:
+        return None
+    for root in (ARTIFACTS_ROOT, PUBLIC_ARTIFACTS_ROOT):
+        found = _file_inside(Path(saved_path), root)
+        if found:
+            return found
+    return None
+
+
+def find_published_screenshot(execution_id: UUID, filename: str) -> Path | None:
+    """A screenshot by name from the execution's own folder. The name comes from
+    the URL, and on Windows it can hold `..\\`, so the result is checked."""
+    folder = PUBLIC_ARTIFACTS_ROOT / str(execution_id) / "screenshots"
+    return _file_inside(folder / filename, folder)
+
+
 def publish_screenshots(result, step_screenshots: list[str] | None) -> None:
     """Copy a run's screenshots into its execution folder and list them on
     `result.screenshots`, as workspace runs do. The failure screenshot comes

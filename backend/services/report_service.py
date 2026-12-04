@@ -1679,10 +1679,7 @@ Example transformations:
 
             video_tag = ""
             if ex.video_path:
-                video_url = _attr_url(
-                    f"/api/v1/projects/{project_id}/executions/{ex.id}/video?path="
-                    f"{urllib.parse.quote(ex.video_path, safe='')}"
-                )
+                video_url = _attr_url(f"/api/v1/projects/{project_id}/executions/{ex.id}/video")
                 video_tag = f"""
                 <div style="margin-top: 16px; margin-bottom: 24px; max-width: 480px;">
                     <div style="font-size: 11px; font-weight: bold; color: #64748b; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.5px;">Simulation Video</div>
