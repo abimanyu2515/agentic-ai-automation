@@ -24,6 +24,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 11 | Self healing locators | Locator reliability | in-progress |
 | 11 | AI accessibility testing agent | Quality checks | in-progress |
 | 12 | Batch run identity | Quality checks | in-progress |
+| 14 | Next.js frontend and workspace | Frontend platform | in-progress |
 
 ## Existing product
 
@@ -216,12 +217,31 @@ Screenshot the pages each test visits, compare them with approved baselines, let
 - [ ] Verify it: `/check verify visual regression agent`
 - [x] Test it: `/test visual regression agent`
 
+## Frontend platform
+
+### 14. Next.js frontend and workspace · in-progress
+Move the whole user interface from the HTML and JavaScript served on port 8000 to one Next.js app on port 3000, and move the Playwright execution workspace out of `backend/playwrightt` into that same app. FastAPI keeps login, the database, the agents, and the other backend work.
+**Done when:** every old view works as a React page on port 3000 with cookie login, every run path works from `frontend/`, running a script needs a login and a permission, approved visual baselines still apply, and the old UI is deleted with port 8000 redirecting to the new app.
+- [x] Design it (spec): `/architect Next.js frontend and workspace`
+- Spec: [0014](../specs/0014-nextjs-frontend/index.md)
+- Code: `frontend/`, `frontend-legacy/` (until cutover), `backend/services/workspace_paths.py`, `backend/services/playwright_runner.py`, `backend/services/report_service.py`, `backend/dependencies/auth_dependencies.py`, `backend/main.py`
+- [ ] Build it: `/develop Next.js frontend and workspace`
+  - [ ] Move the folders, guard the run routes, and set up the proxy and tests (tasks 1 to 3), covering AC-1 to AC-4, AC-7, AC-8, AC-15, AC-18, and AC-23
+  - [ ] Approve the design tokens, then build login, the shell, Projects, and Requirements end to end (tasks 4 and 5), covering AC-5, AC-6, AC-10, AC-12, AC-16, and AC-19 to AC-21
+  - [ ] Scenarios, test cases, review queues, workspace, executions, bugs, and reports (tasks 6 to 8), covering AC-9, AC-11, AC-13 to AC-16
+  - [ ] Object repository, documents, Jira traceability, dashboards, token utilization, LangSmith, settings, and chat (tasks 9 to 12), covering AC-11 and AC-17
+  - [ ] Parity and access pass, then cutover (tasks 13 and 14), covering AC-1, AC-11, AC-21 to AC-23
+- [ ] Verify it: `/check verify Next.js frontend and workspace`
+- [ ] Test it: `/test Next.js frontend and workspace`
+
 ## Deferred
 
 - Accessibility keyboard and focus walk, Phase 2 (from spec 0011)
 - Visual regression tablet and mobile viewports, bug drafts from rejected changes, and baseline retention (from spec 0013)
 - Accessibility SARIF export, scheduled scans, and change aware page selection (from spec 0011)
 - Permission checks on the batch stream and execution read routes (from spec 0012)
+- Login and project access on all 33 FastAPI read routes that are open today, after the Next.js cutover. This includes the spec 0012 item above (from spec 0014)
+- One run page for backend and workspace runs (from spec 0014)
 - A batches table with the planned case count, so workspace batches can report `in_progress` (from spec 0012)
 
 - Chat assistant keyboard and screen reader support (from spec 0005)

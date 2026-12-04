@@ -28,11 +28,11 @@ The frontend is a vanilla SPA served by FastAPI. There is no separate frontend d
 
 ### 0.2 Start the Test Automation workspace (required before Section 6)
 
-This is the separate Next.js app under `backend/playwrightt/` that actually runs Playwright in a browser.
+This is the separate Next.js app under `frontend/` that actually runs Playwright in a browser.
 
 ```bash
-pnpm --dir backend/playwrightt install
-pnpm --dir backend/playwrightt dev
+pnpm --dir frontend install
+pnpm --dir frontend dev
 ```
 
 Default URL:
@@ -459,7 +459,7 @@ Use this path to inspect/edit a script before a batch run.
 `ExecutionAgent → ExecutionAnalysisAgent → DefectManagementAgent → ReportAgent`:
 
 - Runs `npx playwright test` via `backend/services/playwright_runner.py`.
-- Captures screenshot, video, trace per execution ID under `backend/playwrightt/artifacts/`.
+- Captures screenshot, video, trace per execution ID under `frontend/artifacts/`.
 - Streams logs to the observer terminal.
 - On failure: categorizes (Product Bug / UI / Data / Environment / Flaky / Timeout),
   writes root-cause summary, flags retry/retest, optionally creates a JIRA bug
@@ -514,7 +514,7 @@ The workspace queue is process-local, one active execution at a time
 | `Generate Test Cases` disabled                                   | No approved scenario for the active requirement. Go to **Scenarios** → approve ≥1.                                                                        |
 | `Generate Playwright Scripts...` button hidden                   | No approved test case for the active requirement. Approve TCs first.                                                                                      |
 | `Run Selected Batch` says `Please select at least one test case` | No `.tc-checkbox` ticked. Tick rows first.                                                                                                                |
-| Workspace is reported unavailable / browser says connection refused | `backend/playwrightt dev` is not running, or `playwright.workspace_url` is incorrect. Start it with `pnpm --dir backend/playwrightt dev` or correct the URL in settings. |
+| Workspace is reported unavailable / browser says connection refused | `frontend dev` is not running, or `playwright.workspace_url` is incorrect. Start it with `pnpm --dir frontend dev` or correct the URL in settings. |
 | Script navigates to wrong site                                   | Project Settings target URL is wrong. Set to `https://cricscore-wheat.vercel.app/` and regenerate scripts.                                                |
 | No executions in Reports                                         | Nothing executed yet, or Release/Cycle scope filter hides them. Clear filters / switch dashboard scope to Project Overview.                               |
 | Screenshots/video missing                                        | Run produced no artifacts (fast pass, headless config, or runner error). Check observer terminal logs; re-run headed once via browser settings if needed. |

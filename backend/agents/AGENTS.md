@@ -49,9 +49,9 @@ You are in the workflow agent area when you change how requirements become scena
 
 ## Related specs
 
-* [0001 project specific testing](../docs/specs/0001-project-specific-testing/index.md)
-* [0002 project creation target URL](../docs/specs/0002-project-creation-target-url/index.md)
-* [0010 bug reporting agent](../docs/specs/0010-bug-reporting-agent/index.md)
-* [0011 self healing locators and script repair](../docs/specs/0011-self-healing-locators/index.md)
+* [0001 project specific testing](../../docs/specs/0001-project-specific-testing/index.md)
+* [0002 project creation target URL](../../docs/specs/0002-project-creation-target-url/index.md)
+* [0010 bug reporting agent](../../docs/specs/0010-bug-reporting-agent/index.md)
+* [0011 self healing locators and script repair](../../docs/specs/0011-self-healing-locators/index.md)
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

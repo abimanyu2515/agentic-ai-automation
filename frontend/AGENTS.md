@@ -1,44 +1,58 @@
-# Frontend
+# Playwright execution workspace
 
 ## Overview
 
-The frontend is a vanilla HTML, CSS, and JavaScript single page application served by the FastAPI backend. It manages authentication, project selection, requirement and test case workflows, execution streams, dashboards, settings, and artifact links through the API client.
+This workspace is a Next.js application and a local Playwright test runner used to execute generated test scripts and present execution artifacts. The Python backend writes a temporary test specification and configuration here, then invokes Playwright from this workspace.
 
 ## Key files
 
 | File | Owns |
 |---|---|
-| `frontend/index.html` | Page layout, navigation, forms, modals, and view containers |
-| `frontend/js/app.js` | Main application state, event handlers, project selection, rendering, and workflow actions |
-| `frontend/js/api.js` | Authenticated API requests and endpoint wrappers |
-| `frontend/js/components.js` | Shared HTML rendering helpers and reusable tables |
-| `frontend/js/token-utilization.js` | Token Utilization view: usage and cost charts, breakdowns, call log, budget and pricing |
-| `frontend/js/chat.js` | Chat assistant floating button and panel (spec 0005) |
-| `frontend/js/chat-context.js` | Pure open item bookkeeping per list view, sent to chat as view context |
-| `frontend/js/object-repository.js` | Object repository view |
-| `frontend/js/bug-reports.js` | Bugs view: review, edit, and submit bug report drafts to Jira |
-| `frontend/js/accessibility.js` / `frontend/js/visual.js` | Accessibility and visual regression sections of execution details, and their scan panels on the project page |
-| `frontend/js/agent-activity.js` | "What the agents are doing" panel: `start` polls the steps of a request, `follow` takes steps from an open stream |
-| `frontend/js/sidebar-toggle.js` | Sidebar open/close button, Ctrl+B shortcut, and the collapsed state hint in `localStorage` |
-| `frontend/js/healing-runs.js` | Self healing runs section of the Execution Workspace page, and the healing card of the live and finished run views |
-| `frontend/css/styles.css` | Global layout, themes, forms, tables, and dashboard styling |
+| `frontend/package.json` | Next.js, React, TypeScript, and Playwright dependencies and scripts |
+| `frontend/app/` | Next.js pages and API routes for execution and artifacts |
+| `frontend/lib/playwright/execution-engine.ts` | Browser execution coordination |
+| `frontend/lib/playwright/execution-queue.ts` | Execution queue behavior |
+| `frontend/components/` | Execution results and artifact presentation |
+| `frontend/lib/playwright/object-harvest.js` | Shared element extractor used by reconnaissance, the engine, and the Python runner |
+| `frontend/lib/playwright/object-harvest-session.ts` | Harvest timing during a run: settle rule, once per path, deadline, redaction |
+| `frontend/lib/playwright/a11y-scan-session.ts` / `a11y-standalone-scan.ts` | Accessibility scans after a run, and standalone scans (spec 0011) |
+| `frontend/lib/playwright/visual-capture.ts` / `visual-standalone-scan.ts` | Visual regression screenshots after a run, and standalone checks (spec 0013) |
+| `frontend/lib/server/backend.ts` | Webhook secret header for calls to FastAPI. Server side only: never import it from a client component |
+| `frontend/proxy.ts` | Refuses requests for any host but localhost, and writes from other websites. The workspace has no login, so do not add a matcher or drop `--hostname 127.0.0.1` from the scripts |
+| `frontend/lib/playwright/artifact-path.ts` | Safe paths under `public/artifacts/`. Every route that builds an artifact path from a request uses `artifactPath` |
+| `backend/services/playwright_runner.py` | Python side that creates and invokes generated Playwright tests |
+
+## Commands
+
+```bash
+# Install dependencies
+pnpm install
+
+# Start the workspace development server
+pnpm dev
+
+# Build the workspace
+pnpm build
+```
 
 ## Conventions
 
-* Keep API access in `frontend/js/api.js` and use the shared `request` helper for authentication and error handling.
-* Scope project data requests with the selected project ID.
-* Keep escaped user supplied values rendered with `escapeHTML`.
-* Store the active project ID in `localStorage` only as a selection hint. Reload the project from the backend before using it.
-* Preserve the existing single page view and modal patterns rather than introducing a second frontend framework.
-* Treat the backend project target URL as the source of truth. Do not add demo application URLs as frontend defaults.
-* The chat panel lives outside the view panels, so switching views never resets it. Its open state and active thread are `localStorage` hints only; always load the thread from the server.
-* Modules import each other with a `?v=N` cache busting query. Bump it when you change the imported file.
-* A view that starts agents has an `agent-activity-layout` wrapper in `index.html` with a `<view>-agent-activity` mount. Call `this.activityPanel(view).start(...)`, pass the returned `id` to the API call, and call `finish(succeeded)` in `finally`. Starting again for the same project and requirement joins the open run.
+* Keep generated test files, reports, videos, traces, and screenshots scoped to their execution ID.
+* Preserve the artifact routes because the backend and frontend use them to display reports and browser evidence.
+* Keep TypeScript types explicit at API and execution boundaries.
+* Treat the Python runner as the owner of subprocess execution. Do not add a second direct subprocess path in the Next.js UI.
+* Keep project selection and project target configuration in the backend API. The runner should receive the selected project context rather than infer a demo application.
+* The execution queue is process local and allows one active execution at a time. Keep execution metadata scoped by execution ID.
 
 ## Gotchas
 
-* The frontend is served by FastAPI and is not the primary source for the Next.js execution workspace.
-* Execution status is streamed and rendered asynchronously. Do not assume a request response contains the final execution result.
-* Project settings include credentials, but passwords must remain masked and must not be rendered into normal API responses.
+* `next.config.mjs` currently allows TypeScript build errors. Do not treat a successful Next build as a complete type safety check.
+* The workspace uses a `pnpm-lock.yaml`. Prefer pnpm for dependency operations.
+* Generated artifacts under `public/artifacts/` can be large and should not be edited as source files.
+* `lib/object-harvest.js` must stay one plain function expression with no `import`, `export`, or globals, because Python reads its text and embeds it. Never fork a second copy of its element rules.
+* Both `completed` webhook payloads carry `logs` (only `[OBJREPO]` lines) and `harvest`. The harvest listener is attached per execution on the shared page and removed in `finally`.
+* `lib/execution-engine.ts` runs scripts with its own `test()` shim on one shared page, not the Playwright test runner. Declared tests are queued and run one at a time, with cookies and storage cleared between them; running them concurrently made every `page.goto` abort the others (`net::ERR_ABORTED`). After two consecutive tests fail with the same error, the rest are skipped. `slowMo` applies only to headed runs, and strict mode violations are not retried. `expect` is Playwright's own, from `playwright/test`, wrapped in `lib/engine-expect.ts`, so a script gets the same verdict here as in the Python runner; never hand write matchers. Web-first assertions wait `EXPECT_TIMEOUT_MS` (15000 ms) unless the script passes its own `timeout`, so a page that confirms after a server-side delay still passes.
+* The engine's `expect(...).toBeVisible()` treats a hidden radio or checkbox input as visible once one of its `<label>`s is visible, because styled choices (such as Tricentis price options) hide the native input permanently.
+* The execution API returns before the browser work finishes. Queue metadata is written to `public/artifacts/active_executions.json` for local recovery, and the active index is pruned.
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

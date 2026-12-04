@@ -267,7 +267,7 @@ def test_create_project_modal_fields_are_labelled_required_and_announce_errors()
             if attrs.get("id"):
                 self.elements[attrs["id"]] = (tag, attrs)
 
-    html = Path(__file__).resolve().parents[2] / "frontend" / "index.html"
+    html = Path(__file__).resolve().parents[2] / "frontend-legacy" / "index.html"
     collector = Collector()
     collector.feed(html.read_text(encoding="utf-8"))
 

@@ -2,11 +2,11 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { GET as getReport } from '../playwrightt/app/api/artifacts/[executionId]/report/route';
-import { GET as getScreenshot } from '../playwrightt/app/api/artifacts/[executionId]/screenshot/[filename]/route';
-import { GET as getScreenshots } from '../playwrightt/app/api/artifacts/[executionId]/screenshots/[filename]/route';
-import { GET as getTrace } from '../playwrightt/app/api/artifacts/[executionId]/trace/route';
-import { GET as getVideo } from '../playwrightt/app/api/artifacts/[executionId]/video/route';
+import { GET as getReport } from '../../frontend/app/api/artifacts/[executionId]/report/route';
+import { GET as getScreenshot } from '../../frontend/app/api/artifacts/[executionId]/screenshot/[filename]/route';
+import { GET as getScreenshots } from '../../frontend/app/api/artifacts/[executionId]/screenshots/[filename]/route';
+import { GET as getTrace } from '../../frontend/app/api/artifacts/[executionId]/trace/route';
+import { GET as getVideo } from '../../frontend/app/api/artifacts/[executionId]/video/route';
 
 // The workspace artifact routes must only serve files from the execution's own
 // folder. Calls the handlers directly, so no server or backend is needed:

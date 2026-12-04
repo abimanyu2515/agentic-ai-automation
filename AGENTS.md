@@ -19,7 +19,7 @@ Tracer Bullet (carry one working flow through the user interface, API, validatio
 pip install -r requirements.txt
 
 # Install Playwright workspace dependencies
-pnpm --dir backend/playwrightt install
+pnpm --dir frontend install
 
 # Start the backend and served frontend
 uvicorn backend.main:app --reload --port 8000
@@ -28,7 +28,7 @@ uvicorn backend.main:app --reload --port 8000
 alembic upgrade head
 
 # Build the Playwright execution workspace
-pnpm --dir backend/playwrightt build
+pnpm --dir frontend build
 
 # Run backend tests
 pytest -q
@@ -53,7 +53,7 @@ Each spec is a numbered folder, `docs/specs/NNNN-title/`, holding `index.md`, `r
 * Use dependency injection in `backend/graph/workflow.py` so agent and runner tests do not require live LLM or browser calls.
 * Use pytest for Python tests and Playwright tests for browser behavior. Keep generated artifacts and local databases out of source changes.
 * After any SQLAlchemy database error, roll back and clear the session before another database operation. Do not reuse a failed transaction.
-* Settings load from `.env` first, then `backend/config/default_config.yaml`. Keep secrets and per machine values in `.env`.
+* Settings load from `.env` first, then `backend/config/override.yaml` (written by the settings page), then `backend/config/default_config.yaml`. Keep secrets and per machine values in `.env`.
 * Update the relevant documentation when an API route, workflow stage, project setting, or execution behavior changes.
 
 ## Agent skills
@@ -63,12 +63,12 @@ Declined: vercel React best practices, Next.js best practices, web design guidel
 ## Context files
 
 * [backend/AGENTS.md](backend/AGENTS.md): Backend API, workflow, persistence, agent, and execution conventions
-* [frontend/AGENTS.md](frontend/AGENTS.md): Single page application and API client conventions
+* [frontend-legacy/AGENTS.md](frontend-legacy/AGENTS.md): The old single page application, until the spec 0014 cutover
 * [backend/database/AGENTS.md](backend/database/AGENTS.md): Database providers, sessions, and migrations
 * [backend/repository/AGENTS.md](backend/repository/AGENTS.md): Repository transactions and persistence mappings
 * [backend/tests/AGENTS.md](backend/tests/AGENTS.md): Backend test doubles and project configuration fixtures
 * [backend/agents/AGENTS.md](backend/agents/AGENTS.md): Workflow agents, prompts, and state contract
-* [backend/playwrightt/AGENTS.md](backend/playwrightt/AGENTS.md): Next.js and Playwright execution workspace conventions
+* [frontend/AGENTS.md](frontend/AGENTS.md): Next.js and Playwright execution workspace conventions
 * [backend/graph/AGENTS.md](backend/graph/AGENTS.md): LangGraph construction, node registration, and routing
 * [backend/services/AGENTS.md](backend/services/AGENTS.md): Business services, execution, credentials, and grounded script generation
 

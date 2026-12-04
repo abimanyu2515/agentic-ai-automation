@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 
-// Browser tests for hash routing in the single page app (frontend/js/app.js).
+// Browser tests for hash routing in the single page app (frontend-legacy/js/app.js).
 // A route change made while an earlier route is still loading its data must win:
 // the earlier, now stale, route must not write its own hash back afterwards.
 // Needs the backend running with the seeded development users, for example:

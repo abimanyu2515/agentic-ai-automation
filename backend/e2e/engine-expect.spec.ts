@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { assertionKey, createEngineExpect, stripAnsi } from '../playwrightt/lib/engine-expect';
+import { assertionKey, createEngineExpect, stripAnsi } from '../../frontend/lib/playwright/engine-expect';
 
 // The workspace engine's `expect` must give Playwright's verdicts. No backend needed:
 //   npx playwright test e2e/engine-expect.spec.ts --project=chromium

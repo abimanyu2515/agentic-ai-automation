@@ -47,19 +47,20 @@ uvicorn backend.main:app --reload --port 8000
 ## Gotchas
 
 * The default repository provider is JSON. The SQLAlchemy database also exists for authentication and optional PostgreSQL persistence.
-* Playwright scripts are generated and executed through the separate `backend/playwrightt` workspace. Runtime artifacts are rooted under `backend/playwrightt/artifacts/`.
+* Playwright scripts are generated and executed through the Next.js app in `frontend/`. Runtime artifacts are rooted under `frontend/artifacts/`. Take these paths from `backend/services/workspace_paths.py`.
 * A project URL must come from the selected project. `backend/config/default_config.yaml` intentionally has an empty global Playwright URL.
 * The runner receives project credentials through environment variables. If a generated script needs a URL, it must use the project value or an explicitly supplied runtime value.
 * PostgreSQL uses a scoped SQLAlchemy session. A failed query or write must be followed by rollback and session removal before another repository operation.
 * Avoid editing generated artifacts, local databases, vault data, or cached files unless the task specifically targets them.
 * Chat routes depend on `require_chat_enabled`. Chat settings live under `chat:` in `default_config.yaml`, and `CHAT_*` env vars override them. Unset `CHAT_LLM_*` values fall back to the `analysis` LLM role.
 * LLM roles are `generation`, `analysis`, `chat`, and `retrieval` (`backend/config/settings.py`).
+* `PUT /api/v1/settings` rewrites the whole `backend/config/override.yaml`. A malformed file there is ignored silently, so check it first when a saved setting has no effect.
 * `JWT_SECRET_KEY` signs login tokens and has no default. Startup fails when it is missing, shorter than 32 characters, or the old key from git history. `decode_token` needs the expected type, `ACCESS` or `REFRESH`.
 * `get_current_user` accepts a Bearer token or the `agentic_access` cookie. Writes that use the cookie must be same origin. Keep CORS `allow_credentials` off while any origin is allowed.
 * An empty `WORKSPACE_WEBHOOK_SECRET` or `JIRA_WEBHOOK_SECRET` closes the routes that need it with 503. A missing secret never opens a route.
 
 ## Context files
 
-* [playwrightt/AGENTS.md](playwrightt/AGENTS.md): Next.js and Playwright execution workspace conventions
+* [../frontend/AGENTS.md](../frontend/AGENTS.md): Next.js and Playwright execution workspace conventions
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

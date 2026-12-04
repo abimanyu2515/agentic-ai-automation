@@ -184,7 +184,7 @@ from backend.dependencies.auth_dependencies import (
     ACCESS_COOKIE, REFRESH_COOKIE, clear_login_cookies, refuse_cross_origin_write, set_login_cookie,
 )
 from backend.services.auth_service import REFRESH, hash_password, verify_password, create_access_token, create_refresh_token, decode_token, signing_key
-from backend.services.artifact_manager import find_published_screenshot, find_run_artifact
+from backend.services.artifact_manager import find_published_screenshot, find_run_artifact, remove_orphaned_run_folders
 from backend.services.audit_service import log_audit
 from backend.services.agent_activity import AgentActivityMiddleware, agent_activity_store, record_activity
 from backend.services.llm_context import LLMContextMiddleware
@@ -4502,16 +4502,9 @@ def reset_demo_data(
             for tc in repo.get_test_cases_for_project(p.id):
                 active_tc_ids.add(str(tc.id))
                 
-        # 1. Clean public/artifacts/<execution_id>
-        public_artifacts_dir = Path("backend/playwrightt/public/artifacts")
-        if public_artifacts_dir.exists():
-            for folder in public_artifacts_dir.iterdir():
-                if folder.is_dir() and folder.name != "default" and folder.name not in active_exec_ids:
-                    try:
-                        shutil.rmtree(folder)
-                    except Exception as fe:
-                        logger.warning(f"Failed to remove orphaned public execution artifact folder {folder.name}: {fe}")
-                        
+        # 1. Clean the run files of the Next.js app
+        remove_orphaned_run_folders(active_exec_ids, active_tc_ids)
+
         # 2. Clean data/reports/
         reports_dir = Path("data/reports")
         if reports_dir.exists():
@@ -4537,16 +4530,6 @@ def reset_demo_data(
                         shutil.rmtree(folder)
                     except Exception as fe:
                         logger.warning(f"Failed to remove orphaned playwright testcase artifact folder {folder.name}: {fe}")
-                        
-        # 4. Clean backend/playwrightt/artifacts/
-        playwrightt_artifacts_dir = Path("backend/playwrightt/artifacts")
-        if playwrightt_artifacts_dir.exists():
-            for folder in playwrightt_artifacts_dir.iterdir():
-                if folder.is_dir() and folder.name not in active_tc_ids:
-                    try:
-                        shutil.rmtree(folder)
-                    except Exception as fe:
-                        logger.warning(f"Failed to remove orphaned playwrightt testcase folder {folder.name}: {fe}")
 
         return {"status": "success", "message": "Demo data reset successfully."}
     except Exception as e:
@@ -4787,4 +4770,4 @@ def get_chat_action(
         raise _chat_http_error(exc)
 
 
-app.mount("/", StaticFiles(directory="frontend", html=True), name="static")
+app.mount("/", StaticFiles(directory="frontend-legacy", html=True), name="static")

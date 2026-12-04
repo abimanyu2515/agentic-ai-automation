@@ -100,11 +100,11 @@ notifications:
   # HEAL_REPORT_EMAIL_ENABLED, HEAL_REPORT_DAY, HEAL_REPORT_TIME,
   # HEAL_REPORT_TIMEZONE, and SMTP_* in .env override these; SMTP_PASSWORD is
   # read only from .env.
-  heal_report_enabled: false
+  heal_report_enabled: true
   heal_report_schedule:
     day: friday
     time: "18:00"            # 24 hour clock
-    timezone: ""             # IANA name, e.g. Asia/Kolkata; empty = server local time
+    timezone: "Asia/Kolkata"             # IANA name, e.g. Asia/Kolkata; empty = server local time
     check_interval_seconds: 300
   smtp:
     host: ""
@@ -142,7 +142,7 @@ visual:
   ai_triage: true
   max_llm_pages: 10
   llm_timeout_seconds: 60
-  storage_dir: backend/playwrightt/artifacts/visual
+  storage_dir: frontend/artifacts/visual
   webhook_payload_max_bytes: 200000
   scan_stale_after_seconds: 900
 

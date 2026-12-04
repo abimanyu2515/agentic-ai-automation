@@ -60,7 +60,7 @@ alembic upgrade head
 - Added `test_case_ref_id` field to `TestCaseResponse`
 
 ### 6. Frontend Display
-**File Modified:** `frontend/js/components.js`
+**File Modified:** `frontend-legacy/js/components.js`
 
 **Changes:**
 - Updated scenario table rendering to display `scenario_ref_id` badge (blue badge with US01, US02, etc.)

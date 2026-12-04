@@ -27,7 +27,7 @@ from pathlib import Path
 from uuid import uuid4
 from hypothesis import given, strategies as st, settings, HealthCheck
 
-from backend.services.playwright_runner import PlaywrightRunner, PlaywrightRunResult
+from backend.services.playwright_runner import ARTIFACTS_ROOT, PlaywrightRunner, PlaywrightRunResult
 
 
 # Strategy for generating valid Playwright scripts
@@ -152,7 +152,7 @@ def test_property_execution_status_determination(script, headless, timeout):
     
     finally:
         # Cleanup
-        run_dir = Path(__file__).parent.parent / "playwrightt" / "artifacts" / run_id
+        run_dir = ARTIFACTS_ROOT / run_id
         if run_dir.exists():
             try:
                 shutil.rmtree(run_dir)
@@ -166,7 +166,7 @@ def test_property_artifacts_generated_in_correct_locations():
     Property 2.2: Artifacts Generated in Correct Locations
     
     For all test script executions, artifacts (screenshots, videos, traces)
-    SHALL be generated in backend/playwrightt/artifacts/{run_id}/ directory.
+    SHALL be generated in frontend/artifacts/{run_id}/ directory.
     
     This is critical for artifact management and MUST remain unchanged.
     
@@ -198,7 +198,7 @@ test('artifact test', async ({ page }) => {
         )
         
         # Verify run directory was created
-        artifacts_root = Path(__file__).parent.parent / "playwrightt" / "artifacts"
+        artifacts_root = ARTIFACTS_ROOT
         run_dir = artifacts_root / run_id
         
         assert run_dir.exists(), \
@@ -242,7 +242,7 @@ test('artifact test', async ({ page }) => {
         
     finally:
         # Cleanup
-        run_dir = Path(__file__).parent.parent / "playwrightt" / "artifacts" / run_id
+        run_dir = ARTIFACTS_ROOT / run_id
         if run_dir.exists():
             try:
                 shutil.rmtree(run_dir)
@@ -307,7 +307,7 @@ test('timeout test', async ({ page }) => {
         
     finally:
         # Cleanup
-        run_dir = Path(__file__).parent.parent / "playwrightt" / "artifacts" / run_id
+        run_dir = ARTIFACTS_ROOT / run_id
         if run_dir.exists():
             try:
                 shutil.rmtree(run_dir)
@@ -359,7 +359,7 @@ test('config test', async ({ page }) => {
         )
         
         # Read generated config file
-        config_file = Path(__file__).parent.parent / "playwrightt" / "artifacts" / run_id / "playwright.config.ts"
+        config_file = ARTIFACTS_ROOT / run_id / "playwright.config.ts"
         assert config_file.exists(), "Config file should be generated"
         
         config_content = config_file.read_text()
@@ -399,7 +399,7 @@ test('config test', async ({ page }) => {
         
     finally:
         # Cleanup
-        run_dir = Path(__file__).parent.parent / "playwrightt" / "artifacts" / run_id
+        run_dir = ARTIFACTS_ROOT / run_id
         if run_dir.exists():
             try:
                 shutil.rmtree(run_dir)
@@ -481,7 +481,7 @@ test('credential test', async ({ page }) => {
         
     finally:
         # Cleanup
-        run_dir = Path(__file__).parent.parent / "playwrightt" / "artifacts" / run_id
+        run_dir = ARTIFACTS_ROOT / run_id
         if run_dir.exists():
             try:
                 shutil.rmtree(run_dir)
@@ -545,7 +545,7 @@ test('storage state test', async ({ page }) => {
         print(f"   Status: {result.status}")
         
         # Verify storage state handling was configured in test.spec.ts
-        spec_file = Path(__file__).parent.parent / "playwrightt" / "artifacts" / run_id / "test.spec.ts"
+        spec_file = ARTIFACTS_ROOT / run_id / "test.spec.ts"
         assert spec_file.exists(), "Spec file should be generated"
         
         spec_content = spec_file.read_text()
@@ -565,7 +565,7 @@ test('storage state test', async ({ page }) => {
         
     finally:
         # Cleanup
-        run_dir = Path(__file__).parent.parent / "playwrightt" / "artifacts" / run_id
+        run_dir = ARTIFACTS_ROOT / run_id
         if run_dir.exists():
             try:
                 shutil.rmtree(run_dir)
@@ -646,7 +646,7 @@ test('browser test', async ({ page, context, browser }) => {
         
     finally:
         # Cleanup
-        run_dir = Path(__file__).parent.parent / "playwrightt" / "artifacts" / run_id
+        run_dir = ARTIFACTS_ROOT / run_id
         if run_dir.exists():
             try:
                 shutil.rmtree(run_dir)

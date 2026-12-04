@@ -19,10 +19,11 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from backend.models.object_repository import ELEMENT_TYPES, LOCATOR_STRATEGIES
+from backend.services.workspace_paths import ENGINE_ROOT
 
 logger = logging.getLogger(__name__)
 
-EXTRACTOR_PATH = Path(__file__).parent.parent / "playwrightt" / "lib" / "object-harvest.js"
+EXTRACTOR_PATH = ENGINE_ROOT / "object-harvest.js"
 HARVEST_FILE = "harvest.json"
 MAX_SNAPSHOT_ELEMENTS = 300
 REDACTED = "[redacted]"

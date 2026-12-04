@@ -129,13 +129,13 @@ uvicorn backend.main:app --reload --port 8000
 The application will be available at `http://localhost:8000`. The frontend is served as static files at the root. To use **Run Selected Batch** or **Generate Test Data & Run Tests**, start the separate Playwright workspace in another terminal:
 
 ```bash
-pnpm --dir backend/playwrightt install
-cp backend/playwrightt/.env.example backend/playwrightt/.env.local
+pnpm --dir frontend install
+cp frontend/.env.example frontend/.env.local
 # Set WORKSPACE_WEBHOOK_SECRET to the same value as in the backend .env
-pnpm --dir backend/playwrightt dev
+pnpm --dir frontend dev
 ```
 
-The workspace is available at `http://localhost:3000` by default. The UI reports when this server is unavailable. Without a matching `WORKSPACE_WEBHOOK_SECRET` in both `.env` and `backend/playwrightt/.env.local`, run results are not saved and project credentials are not read (the backend answers `401`, or `503` when the backend value is empty). The workspace has no login and runs any script sent to it, so it listens on `127.0.0.1` only and answers only requests for `localhost` or `127.0.0.1`. Opening it from another machine does not work.
+The workspace is available at `http://localhost:3000` by default. The UI reports when this server is unavailable. Without a matching `WORKSPACE_WEBHOOK_SECRET` in both `.env` and `frontend/.env.local`, run results are not saved and project credentials are not read (the backend answers `401`, or `503` when the backend value is empty). The workspace has no login and runs any script sent to it, so it listens on `127.0.0.1` only and answers only requests for `localhost` or `127.0.0.1`. Opening it from another machine does not work.
 
 ### Quick Start
 
@@ -196,7 +196,7 @@ Key environment variables (`.env`):
 | `JIRA_EMAIL` | JIRA account email | — |
 | `JIRA_API_TOKEN` | JIRA API token | — |
 | `JWT_SECRET_KEY` | Required. Private random value, at least 32 characters, that signs login tokens. The server does not start without it. Changing it signs everyone out | — |
-| `WORKSPACE_WEBHOOK_SECRET` | Shared secret for the Playwright workspace (run results, credentials, script freeze and save). Same value in `backend/playwrightt/.env.local`. Empty means those routes return 503 | — |
+| `WORKSPACE_WEBHOOK_SECRET` | Shared secret for the Playwright workspace (run results, credentials, script freeze and save). Same value in `frontend/.env.local`. Empty means those routes return 503 | — |
 | `JIRA_WEBHOOK_SECRET` | Secret for `POST /api/v1/webhooks/jira`, sent as `?secret=` in the Jira webhook URL or an `X-Webhook-Secret` header. Empty means 503 | — |
 
 Settings can also be modified at runtime via the **Settings** panel in the UI or the `/api/v1/settings` endpoint.

@@ -24,6 +24,7 @@ from backend.services.accessibility_report_section import (
     draw_accessibility_pdf,
     get_accessibility_report_by_execution,
 )
+from backend.services.workspace_paths import ARTIFACTS_ROOT, PUBLIC_ARTIFACTS_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ def map_timeline_event_to_step(event_data: dict, index: int, project_id: UUID, e
 
     # Dynamic fallback for error events: scan screenshots folder
     if not screenshot_filename and (evt_type == "error" or "error" in event_name.lower()):
-        screenshots_dir = Path("backend/playwrightt/public/artifacts") / str(execution_id) / "screenshots"
+        screenshots_dir = PUBLIC_ARTIFACTS_ROOT / str(execution_id) / "screenshots"
         if screenshots_dir.exists():
             screenshot_files = list(screenshots_dir.glob("*.png"))
             if screenshot_files:
@@ -71,7 +72,7 @@ def map_timeline_event_to_step(event_data: dict, index: int, project_id: UUID, e
 
     screenshot_url = None
     if screenshot_filename:
-        workspace_dir = Path("backend/playwrightt/public/artifacts") / str(execution_id) / "screenshots" / screenshot_filename
+        workspace_dir = PUBLIC_ARTIFACTS_ROOT / str(execution_id) / "screenshots" / screenshot_filename
         if workspace_dir.exists():
             screenshot_url = str(workspace_dir.absolute())
 
@@ -366,7 +367,7 @@ Example transformations:
                 
         if not raw_timeline:
             # 2. Try to parse from Next.js report.html file on disk if it exists
-            next_report_path = Path("backend/playwrightt/public/artifacts") / execution_id_str / "report.html"
+            next_report_path = PUBLIC_ARTIFACTS_ROOT / execution_id_str / "report.html"
             if next_report_path.exists():
                 try:
                     import re
@@ -397,7 +398,7 @@ Example transformations:
             print(f"[ReportService] Failed to load test case {execution_result.test_case_id} for mapping: {tc_err}")
 
         # Next.js artifacts screenshot directory
-        next_screenshots_dir = Path("backend/playwrightt/public/artifacts") / execution_id_str / "screenshots"
+        next_screenshots_dir = PUBLIC_ARTIFACTS_ROOT / execution_id_str / "screenshots"
         next_screenshots_dir.mkdir(parents=True, exist_ok=True)
 
         failure_screenshot_name = None
@@ -414,7 +415,7 @@ Example transformations:
 
         # Copy all step screenshots from the testcase execution run directory
         import shutil
-        run_dir = Path("backend/playwrightt/artifacts") / str(execution_result.test_case_id)
+        run_dir = ARTIFACTS_ROOT / str(execution_result.test_case_id)
         src_screenshots_dir = run_dir / "screenshots"
         if src_screenshots_dir.exists():
             for png in src_screenshots_dir.glob("*.png"):
@@ -959,7 +960,7 @@ Example transformations:
         html_path.write_text(html_content, encoding="utf-8")
 
         # Overwrite Next.js artifact report.html as well for local browser viewing
-        next_report_dir = Path("backend/playwrightt/public/artifacts") / execution_id_str
+        next_report_dir = PUBLIC_ARTIFACTS_ROOT / execution_id_str
         next_report_dir.mkdir(parents=True, exist_ok=True)
         next_report_path = next_report_dir / "report.html"
         next_report_path.write_text(html_content, encoding="utf-8")
@@ -1646,7 +1647,7 @@ Example transformations:
             
             # If empty, try to parse from Next.js report on disk
             if not raw_timeline:
-                next_report_path = Path("backend/playwrightt/public/artifacts") / str(ex.id) / "report.html"
+                next_report_path = PUBLIC_ARTIFACTS_ROOT / str(ex.id) / "report.html"
                 if next_report_path.exists():
                     try:
                         import re

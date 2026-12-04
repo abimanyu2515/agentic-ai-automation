@@ -81,7 +81,7 @@ A single-page application served as static files. No build step — vanilla JS w
 FastAPI application defined in `backend/main.py` (~1300 lines) with:
 
 - **CORS middleware** — open for development
-- **Static file mounting** — serves `frontend/` at root
+- **Static file mounting** — serves `frontend-legacy/` at root
 - **JWT authentication** — middleware checks protected routes
 - **RBAC enforcement** — `has_permission()` dependency for admin/manager/engineer/viewer roles
 - **Background tasks** — long-running file parsing and execution streams
@@ -478,21 +478,21 @@ BugReportService (submit)
   │  │
   │  └─ Attach HTML report (NEW)
   │     ↓
-  │     ├─ Locate report: backend/playwrightt/public/artifacts/{execution_id}/report.html
+  │     ├─ Locate report: frontend/public/artifacts/{execution_id}/report.html
   │     ├─ Upload via JiraService.upload_attachment()
   │     └─ Filename: execution_report_{execution_id}.html
 ```
 
 **Key Components**:
 - **Modified Agent**: `backend/agents/jira_sync_agent.py` (lines 314-323)
-- **Report Location**: Execution reports stored in `backend/playwrightt/public/artifacts/{execution_id}/report.html`
+- **Report Location**: Execution reports stored in `frontend/public/artifacts/{execution_id}/report.html`
 - **Upload Method**: Uses existing `JiraService.upload_attachment()` infrastructure
 - **Error Handling**: Graceful failure if report file missing (logs warning, doesn't break workflow)
 
 **Implementation**:
 ```python
 # In JiraSyncAgent._sync_failures_as_bugs()
-report_path = Path(f"backend/playwrightt/public/artifacts/{execution_id}/report.html")
+report_path = Path(f"frontend/public/artifacts/{execution_id}/report.html")
 if report_path.exists():
     self.jira_service.upload_attachment(
         issue_key=jira_issue.key,

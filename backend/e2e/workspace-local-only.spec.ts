@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as guard from '../playwrightt/proxy';
+import * as guard from '../../frontend/proxy';
 
 // The workspace has no login and /api/execute runs any script, so it must only
 // answer its own pages on this machine. Calls the proxy directly, so no server
@@ -38,7 +38,7 @@ test('another website cannot send a write', () => {
 
 test('the guard covers every route, and the server listens on this machine only', () => {
   expect('config' in guard).toBe(false); // a matcher would leave routes out
-  const { scripts } = JSON.parse(fs.readFileSync(path.join(__dirname, '../playwrightt/package.json'), 'utf8'));
+  const { scripts } = JSON.parse(fs.readFileSync(path.join(__dirname, '../../frontend/package.json'), 'utf8'));
   for (const name of ['dev', 'start']) {
     expect(scripts[name], name).toContain('--hostname 127.0.0.1');
   }

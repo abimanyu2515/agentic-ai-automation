@@ -773,7 +773,7 @@ Header secret `WORKSPACE_WEBHOOK_SECRET` (spec 0013). The execution engine reads
 
 ### Execution webhook `visual` and `visual_settings`
 
-Spec 0013: both `completed` payloads carry `visual_settings` (`{enabled, gate_mode}` as the engine read them) and, when the engine captured, `visual`. That field holds the page metadata only (`{status, error, viewport, pages: [{url, path_key, file, width, height, error}], elapsed_ms, truncated}`), capped at `webhook_payload_max_bytes`. The PNGs stay in the engine's run folder (`backend/playwrightt/artifacts/<test case id>/visual-shots/`), where the backend reads them. An echoed `gate_mode` replaces the project's value in a run snapshot built at finalize time, and `enabled` decides whether the run is compared. The diff runs before the webhook responds. AI triage of changed pages runs after the response.
+Spec 0013: both `completed` payloads carry `visual_settings` (`{enabled, gate_mode}` as the engine read them) and, when the engine captured, `visual`. That field holds the page metadata only (`{status, error, viewport, pages: [{url, path_key, file, width, height, error}], elapsed_ms, truncated}`), capped at `webhook_payload_max_bytes`. The PNGs stay in the engine's run folder (`frontend/artifacts/<test case id>/visual-shots/`), where the backend reads them. An echoed `gate_mode` replaces the project's value in a run snapshot built at finalize time, and `enabled` decides whether the run is compared. The diff runs before the webhook responds. AI triage of changed pages runs after the response.
 
 ### Execution webhook `batch_id` and `test_cycle_id`
 

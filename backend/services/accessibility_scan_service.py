@@ -40,6 +40,7 @@ from backend.models.accessibility import (
 )
 from backend.repository.accessibility_repository import ActiveScanExists
 from backend.services.accessibility_service import AccessibilityService, read_a11y_file
+from backend.services.workspace_paths import ENGINE_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ ERROR_LOGIN_FAILED = "login_failed"
 # Time for the browser to start, log in, and close, on top of the axe budget
 # (which can be spent twice: the public pass and the signed in pass).
 _SCAN_TIMEOUT_MARGIN_SECONDS = 120
-_SCAN_SESSION_MODULE = Path(__file__).parent.parent / "playwrightt" / "lib" / "a11y-standalone-scan"
+_SCAN_SESSION_MODULE = ENGINE_ROOT / "a11y-standalone-scan"
 
 _TEMPLATE = """\
 import {{ test }} from '@playwright/test';
