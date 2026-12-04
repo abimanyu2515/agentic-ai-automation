@@ -5,6 +5,7 @@ import * as path from 'path';
 import { GET as getReport } from '../playwrightt/app/api/artifacts/[executionId]/report/route';
 import { GET as getScreenshot } from '../playwrightt/app/api/artifacts/[executionId]/screenshot/[filename]/route';
 import { GET as getScreenshots } from '../playwrightt/app/api/artifacts/[executionId]/screenshots/[filename]/route';
+import { GET as getTrace } from '../playwrightt/app/api/artifacts/[executionId]/trace/route';
 import { GET as getVideo } from '../playwrightt/app/api/artifacts/[executionId]/video/route';
 
 // The workspace artifact routes must only serve files from the execution's own
@@ -30,9 +31,11 @@ test.beforeEach(() => {
   write('secret.env', SECRET);
   write('outside/report.html', SECRET);
   write('outside/video/run.webm', SECRET);
+  write('outside/trace/trace.zip', SECRET);
   write(`public/artifacts/${ID}/screenshots/step 1.png`, 'png');
   write(`public/artifacts/${ID}/report.html`, 'report');
   write(`public/artifacts/${ID}/video/run.webm`, 'video');
+  write(`public/artifacts/${ID}/trace/trace.zip`, 'trace');
   process.chdir(root);
 });
 
@@ -47,6 +50,7 @@ test('saved artifacts are served', async () => {
     [getScreenshots, { executionId: ID, filename: 'step 1.png' }, 'png'],
     [getReport, { executionId: ID }, 'report'],
     [getVideo, { executionId: ID }, 'video'],
+    [getTrace, { executionId: ID }, 'trace'],
   ] as const) {
     const response = await call(handler, params);
     expect(response.status).toBe(200);
@@ -74,7 +78,7 @@ for (const [name, handler] of [['screenshot', getScreenshot], ['screenshots', ge
   });
 }
 
-for (const [name, handler] of [['report', getReport], ['video', getVideo]] as const) {
+for (const [name, handler] of [['report', getReport], ['video', getVideo], ['trace', getTrace]] as const) {
   test(`${name}: an execution ID cannot leave the artifacts folder`, async () => {
     for (const executionId of ['../../outside', '..\\..\\outside', '..', '.']) {
       const response = await call(handler, { executionId });
