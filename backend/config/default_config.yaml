@@ -63,6 +63,9 @@ playwright:
   timeout: 60
   retries: 0
   workspace_url: http://localhost:3000
+  # Extra environment variable names passed to test scripts (spec 0014). Scripts never
+  # get the rest of the server environment. Do not list secrets here.
+  env_passthrough: []
 
 repository:
   provider: json           # json | postgres

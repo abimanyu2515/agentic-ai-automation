@@ -150,8 +150,11 @@ def test_python_runner_harvests_each_page_once_across_datasets_and_worker_restar
 
     if shutil.which("npx") is None:
         pytest.skip("npx is not available")
-    monkeypatch.setenv("TARGET_USERNAME", "standard_user")
-    monkeypatch.setenv("TARGET_PASSWORD", "secret_sauce")
+    # Credentials reach a script only from the project's vault (spec 0014, AC-1).
+    monkeypatch.setattr(
+        "backend.services.vault_service.VaultService.get_credentials",
+        lambda self, project_id: ("standard_user", "secret_sauce"),
+    )
     run_id = f"harvest-test-{tmp_path.name}"
     with serve_site(tmp_path) as base:
         script = f"""import {{ test }} from '@playwright/test';
@@ -168,7 +171,7 @@ for (const row of ['a', 'b', 'c']) {{
 }}
 """
         try:
-            result = PlaywrightRunner(timeout_seconds=120).run(script, run_id)
+            result = PlaywrightRunner(timeout_seconds=120).run(script, run_id, project_id="harvest-test")
             snapshots = read_harvest_file(ARTIFACTS_ROOT / run_id)
         finally:
             shutil.rmtree(ARTIFACTS_ROOT / run_id, ignore_errors=True)

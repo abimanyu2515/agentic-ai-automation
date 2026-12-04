@@ -206,6 +206,10 @@ class BatchQueueManager:
                         error_msg,
                         context.current_retry_count
                     )
+                    if getattr(raw_result, "blocked", False) is True:
+                        # Spec 0014, AC-6: the same script is refused on every attempt.
+                        item.script_blocked = True
+                        action = RecoveryAction.FAIL
                     if not self.retries:
                         action = RecoveryAction.FAIL
                     

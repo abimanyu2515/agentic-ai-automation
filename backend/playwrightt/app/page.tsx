@@ -364,7 +364,10 @@ function PlaywrightWorkspaceContent() {
         })
       });
       if (!response.ok) {
-        throw new Error("Failed to save script back to repository");
+        const data = await response.json().catch(() => ({}));
+        throw new Error(
+          typeof data.detail === 'string' ? data.detail : 'Failed to save script back to repository'
+        );
       }
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 2000);
@@ -414,6 +417,7 @@ function PlaywrightWorkspaceContent() {
           if (!response.ok) {
             const data = await response.json();
             console.error('Execution failed start:', data.error);
+            setError(`${activeTc.title || 'Test case'} was not run: ${data.error}`);
             resolve();
             return;
           }

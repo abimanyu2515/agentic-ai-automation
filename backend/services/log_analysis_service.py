@@ -27,6 +27,7 @@ from backend.agents.knowledge_context import with_project_knowledge
 from backend.models.execution_result import ExecutionResult, ExecutionStatus
 from backend.services import run_history
 from backend.services.log_evidence_collector import LogEvidence, LogEvidenceCollector
+from backend.services.script_safety import BLOCKED_SCRIPT
 from backend.utils.prompts import load_prompt
 
 logger = logging.getLogger(__name__)
@@ -118,6 +119,9 @@ class LogAnalysisService:
         if getattr(result.status, "value", result.status) in (ExecutionStatus.PASSED.value, ExecutionStatus.SKIPPED.value):
             self._mark_not_failed(result)
             return result
+        if result.failure_category == BLOCKED_SCRIPT:
+            self._mark_blocked(result)
+            return result
 
         evidence = self.collector.collect(result, self._secrets(project_id, test_case))
         history = (
@@ -180,6 +184,15 @@ class LogAnalysisService:
             page_snapshot=_block(evidence.page_snapshot, "No page snapshot available."),
             run_history=_block(history.describe(), "No earlier runs of this test case."),
         )
+
+    @staticmethod
+    def _mark_blocked(result: ExecutionResult) -> None:
+        """Spec 0014, AC-6: nothing ran, so there is nothing for the LLM to analyse."""
+        result.root_cause_summary = result.error_message or "The script was refused before it started."
+        result.trace_analysis = "N/A"
+        result.screenshot_findings = "N/A"
+        result.suggest_retry = False
+        result.retest_pending_candidate = False
 
     @staticmethod
     def _mark_not_failed(result: ExecutionResult) -> None:

@@ -416,6 +416,7 @@ class ExecutionService:
                 from backend.services.object_repository_harvest import read_harvest_file
                 from backend.services.playwright_runner import ARTIFACTS_ROOT
                 from backend.services.report_service import ReportService
+                from backend.services.script_safety import BLOCKED_SCRIPT
 
                 report_service = ReportService(repo=self.repo)
                 for item in context.queue:
@@ -435,6 +436,7 @@ class ExecutionService:
                         ),
                         duration_seconds=item.duration,
                         error_message=item.error_message,
+                        failure_category=BLOCKED_SCRIPT if item.script_blocked else None,
                         screenshot_path=screenshot[0].get("path") if screenshot else None,
                         video_path=artifacts.get("video"),
                         trace_path=artifacts.get("trace"),

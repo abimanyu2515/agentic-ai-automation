@@ -151,7 +151,7 @@ class VisualScanService:
 
         # Two passes at most (public, then signed in), plus browser and login time.
         timeout = 2 * self.config.page_budget_ms // 1000 + _SCAN_TIMEOUT_MARGIN_SECONDS
-        return PlaywrightRunner(timeout_seconds=timeout, a11y_scan=False, visual_settings=None)
+        return PlaywrightRunner(timeout_seconds=timeout, a11y_scan=False, visual_settings=None, trusted_script=True)
 
     def _project(self, project_id: UUID):
         project = self.project_repo.get_project(project_id)

@@ -150,6 +150,7 @@ from backend.services.object_repository_scan import ObjectRepositoryScanService
 from backend.models.object_repository import HEAL_STATUSES
 from backend.services.object_repository_healing import LocatorHealingService
 from backend.services.script_repair_service import ScriptRepairService
+from backend.services.script_safety import UnsafeScriptError
 from backend.services.healing_run_service import HealingRunService
 from backend.repository.healing_run_store import HealingRunStoreCorrupt
 from backend.schemas.healing_run_dto import HealingRunResponse
@@ -310,6 +311,12 @@ async def disable_frontend_asset_caching(request: Request, call_next):
     if request.url.path in {"/", "/index.html"} or request.url.path.startswith("/js/"):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@app.exception_handler(UnsafeScriptError)
+async def unsafe_script_handler(request: Request, exc: UnsafeScriptError):
+    """A script save that breaks the safety rules (spec 0014, AC-8)."""
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 
 @app.exception_handler(RequestValidationError)

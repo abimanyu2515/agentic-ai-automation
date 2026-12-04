@@ -300,7 +300,11 @@ class ProjectService:
         # Stored scripts hold object repository keys only, never the injected
         # block (spec 0004, AC-8). Every script save goes through here.
         from backend.services.object_repository_script import strip_block
-        tc.playwright_script = strip_block(script)
+        from backend.services.script_safety import require_safe_to_save
+
+        stripped = strip_block(script)
+        require_safe_to_save(stripped)
+        tc.playwright_script = stripped
         return self.repo.update_test_case(tc)
 
     def get_execution_result(self, project_id: UUID, execution_id: UUID) -> ExecutionResult | None:

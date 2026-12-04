@@ -599,6 +599,8 @@ A single test case run (`POST /projects/{project_id}/testcases/{test_case_id}/ex
 PUT /api/v1/projects/{project_id}/testcases/{test_case_id}/script
 ```
 
+`422` when a Playwright script breaks the safety rules (spec 0014). `detail` names the lines and the rules, and nothing is saved. `PUT /api/v1/playwright/script` answers the same way. Selenium and Cucumber scripts are not checked, because they are never run.
+
 **Access**: a signed in user (`401`) with access to the project (`403`) and the `TestCases` `edit` permission (`403`). A test case from another project returns `404`.
 
 **Request Body** (`ScriptUpdatePayload`):

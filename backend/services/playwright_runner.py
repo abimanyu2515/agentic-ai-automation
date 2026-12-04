@@ -50,6 +50,9 @@ from typing import Callable
 
 from pydantic import BaseModel
 
+from backend.services.script_environment import script_environment
+from backend.services.script_safety import ScriptSafetyUnavailable, check_script
+
 ARTIFACTS_ROOT = Path(__file__).parent.parent / "playwrightt" / "artifacts"
 _HARVEST_SESSION_MODULE = Path(__file__).parent.parent / "playwrightt" / "lib" / "object-harvest-session"
 _A11Y_SESSION_MODULE = Path(__file__).parent.parent / "playwrightt" / "lib" / "a11y-scan-session"
@@ -114,6 +117,9 @@ class PlaywrightRunResult(BaseModel):
     stdout_lines: list[str] = []  # Capture console output for timeline extraction
     # Step screenshots this attempt took, in the order they were taken.
     step_screenshots: list[str] = []
+    # Spec 0014, AC-6: the script was refused before it started. Final: never
+    # retried, healed, analysed by the LLM, or reported as a bug.
+    blocked: bool = False
 
 
 class PlaywrightRunnerError(Exception):
@@ -150,13 +156,21 @@ def _step_screenshots(folder: Path) -> list[str]:
 
 
 class PlaywrightRunner:
-    def __init__(self, timeout_seconds: int = 60, a11y_scan: bool = False, visual_settings: dict | None = None):
+    def __init__(
+        self,
+        timeout_seconds: int = 60,
+        a11y_scan: bool = False,
+        visual_settings: dict | None = None,
+        trusted_script: bool = False,
+    ):
         self.timeout_seconds = timeout_seconds
         # Spec 0011, AC-1: only real executions scan; script validation runs don't.
         self.a11y_scan = a11y_scan
         # Spec 0013, AC-1: the run's capture settings (`VisualRegressionService.runner_settings`),
         # or None when the run takes no screenshots.
         self.visual_settings = visual_settings
+        # Spec 0014, AC-9: only for the platform's own scan templates, never for a stored script.
+        self.trusted_script = trusted_script
 
     def run(self, script: str, run_id: str, *args, **kwargs) -> PlaywrightRunResult:
         result = self._run(script, run_id, *args, **kwargs)
@@ -234,8 +248,21 @@ class PlaywrightRunner:
                 pass
         screenshots_dir.mkdir(parents=True, exist_ok=True)
 
-        spec_content = script
-        
+        # After the cleanup above, so a refused run leaves no results of an earlier one.
+        if self.trusted_script:
+            spec_content = script
+        else:
+            try:
+                safety = check_script(script)
+                refusal = None if safety.safe else safety.message
+            except ScriptSafetyUnavailable as exc:
+                refusal = f"Script not run: {exc}"
+            if refusal:
+                if on_log:
+                    on_log(refusal)
+                return PlaywrightRunResult(status="error", error_message=refusal, blocked=True)
+            spec_content = safety.guarded
+
         # Inject the automatic screenshot wrapper block
         screenshot_wrapper = """
 import { test as __runnerTest } from '@playwright/test';
@@ -521,10 +548,9 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
             hard_timeout += (int(visual_env["VISUAL_BUDGET_MS"]) + _A11Y_HOOK_MARGIN_MS) // 1000
         args = [npx, "playwright", "test", "--config", str(config_path), "--trace=on"]
         
-        # Load vault credentials into child process environment
-        child_env = os.environ.copy()
-        if "PLAYWRIGHT_CHROMIUM_CHANNEL" in child_env:
-            del child_env["PLAYWRIGHT_CHROMIUM_CHANNEL"]
+        # Spec 0014, AC-1: the script never sees the server's own environment,
+        # only system basics, the run's settings and the project's credentials.
+        child_env = script_environment()
         child_env.update(self._harvest_env())
         child_env.update(a11y_env)
         child_env.update(visual_env)

@@ -25,6 +25,12 @@ from backend.repository.project_repository import get_project_repository
 from backend.services.knowledge_indexer import queue_defect_keys, queue_knowledge_source
 from backend.services.agent_activity import activity_sink, record_activity, script_size
 from backend.services.llm_context import llm_operation
+from backend.services.script_safety import (
+    ScriptSafetyUnavailable,
+    UnsafeScriptError,
+    require_safe_to_save,
+    safety_issues,
+)
 from backend.services.playwright_script_validation import (
     validate_playwright_script,
     validate_step_order,
@@ -423,6 +429,7 @@ class WorkflowService:
 
             dom_context = self._read_only_page_evidence(project, test_case)
             template_recorder = self._live_template_recorder(project)
+            previous_script = test_case.playwright_script
             repair_feedback = None
             for attempt in (1, 2):
                 state = WorkflowState(
@@ -471,6 +478,11 @@ class WorkflowService:
                     + "; ".join(issues[:8])
                     + ". Keep locators from the live page evidence on the pages it lists."
                 )
+            try:
+                require_safe_to_save(test_case.playwright_script)
+            except UnsafeScriptError:
+                test_case.playwright_script = previous_script
+                raise
             # A new script has not been through grounded validation yet.
             test_case.script_validation_status = ScriptValidationStatus.UNVERIFIED
             test_case.script_validation_attempts = 0
@@ -661,13 +673,17 @@ class WorkflowService:
     def _script_issues(script: str, dom_context: dict | None) -> list[str]:
         """Defects worth one regeneration: placeholders, method names used as
         selectors, selector-string actions, forced failures, fixed sleeps,
-        compile errors, and no assertion.
+        compile errors, no assertion, and safety violations.
 
         "Locator not observed" findings are not used here. Inspection never logs
         in, so the evidence covers only pre-login pages; repairing against it
         replaced valid checkout locators with TODO placeholders.
         """
-        issues = []
+        # Spec 0014, AC-7: first, so a full list never pushes them out of the feedback.
+        try:
+            issues = safety_issues(script)
+        except ScriptSafetyUnavailable:
+            issues = []
         placeholders = _PLACEHOLDER_LOCATOR.findall(script)
         if placeholders:
             issues.append(
@@ -906,6 +922,7 @@ class WorkflowService:
             if any(not case.playwright_script for case in case_state.generated_test_cases):
                 raise ValueError("PlaywrightAgent did not generate scripts for every test-data case")
             for case in case_state.generated_test_cases:
+                require_safe_to_save(case.playwright_script)
                 self._flag_unknown_keys(project_id, case)
             repo.save_test_cases(case_state.generated_test_cases)
 
@@ -955,6 +972,7 @@ class WorkflowService:
         )
         state = PlaywrightAgent(repo=self.repo).run(state)
         updated_tc = state.generated_test_cases[0]
+        require_safe_to_save(updated_tc.playwright_script)
         self._flag_unknown_keys(project_id, updated_tc)
         self.repo.save_test_cases([updated_tc])
         self._report_saved_script(updated_tc)
@@ -995,6 +1013,7 @@ class WorkflowService:
                 **extra,
             )
         )
+        require_safe_to_save(script)
         test_case.automation_framework = automation_framework
         test_case.playwright_script = script
         # A new script has not been through grounded validation yet.

@@ -124,6 +124,8 @@ class PlaywrightConfig(BaseModel):
     timeout: int = 60
     retries: int = 0
     workspace_url: str = "http://localhost:3000"
+    # Extra environment variable names a script process may read (spec 0014).
+    env_passthrough: list[str] = []
 
 
 class LangSmithConfig(BaseModel):
