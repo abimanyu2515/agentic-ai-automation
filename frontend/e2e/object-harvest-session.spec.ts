@@ -1,12 +1,12 @@
 import { test, expect, Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
-import { startHarvest, HarvestSnapshot } from '../../frontend/lib/playwright/object-harvest-session';
+import { startHarvest, HarvestSnapshot } from '../lib/playwright/object-harvest-session';
 
 // The harvest session both runners use (spec 0004, AC-16, AC-17, AC-20).
 // Pages are served through page.route, so no backend is needed:
-//   npx playwright test e2e/object-harvest-session.spec.ts --project=chromium
-const SOURCE = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'lib', 'playwright', 'object-harvest.js'), 'utf8');
+//   pnpm test:e2e object-harvest-session.spec.ts
+const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'lib', 'playwright', 'object-harvest.js'), 'utf8');
 const ORIGIN = 'http://harvest.test';
 const SETTINGS = { enabled: true, maxPages: 20, budgetMs: 3000 };
 const SETTLE_WAIT = 1600;

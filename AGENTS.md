@@ -27,13 +27,17 @@ uvicorn backend.main:app --reload --port 8000
 # Apply database migrations (PostgreSQL only; the JSON provider creates its tables at startup)
 alembic upgrade head
 
-# Build the Playwright execution workspace
+# Build the Next.js app. It fails on any TypeScript error
 pnpm --dir frontend build
+
+# Run the Next.js unit tests, then its browser tests (start the backend and the app first)
+pnpm --dir frontend test
+pnpm --dir frontend test:e2e
 
 # Run backend tests
 pytest -q
 
-# Run browser tests in backend/e2e (start the backend first; most of these tests sign in to it)
+# Run the old UI's browser tests in backend/e2e (start the backend first; most of these tests sign in to it)
 cd backend && npx playwright test --project=chromium
 ```
 

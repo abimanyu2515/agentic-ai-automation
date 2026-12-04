@@ -1,11 +1,13 @@
 'use client';
 
-import { Execution, ExecutionStatus } from '@/lib/playwright/execution-queue';
+import type { Execution, ExecutionStatus } from '@/lib/playwright/execution-queue';
 import { Button } from '@/components/ui/button';
 import { Play, Pause, X, RotateCw } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { routes } from '@/lib/routes';
 
 interface ExecutionListProps {
+  projectId: string;
   executions: Execution[];
   queue: string[];
   current: string | null;
@@ -50,6 +52,7 @@ function formatStarted(started?: string | number | Date): string {
 }
 
 export function ExecutionList({
+  projectId,
   executions,
   queue,
   current,
@@ -95,7 +98,7 @@ export function ExecutionList({
                   className="border-b border-border hover:bg-muted/50 cursor-pointer transition-colors"
                   onClick={() => {
                     if (execution?.metadata?.executionId) {
-                      router.push(`/execution/${execution.metadata.executionId}`);
+                      router.push(routes.workspaceRun(projectId, execution.metadata.executionId));
                     }
                   }}
                 >

@@ -74,6 +74,21 @@ A missing or wrong secret returns `401`. An empty secret variable returns `503` 
 
 **UI**: a `403` shows the backend's reason in a toast, and the view stays as it was. Buttons for generate, execute, scenario edit, delete and duplicate, requirement create and import, and release actions are hidden when the signed in role lacks their permission. The UI reads the role's permissions from `GET /api/v1/auth/me`, which any signed in user may call: it returns `id`, `email`, `full_name`, `role`, and `permissions`, a sorted list of `Module.action` strings for the user's global role (every permission for Superadmin). Hiding a button is only a convenience; the backend checks every request.
 
+**Permission check** (spec 0014): `GET /api/v1/auth/authorize?module=<Module>&action=<action>` with exactly one of `project_id` or `execution_id`. It runs the same checks as the routes above and returns `{"project_id": "uuid"}`. It answers `401` without a login, `403` without the permission or project access, `404` for an unknown project or execution, and `422` when neither or both IDs are sent. It changes nothing.
+
+**Next.js routes on port 3000** (spec 0014) ask that route with the caller's login cookie before they do anything. They answer `503` when FastAPI cannot be reached, so a check that cannot be made never allows a request.
+
+| Route | Needs |
+|---|---|
+| `POST /api/execute` (`projectId` is required) | `Executions.create` |
+| `PUT /api/status?id=&action=` (`pause`, `resume`, `stop`) | `Executions.create` |
+| `GET /api/status` with exactly one of `id` or `projectId` | `Executions.view`, or `WORKSPACE_WEBHOOK_SECRET` in `X-Webhook-Secret` |
+| `GET /api/stream?id=` | `Executions.view`, checked when the stream opens |
+| `GET /api/artifacts?id=`, `GET /api/artifacts/{id}/...` | `Executions.view` |
+| `/api/v1/*` | Forwarded to FastAPI, which decides |
+
+`GET /api/status?projectId=` returns only that project's runs: `{executions, queue, current, busy, workspaceIds}`. `busy` is true when another project's run is active, and `workspaceIds` names the runs started in the workspace. Files under `/artifacts/` have no static address. Runs wait for each other, one at a time.
+
 ---
 
 ## Projects

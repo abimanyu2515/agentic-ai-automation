@@ -358,8 +358,14 @@ Example transformations:
             try:
                 import urllib.request
                 import json
-                url = f"http://127.0.0.1:3000/api/status?id={execution_id_str}"
-                with urllib.request.urlopen(url, timeout=1) as response:
+                from backend.config.settings import get_settings
+                from backend.dependencies.auth_dependencies import WORKSPACE_SECRET_HEADER
+                # The workspace answers only signed in users and this secret (spec 0014, AC-7).
+                status_request = urllib.request.Request(
+                    f"http://127.0.0.1:3000/api/status?id={execution_id_str}",
+                    headers={WORKSPACE_SECRET_HEADER: get_settings().webhooks.workspace_secret},
+                )
+                with urllib.request.urlopen(status_request, timeout=1) as response:
                     data = json.loads(response.read().decode('utf-8'))
                     raw_timeline = data.get("timeline", [])
             except Exception:

@@ -1,115 +1,97 @@
 'use client';
 
-import { useState, useCallback, useEffect, useRef, Suspense } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import Editor from '@monaco-editor/react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { ExecutionList } from '@/components/execution-list';
 import { Play, Code2, Save, Sun, Moon, ChevronDown } from 'lucide-react';
-import { Execution } from '@/lib/playwright/execution-queue';
+import type { Execution, ExecutionStatus } from '@/lib/playwright/execution-queue';
+import { ApiError } from '@/lib/api/client';
+import { isFinished } from '@/lib/api/stream';
+import {
+  type BatchTestCase,
+  type TestCaseSummary,
+  type WorkspaceScenario,
+  controlRun,
+  freezeScript,
+  getRun,
+  getWorkspaceBatch,
+  getWorkspaceTestCase,
+  listRuns,
+  listTestCases,
+  saveScript,
+  startRun,
+} from '@/lib/api/workspace';
+import { routes } from '@/lib/routes';
 
-const SAMPLE_SCRIPT = `// Adactin Hotel Application Test
-// This test navigates to the Adactin Hotel app, logs in, searches for a hotel, selects and books the hotel.
+// How a case of the batch ended. `skipped` has no script or could not start.
+type BatchResult = ExecutionStatus | 'error' | 'skipped';
 
-// Define configuration constants
-const BASE_URL = 'https://adactinhotelapp.com/';
-const USERNAME = 'adactin_demo_user';
-const PASSWORD = 'demo_password';
+const POLL_MS = 2000;
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-// Navigate to the Adactin Hotel Application
-await page.goto(BASE_URL, { waitUntil: 'networkidle' });
-addLog('Navigated to Adactin Hotel Portal');
-addTimelineEvent('Website loaded', 'success');
-
-// Take a screenshot of the initial state
-await screenshot('01-initial-state');
-
-// Perform Login
-await page.fill('#username', USERNAME);
-await page.fill('#password', PASSWORD);
-await page.click('#login');
-addLog('Filled credentials and clicked Login');
-addTimelineEvent('Login submitted', 'success');
-
-// Wait for search form
-await page.waitForSelector('#location', { state: 'attached', timeout: 5000 });
-await screenshot('02-login-success');
-
-// Search Hotel: Select Sydney location
-await page.selectOption('#location', 'Sydney');
-addLog('Selected Sydney as Location');
-addTimelineEvent('Location selected', 'success');
-
-// Select Hotel Creek
-await page.selectOption('#hotels', 'Hotel Creek');
-addLog('Selected Hotel Creek');
-
-// Select Standard Room type
-await page.selectOption('#room_type', 'Standard');
-addLog('Selected Standard Room Type');
-
-// Select 1 Room
-await page.selectOption('#room_nos', '1');
-addLog('Selected 1 Room');
-
-// Click Search
-await page.click('#Submit');
-addLog('Submitted Hotel Search');
-addTimelineEvent('Search form submitted', 'success');
-
-// Wait for Select Hotel page
-await page.waitForSelector('#radiobutton_0', { state: 'attached', timeout: 5000 });
-await screenshot('03-search-results');
-
-// Select first hotel and continue
-await page.click('#radiobutton_0');
-await page.click('#continue');
-addLog('Selected hotel and clicked Continue');
-addTimelineEvent('Hotel selected', 'success');
-
-// Wait for Book Hotel page
-await page.waitForSelector('#first_name', { state: 'attached', timeout: 5000 });
-await screenshot('04-book-hotel-page');
-
-// Logout to clean up session
-await page.goto('https://adactinhotelapp.com/Logout.php');
-addLog('Session cleaned up via logout');
-addTimelineEvent('Test completed successfully', 'success');
-`;
-
-function PlaywrightWorkspaceContent() {
-  const getBackendUrl = () => {
-    if (typeof window !== 'undefined') {
-      let hostname = window.location.hostname;
-      if (hostname === 'localhost') hostname = '127.0.0.1';
-      return `http://${hostname}:8000`;
+/** Wait for one run to end. Gives up after 45 failed reads in a row. */
+async function waitForRun(executionId: string): Promise<BatchResult> {
+  for (let failures = 0; failures <= 45; ) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    try {
+      const status = (await getRun(executionId)).metadata.status;
+      if (isFinished(status)) return status;
+      failures = 0;
+    } catch {
+      failures += 1;
     }
-    return 'http://127.0.0.1:8000';
-  };
+  }
+  return 'error';
+}
 
-  const [script, setScript] = useState(SAMPLE_SCRIPT);
+interface WorkspaceProps {
+  projectId: string;
+  initialTestCaseId: string | null;
+  /** A comma separated list of test case IDs, for a batch. */
+  batchIds: string | null;
+  testCycleId: string | null;
+  /** The old UI asks to run the batch at once. It only runs after a click. */
+  askToRun: boolean;
+}
+
+export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId, askToRun }: WorkspaceProps) {
+  const router = useRouter();
+  const [script, setScript] = useState('');
   const [executions, setExecutions] = useState<Execution[]>([]);
   const [queue, setQueue] = useState<string[]>([]);
   const [current, setCurrent] = useState<string | null>(null);
+  const [runsError, setRunsError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Recent Executions starts collapsed; the user opens it when they want the history.
   const [showExecutions, setShowExecutions] = useState(false);
 
-  const [projectId, setProjectId] = useState<string | null>(null);
-  const [testCaseId, setTestCaseId] = useState<string | null>(null);
+  const [testCaseId, setTestCaseId] = useState<string | null>(initialTestCaseId);
+  const [testCases, setTestCases] = useState<TestCaseSummary[]>([]);
   const [testCaseTitle, setTestCaseTitle] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [isFrozen, setIsFrozen] = useState(false);
-  const [scenario, setScenario] = useState<{ id: string; scenario_name: string; description: string } | null>(null);
+  const [scenario, setScenario] = useState<WorkspaceScenario | null>(null);
   const [uploadTestData, setUploadTestData] = useState(false);
   const [testDataText, setTestDataText] = useState("");
-  const [batchTestCases, setBatchTestCases] = useState<{ id: string; title: string; playwright_script: string; is_frozen: boolean }[]>([]);
+  const [batchTestCases, setBatchTestCases] = useState<BatchTestCase[]>([]);
   const [currentBatchIndex, setCurrentBatchIndex] = useState<number | null>(null);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
-  const [testCycleId, setTestCycleId] = useState<string | null>(null);
-  const [autoRunBatch, setAutoRunBatch] = useState(false);
-  const autoRunStarted = useRef(false);
+  const [batchResults, setBatchResults] = useState<Record<string, BatchResult>>({});
+  const [isAskingToRun, setIsAskingToRun] = useState(false);
 
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
@@ -166,385 +148,217 @@ function PlaywrightWorkspaceContent() {
     });
   };
 
-  // Fetch executions
+  // Fetch executions. Answers true when asking again cannot help.
   const fetchExecutions = useCallback(async () => {
     try {
-      const url = projectId 
-        ? `/api/status?projectId=${projectId}`
-        : '/api/status';
-      const response = await fetch(url);
-      if (!response.ok) {
-        console.error('[Dashboard] Status response not ok:', response.status);
-        return;
-      }
-      const text = await response.text();
-      try {
-        const data = JSON.parse(text);
-        setExecutions(data.executions || []);
-        setQueue(data.queue || []);
-        setCurrent(data.current);
-      } catch (jsonErr) {
-        console.error('[Dashboard] JSON parse error:', jsonErr, 'Response:', text.substring(0, 100));
-      }
+      const data = await listRuns(projectId);
+      setExecutions(data.executions);
+      setQueue(data.queue);
+      setCurrent(data.current);
+      setRunsError(null);
+      return false;
     } catch (err) {
-      console.error('[Dashboard] Fetch error:', err);
+      setRunsError(messageOf(err));
+      return err instanceof ApiError && [400, 403, 404].includes(err.status);
     }
   }, [projectId]);
 
-  // Fetch workspace details from FastAPI on load
+  const showBatchCase = (testCase: BatchTestCase, label: string) => {
+    setScript(testCase.playwright_script ?? '');
+    setTestCaseId(testCase.id);
+    setTestCaseTitle(`${label}: ${testCase.title}`);
+    setIsFrozen(testCase.is_frozen);
+  };
+
+  // Load the batch, the chosen test case, or the cases to choose from. The page
+  // remounts this component when the project or the test cases change.
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      let pId = params.get('project_id');
-      let tcId = params.get('test_case_id');
-      let tcIdsParam = params.get('test_case_ids');
-      let cycleId = params.get('test_cycle_id');
-      setAutoRunBatch(params.get('auto_run') === '1');
-      
-      // Fallback to localStorage if parameters are not present in URL
-      if (!pId) {
-        pId = localStorage.getItem('project_id');
-      } else {
-        localStorage.setItem('project_id', pId);
-      }
-      
-      if (!tcId && !tcIdsParam) {
-        tcId = localStorage.getItem('test_case_id');
-      } else if (tcId) {
-        localStorage.setItem('test_case_id', tcId);
-      }
-
-      if (cycleId) {
-        localStorage.setItem('test_cycle_id', cycleId);
-        setTestCycleId(cycleId);
-      } else if (params.has('test_cycle_id')) {
-        // Spec 0012, AC-3: an empty cycle in the URL means none was selected.
-        localStorage.removeItem('test_cycle_id');
-        setTestCycleId(null);
-      } else {
-        const storedCycle = localStorage.getItem('test_cycle_id');
-        if (storedCycle) {
-          setTestCycleId(storedCycle);
-        }
-      }
-
-      const initializeWorkspace = async () => {
-        // Step 1: If project ID is still missing, fetch the first project from FastAPI
-        if (!pId) {
-          try {
-            const projectsRes = await fetch(`${getBackendUrl()}/api/v1/projects`);
-            if (projectsRes.ok) {
-              const projects = await projectsRes.json();
-              if (Array.isArray(projects) && projects.length > 0) {
-                pId = projects[0].id;
-                localStorage.setItem('project_id', pId!);
-                setProjectId(pId);
-              }
-            }
-          } catch (err) {
-            console.error("Failed to default projects list:", err);
-          }
-        } else {
-          setProjectId(pId);
-        }
-
-        // If batch test case IDs are provided
-        if (pId && tcIdsParam) {
-          try {
-            const res = await fetch(`${getBackendUrl()}/api/v1/playwright/workspace?project_id=${pId}&test_case_ids=${tcIdsParam}`);
-            if (!res.ok) throw new Error("Batch workspace details not found");
-            const data = await res.json();
-            
-            if (data.test_cases && data.test_cases.length > 0) {
-              setBatchTestCases(data.test_cases);
-              const firstCase = data.test_cases[0];
-              setScript(firstCase.playwright_script || SAMPLE_SCRIPT);
-              setTestCaseId(firstCase.id);
-              setTestCaseTitle(`Batch Case: ${firstCase.title}`);
-              setIsFrozen(firstCase.is_frozen);
-            }
-          } catch (err) {
-            console.error("Error loading batch workspace data:", err);
-            setError("Failed to load batch context from the Enterprise Platform.");
-          }
+    let left = false;
+    const load = async () => {
+      try {
+        if (batchIds) {
+          const { test_cases } = await getWorkspaceBatch(projectId, batchIds);
+          if (left || test_cases.length === 0) return;
+          setBatchTestCases(test_cases);
+          showBatchCase(test_cases[0], 'Batch Case');
+          setIsAskingToRun(askToRun);
           return;
         }
-
-        // Step 2: If we have a project ID but test case ID is still missing, fetch test cases for the project
-        if (pId && !tcId) {
-          try {
-            const testcasesRes = await fetch(`${getBackendUrl()}/api/v1/projects/${pId}/testcases`);
-            if (testcasesRes.ok) {
-              const testcases = await testcasesRes.json();
-              if (Array.isArray(testcases) && testcases.length > 0) {
-                tcId = testcases[0].id;
-                localStorage.setItem('test_case_id', tcId!);
-                setTestCaseId(tcId);
-              }
-            }
-          } catch (err) {
-            console.error("Failed to default testcases list:", err);
-          }
-        } else {
-          setTestCaseId(tcId);
+        if (initialTestCaseId) {
+          const data = await getWorkspaceTestCase(projectId, initialTestCaseId);
+          if (left) return;
+          setScript(data.playwright_script ?? '');
+          setIsFrozen(data.is_frozen ?? false);
+          setScenario(data.scenario ?? null);
+          setTestCaseTitle(`Test Case: ${initialTestCaseId.substring(0, 8)}`);
         }
-
-        // Step 3: Fetch workspace details if we have both IDs
-        if (pId && tcId) {
-          try {
-            const res = await fetch(`${getBackendUrl()}/api/v1/playwright/workspace?project_id=${pId}&test_case_id=${tcId}`);
-            if (!res.ok) throw new Error("Workspace details not found");
-            const data = await res.json();
-            
-            if (data.playwright_script !== null && data.playwright_script !== undefined) {
-              setScript(data.playwright_script);
-            } else {
-              setScript(SAMPLE_SCRIPT);
-            }
-            if (data.is_frozen !== undefined) {
-              setIsFrozen(data.is_frozen);
-            }
-            if (data.scenario) {
-              setScenario(data.scenario);
-            }
-            setTestCaseTitle(`Test Case: ${tcId.substring(0, 8)}`);
-          } catch (err) {
-            console.error("Error loading workspace data from FastAPI:", err);
-            setError("Failed to load script context from the Enterprise Platform.");
-          }
-        }
-      };
-
-      initializeWorkspace();
-    }
+        const cases = await listTestCases(projectId);
+        if (!left) setTestCases(cases);
+      } catch (err) {
+        if (!left) setError(`The test cases could not be loaded: ${messageOf(err)}`);
+      }
+    };
+    void load();
+    return () => {
+      left = true;
+    };
   }, []);
 
-  // Load and poll executions history on component mount
+  // Load and poll executions history
   useEffect(() => {
-    fetchExecutions();
-    const poll = setInterval(fetchExecutions, 2000);
+    const refresh = async () => {
+      if (document.visibilityState === 'hidden') return;
+      if (await fetchExecutions()) clearInterval(poll);
+    };
+    const poll = setInterval(refresh, POLL_MS);
+    void refresh();
     return () => clearInterval(poll);
   }, [fetchExecutions]);
 
   const handleFreeze = async () => {
     if (!testCaseId) return;
     try {
-      // The workspace server route adds the secret (spec 0009, AC-9).
-      const response = await fetch('/api/playwright/freeze', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          test_case_id: testCaseId,
-          is_frozen: true
-        })
-      });
-      if (!response.ok) throw new Error("Failed to freeze script");
+      await freezeScript(testCaseId);
       setIsFrozen(true);
-    } catch (err: any) {
-      setError(`Freeze failed: ${err.message}`);
+    } catch (err) {
+      setError(`Freeze failed: ${messageOf(err)}`);
     }
   };
 
   // Save script back to FastAPI
   const handleSave = async () => {
-    if (isFrozen) return;
-    if (!projectId || !testCaseId) return;
+    if (isFrozen || !testCaseId) return;
     setIsSaving(true);
     setSaveSuccess(false);
     setError(null);
     try {
-      // The workspace server route adds the secret (spec 0009, AC-9).
-      const response = await fetch('/api/playwright/script', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          project_id: projectId,
-          test_case_id: testCaseId,
-          script
-        })
-      });
-      if (!response.ok) {
-        throw new Error("Failed to save script back to repository");
-      }
+      await saveScript(projectId, testCaseId, script);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 2000);
-    } catch (err: any) {
-      setError(`Save failed: ${err.message}`);
+    } catch (err) {
+      setError(`Save failed: ${messageOf(err)}`);
     } finally {
       setIsSaving(false);
     }
   };
 
   const runBatchSequentially = async () => {
-    if (batchTestCases.length === 0) return;
+    if (batchTestCases.length === 0 || isBatchRunning) return;
     setIsBatchRunning(true);
-    setCurrentBatchIndex(0);
+    setBatchResults({});
     setError(null);
 
     // Spec 0012, AC-3: one batch id for every case of this run. The cycle is
     // sent only when a real one was selected.
     const batchId = crypto.randomUUID();
+    const problems: string[] = [];
 
-    for (let i = 0; i < batchTestCases.length; i++) {
+    for (const [i, testCase] of batchTestCases.entries()) {
       setCurrentBatchIndex(i);
-      
-      const activeTc = batchTestCases[i];
-      setScript(activeTc.playwright_script || SAMPLE_SCRIPT);
-      setTestCaseId(activeTc.id);
-      setTestCaseTitle(`Batch Case [${i + 1}/${batchTestCases.length}]: ${activeTc.title}`);
-      setIsFrozen(activeTc.is_frozen);
+      showBatchCase(testCase, `Batch Case [${i + 1}/${batchTestCases.length}]`);
 
-      // Execute this test case using our existing /api/execute flow
-      await new Promise<void>(async (resolve) => {
+      let result: BatchResult = 'skipped';
+      if (!testCase.playwright_script) {
+        problems.push(`${testCase.title}: no script yet`);
+      } else {
         try {
-          const response = await fetch('/api/execute', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              script: activeTc.playwright_script || SAMPLE_SCRIPT,
-              projectId: projectId || 'demo-project',
-              testCaseIds: [activeTc.id],
-              browser: 'chromium',
-              testData: uploadTestData ? testDataText : null,
-              batchId,
-              ...(testCycleId ? { testCycleId } : {}),
-            }),
+          const { executionId } = await startRun({
+            script: testCase.playwright_script,
+            projectId,
+            testCaseIds: [testCase.id],
+            browser: 'chromium',
+            testData: uploadTestData ? testDataText : null,
+            batchId,
+            ...(testCycleId ? { testCycleId } : {}),
           });
-
-          if (!response.ok) {
-            const data = await response.json();
-            console.error('Execution failed start:', data.error);
-            resolve();
-            return;
-          }
-
-          const data = await response.json();
-          const execId = data.executionId;
-
-          // Poll status of this specific run until completed/failed/stopped
-          let notFoundCount = 0;
-          const interval = setInterval(async () => {
-            try {
-              const statusRes = await fetch(`/api/status?id=${execId}`);
-              if (statusRes.ok) {
-                notFoundCount = 0; // reset
-                const statusData = await statusRes.json();
-                const status = statusData.metadata?.status;
-                if (status === 'completed' || status === 'failed' || status === 'stopped' || status === 'passed') {
-                  clearInterval(interval);
-                  resolve();
-                }
-              } else {
-                notFoundCount++;
-                if (notFoundCount > 45) { // 45 seconds of consecutive errors/404s
-                  console.error(`[Batch Poller] Timeout waiting for execution ${execId}. Resolving.`);
-                  clearInterval(interval);
-                  resolve();
-                }
-              }
-            } catch (err) {
-              notFoundCount++;
-              if (notFoundCount > 45) {
-                clearInterval(interval);
-                resolve();
-              }
-            }
-          }, 1000);
+          result = await waitForRun(executionId);
         } catch (err) {
-          console.error('Batch run step failed:', err);
-          resolve();
+          problems.push(`${testCase.title}: ${messageOf(err)}`);
         }
-      });
+      }
+      setBatchResults((results) => ({ ...results, [testCase.id]: result }));
     }
 
     setIsBatchRunning(false);
     setCurrentBatchIndex(null);
     setTestCaseTitle(`Batch Execution Completed (${batchTestCases.length} runs)`);
+    if (problems.length > 0) setError(`Not run: ${problems.join('; ')}`);
     await fetchExecutions();
   };
 
   // Handle script execution
-  const handleExecute = async (overrideScript?: any) => {
+  const handleExecute = async (overrideScript?: string) => {
     if (batchTestCases.length > 0) {
       await runBatchSequentially();
       return;
     }
-    const isOverride = typeof overrideScript === 'string';
-    const scriptToRun = isOverride ? overrideScript : script;
     setIsLoading(true);
     setError(null);
 
     try {
       // Auto-save script back to FastAPI before execution to keep it authoritative (if not frozen)
-      if (projectId && testCaseId && !isFrozen && !isOverride) {
+      if (testCaseId && !isFrozen && overrideScript === undefined) {
         await handleSave();
       }
-
-      const response = await fetch('/api/execute', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          script: scriptToRun,
-          projectId: projectId || 'demo-project',
-          testCaseIds: testCaseId ? [testCaseId] : [],
-          browser: 'chromium',
-          testData: uploadTestData ? testDataText : null,
-          ...(testCycleId ? { testCycleId } : {}),
-        }),
+      await startRun({
+        script: overrideScript ?? script,
+        projectId,
+        testCaseIds: testCaseId ? [testCaseId] : [],
+        browser: 'chromium',
+        testData: uploadTestData ? testDataText : null,
+        ...(testCycleId ? { testCycleId } : {}),
       });
-
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error || 'Failed to execute script');
-      }
-
-      const data = await response.json();
-
-      if (data.error) {
-        setError(data.error);
-      }
-
       await fetchExecutions();
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
       setIsLoading(false);
     }
   };
 
-  useEffect(() => {
-    if (autoRunBatch && batchTestCases.length > 0 && !autoRunStarted.current) {
-      autoRunStarted.current = true;
-      void handleExecute();
-    }
-  }, [autoRunBatch, batchTestCases, handleExecute]);
-
   // Handle status change
   const handleStatusChange = async (executionId: string, action: string) => {
     try {
-      const response = await fetch(`/api/status?id=${executionId}&action=${action}`, {
-        method: 'PUT',
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to update execution');
-      }
-
+      await controlRun(executionId, action);
       await fetchExecutions();
     } catch (err) {
-      console.error('[Dashboard] Status change error:', err);
+      setError(messageOf(err));
     }
   };
 
-  // Refresh on mount
-  useEffect(() => {
-    fetchExecutions();
-    const interval = setInterval(fetchExecutions, 2000);
-    return () => clearInterval(interval);
-  }, [fetchExecutions]);
+  // Answered once: a reload must not ask again.
+  const closeQuestion = () => {
+    setIsAskingToRun(false);
+    window.history.replaceState(null, '', routes.workspace(projectId, {
+      test_case_ids: batchIds,
+      test_cycle_id: testCycleId,
+    }));
+  };
 
   return (
     <div className="min-h-screen bg-background text-foreground transition-colors duration-300">
+      <AlertDialog open={isAskingToRun} onOpenChange={(open) => !open && closeQuestion()}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Run these test cases?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {batchTestCases.length} test case{batchTestCases.length === 1 ? '' : 's'} will run one after the other.
+              Nothing runs until you choose Run.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                closeQuestion();
+                void runBatchSequentially();
+              }}
+            >
+              Run
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Header */}
         <div className="mb-8 flex justify-between items-start">
@@ -609,8 +423,10 @@ function PlaywrightWorkspaceContent() {
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
               {batchTestCases.map((tc, idx) => {
                 const isActive = currentBatchIndex === idx;
-                const isCompleted = currentBatchIndex !== null && idx < currentBatchIndex;
-                const isPending = currentBatchIndex === null || idx > currentBatchIndex;
+                const result = batchResults[tc.id];
+                const isCompleted = !isActive && result === 'completed';
+                const isNotPassed = !isActive && result !== undefined && !isCompleted;
+                const isPending = !isActive && result === undefined;
                 
                 return (
                   <div
@@ -624,10 +440,7 @@ function PlaywrightWorkspaceContent() {
                     }`}
                     onClick={() => {
                       if (!isBatchRunning) {
-                        setScript(tc.playwright_script || SAMPLE_SCRIPT);
-                        setTestCaseId(tc.id);
-                        setTestCaseTitle(`Batch Case [${idx+1}/${batchTestCases.length}]: ${tc.title}`);
-                        setIsFrozen(tc.is_frozen);
+                        showBatchCase(tc, `Batch Case [${idx + 1}/${batchTestCases.length}]`);
                       }
                     }}
                   >
@@ -638,6 +451,7 @@ function PlaywrightWorkspaceContent() {
                     <div>
                       {isActive && <span className="text-xs bg-blue-500/20 text-blue-400 font-semibold px-2.5 py-0.5 rounded-full animate-pulse border border-blue-500/30">Running</span>}
                       {isCompleted && <span className="text-xs bg-green-500/20 text-green-400 font-semibold px-2.5 py-0.5 rounded-full border border-green-500/30">Passed</span>}
+                      {isNotPassed && <span className="text-xs bg-red-500/20 text-red-400 font-semibold px-2.5 py-0.5 rounded-full border border-red-500/30 capitalize">{result}</span>}
                       {isPending && <span className="text-xs bg-muted text-muted-foreground font-semibold px-2.5 py-0.5 rounded-full border border-border">Pending</span>}
                     </div>
                   </div>
@@ -678,6 +492,29 @@ function PlaywrightWorkspaceContent() {
                 </div>
               )}
               
+              {!batchIds && (
+                <div className="mb-3">
+                  <label htmlFor="test-case" className="mb-1 block text-sm text-foreground">Test case</label>
+                  <select
+                    id="test-case"
+                    value={testCaseId ?? ''}
+                    disabled={isLoading || isSaving}
+                    onChange={(e) =>
+                      router.push(routes.workspace(projectId, {
+                        test_case_id: e.target.value,
+                        test_cycle_id: testCycleId,
+                      }))
+                    }
+                    className="w-full rounded border border-border bg-card p-2 text-sm text-foreground"
+                  >
+                    <option value="">{testCases.length > 0 ? 'Choose a test case' : 'No test cases in this project'}</option>
+                    {testCases.map((testCase) => (
+                      <option key={testCase.id} value={testCase.id}>{testCase.title}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div className="border border-border rounded overflow-hidden">
                 <Editor
                   height="400px"
@@ -738,7 +575,7 @@ function PlaywrightWorkspaceContent() {
 
               <div className="flex gap-2 mt-4">
                 <Button
-                  onClick={handleExecute}
+                  onClick={() => handleExecute()}
                   disabled={isLoading || isBatchRunning || !script.trim()}
                   className="w-full bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
                 >
@@ -754,7 +591,7 @@ function PlaywrightWorkspaceContent() {
               )}
 
               {error && (
-                <div className="mt-4 p-3 bg-red-500/10 border border-red-500/30 rounded text-red-400 text-sm">
+                <div role="alert" className="mt-4 p-3 bg-red-500/10 border border-red-500/30 rounded text-red-400 text-sm">
                   {error}
                 </div>
               )}
@@ -780,9 +617,13 @@ function PlaywrightWorkspaceContent() {
                   />
                 </button>
               </h2>
+              {runsError && (
+                <p role="alert" className="mt-2 text-sm text-red-400">The runs could not be loaded: {runsError}</p>
+              )}
               {showExecutions && (
               <div id="recent-executions" className="mt-4">
               <ExecutionList
+                projectId={projectId}
                 executions={executions}
                 queue={queue}
                 current={current}
@@ -827,13 +668,5 @@ function PlaywrightWorkspaceContent() {
         </div>
       </div>
     </div>
-  );
-}
-
-export default function Home() {
-  return (
-    <Suspense fallback={<div className="p-8 text-center">Loading Playwright Workspace...</div>}>
-      <PlaywrightWorkspaceContent />
-    </Suspense>
   );
 }

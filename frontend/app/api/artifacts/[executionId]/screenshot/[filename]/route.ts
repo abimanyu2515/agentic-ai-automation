@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as fs from 'fs/promises';
 import { artifactPath } from '@/lib/playwright/artifact-path';
+import { guardExecution } from '@/lib/server/run-guard';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,6 +11,8 @@ export async function GET(
 ) {
   try {
     const { executionId, filename } = await params;
+    const guard = await guardExecution(request, 'view', executionId);
+    if (!guard.ok) return guard.response;
     
     const screenshotPath = artifactPath(executionId, 'screenshots', filename);
 
@@ -19,7 +22,7 @@ export async function GET(
     return new Response(fileBuffer, {
       headers: {
         'Content-Type': 'image/png',
-        'Cache-Control': 'public, max-age=3600',
+        'Cache-Control': 'private, max-age=3600',
       },
     });
   } catch (error: any) {

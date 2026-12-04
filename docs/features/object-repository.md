@@ -132,4 +132,4 @@ Module `ObjectRepository`: Admin gets every action, Project Manager gets view, c
 | Harvest cleaning and ingest | `backend/services/object_repository_harvest.py`, `ExecutionService.apply_object_repository_harvest` |
 | View | `frontend-legacy/js/object-repository.js` |
 | Migration | `backend/database/alembic/versions/c3f8a1d2e905_add_object_repository.py` |
-| Tests | `backend/tests/test_object_repository.py`, `backend/tests/test_object_harvest_browser.py`, `backend/e2e/object-repository.spec.ts`, `backend/e2e/object-harvest-session.spec.ts` |
+| Tests | `backend/tests/test_object_repository.py`, `backend/tests/test_object_harvest_browser.py`, `backend/e2e/object-repository.spec.ts`, `frontend/e2e/object-harvest-session.spec.ts` |

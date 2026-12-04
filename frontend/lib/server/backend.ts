@@ -4,7 +4,7 @@
 
 export const WORKSPACE_SECRET_HEADER = 'X-Webhook-Secret';
 
-/** Where the server routes forward to. The browser side getBackendUrl() cannot be used here. */
+/** Where FastAPI listens. Every server side call to it starts with this. */
 export function backendUrl(): string {
   return (process.env.BACKEND_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
 }
@@ -13,18 +13,4 @@ export function backendUrl(): string {
 export function workspaceSecretHeaders(): Record<string, string> {
   const secret = process.env.WORKSPACE_WEBHOOK_SECRET;
   return secret ? { [WORKSPACE_SECRET_HEADER]: secret } : {};
-}
-
-/** Forward a JSON PUT to FastAPI with the workspace secret, passing status and body back. */
-export async function forwardPut(path: string, body: unknown): Promise<Response> {
-  const response = await fetch(`${backendUrl()}${path}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...workspaceSecretHeaders() },
-    body: JSON.stringify(body),
-  });
-  const text = await response.text();
-  return new Response(text, {
-    status: response.status,
-    headers: { 'Content-Type': response.headers.get('Content-Type') || 'application/json' },
-  });
 }

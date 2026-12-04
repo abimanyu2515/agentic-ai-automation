@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { artifactPath } from '@/lib/playwright/artifact-path';
+import { guardExecution } from '@/lib/server/run-guard';
 
 export async function GET(
   request: NextRequest,
@@ -9,6 +10,8 @@ export async function GET(
 ) {
   try {
     const { executionId } = await params;
+    const guard = await guardExecution(request, 'view', executionId);
+    if (!guard.ok) return guard.response;
     const videoDir = artifactPath(executionId, 'video');
 
     const files = await fs.readdir(videoDir);

@@ -67,4 +67,6 @@ class WebSocketManager {
   }
 }
 
-export const wsManager = new WebSocketManager();
+// Shared like the execution queue: the engine and the stream route must see the same subscribers.
+const shared = globalThis as typeof globalThis & { __runMessages?: WebSocketManager };
+export const wsManager = (shared.__runMessages ??= new WebSocketManager());

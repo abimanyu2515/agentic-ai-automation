@@ -16,8 +16,9 @@ import {
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import ts from 'typescript';
-import { workspaceSecretHeaders } from '../server/backend';
+import { backendUrl, workspaceSecretHeaders } from '../server/backend';
 import { expect as playwrightExpect } from 'playwright/test';
+import { sessionPath } from './artifact-path';
 import { assertionKey, createEngineExpect, stripAnsi } from './engine-expect';
 import {
   capturePages as visualCapturePages,
@@ -68,7 +69,7 @@ const HARVEST_OFF: HarvestSettings = { enabled: false, maxPages: 0, budgetMs: 0 
 // Any failure means harvesting is off for that run.
 async function loadHarvest(): Promise<{ settings: HarvestSettings; source: string | null }> {
   try {
-    const response = await fetch('http://127.0.0.1:8000/api/v1/object-repository/harvest-settings', {
+    const response = await fetch(`${backendUrl()}/api/v1/object-repository/harvest-settings`, {
       signal: AbortSignal.timeout(2000),
     });
     if (!response.ok) return { settings: HARVEST_OFF, source: null };
@@ -117,11 +118,11 @@ function a11yOff(error: string | null): A11yRunConfig {
 // Accessibility scan settings, read once per run (spec 0011, AC-1, AC-8). Any
 // failure means scanning is off for that run, the same rule as harvest.
 async function loadA11y(projectId: string | undefined, testCaseId: string | undefined): Promise<A11yRunConfig> {
-  if (!projectId || projectId === 'demo-project') return a11yOff('no_project');
+  if (!projectId) return a11yOff('no_project');
   let response: Response;
   try {
     response = await fetch(
-      `http://127.0.0.1:8000/api/v1/accessibility/scan-settings?project_id=${encodeURIComponent(projectId)}`,
+      `${backendUrl()}/api/v1/accessibility/scan-settings?project_id=${encodeURIComponent(projectId)}`,
       { headers: workspaceSecretHeaders(), signal: AbortSignal.timeout(2000) },
     );
   } catch (e: any) {
@@ -209,10 +210,10 @@ function visualOff(): VisualRunConfig {
 }
 
 async function loadVisual(projectId: string | undefined, testCaseId: string | undefined): Promise<VisualRunConfig> {
-  if (!projectId || projectId === 'demo-project' || !testCaseId) return visualOff();
+  if (!projectId || !testCaseId) return visualOff();
   try {
     const response = await fetch(
-      `http://127.0.0.1:8000/api/v1/visual/capture-settings?project_id=${encodeURIComponent(projectId)}`,
+      `${backendUrl()}/api/v1/visual/capture-settings?project_id=${encodeURIComponent(projectId)}`,
       { headers: workspaceSecretHeaders(), signal: AbortSignal.timeout(2000) },
     );
     if (!response.ok) return visualOff();
@@ -259,12 +260,12 @@ async function sendWebhook(projectId: string | undefined, payload: any) {
 
   console.log(`[Webhook DEBUG] sendWebhook invoked. projectId: "${projectId}", testCaseId: "${testCaseId}", event: "${payload.event}", testCycleId: "${payload.test_cycle_id}", batchId: "${payload.batch_id}"`);
   
-  if (!projectId || projectId === 'demo-project') {
+  if (!projectId) {
     console.warn(`[Webhook DEBUG] Aborting webhook send because projectId is invalid: "${projectId}"`);
     return;
   }
   try {
-    const response = await fetch(`http://127.0.0.1:8000/api/v1/projects/${projectId}/executions/webhook`, {
+    const response = await fetch(`${backendUrl()}/api/v1/projects/${projectId}/executions/webhook`, {
       method: 'POST',
       // Spec 0009, AC-6: the backend accepts run results only with the workspace secret.
       headers: { 'Content-Type': 'application/json', ...workspaceSecretHeaders() },
@@ -344,7 +345,7 @@ export class ExecutionEngine {
     const screenshotDir = path.join(artifactDir, 'screenshots');
     const videoDir = path.join(artifactDir, 'video');
     const traceDir = path.join(artifactDir, 'trace');
-    const storageStatePath = path.join(process.cwd(), 'public', 'artifacts', projectId || 'default', 'storage_state.json');
+    const storageStatePath = sessionPath(projectId);
     let harvestConfig: { settings: HarvestSettings; source: string | null } = { settings: HARVEST_OFF, source: null };
     let a11yConfig: A11yRunConfig = a11yOff('not_read');
     // Results of every attempt in this run, so caps and path dedupe span retries.
@@ -455,7 +456,7 @@ export class ExecutionEngine {
 
             let headless = true;
             try {
-              const settingsRes = await fetch('http://127.0.0.1:8000/api/v1/settings');
+              const settingsRes = await fetch(`${backendUrl()}/api/v1/settings`);
               if (settingsRes.ok) {
                 const settings = await settingsRes.json();
                 if (settings && settings.playwright && typeof settings.playwright.headless === 'boolean') {
@@ -755,7 +756,7 @@ export class ExecutionEngine {
           let password = '';
           if (projectId) {
             try {
-              const credsRes = await fetch(`http://127.0.0.1:8000/api/v1/projects/${projectId}/credentials`, {
+              const credsRes = await fetch(`${backendUrl()}/api/v1/projects/${projectId}/credentials`, {
                 headers: workspaceSecretHeaders(),
               });
               if (credsRes.ok) {
@@ -974,7 +975,7 @@ export class ExecutionEngine {
           } else {
             // retry or re_login
             if (action === 're_login') {
-              const storageStatePath = path.join(process.cwd(), 'public', 'artifacts', projectId || 'default', 'storage_state.json');
+              const storageStatePath = sessionPath(projectId);
               await fs.unlink(storageStatePath).catch(() => {});
             }
             if (ExecutionEngine.sharedPage) {

@@ -88,6 +88,20 @@ _The parity list for AC-11, plus the checks that are easy to miss. Do each parit
 - [ ] Open a workspace link with `auto_run=1` after cutover → nothing runs → AC-22
 - [ ] Open `http://localhost:8000/#/executions` after cutover → the Executions page of the last project → AC-22
 
+## Run paths from the new folder (AC-2)
+
+_Run each path once for real, with both servers started and a project whose target app is reachable. New files must land under `frontend/`, and nothing new under `backend/playwrightt/`._
+
+- [ ] Workspace run: open a test case in the workspace and press **Execute Script** → it finishes, and its evidence is in `frontend/public/artifacts/<execution id>/` → AC-2
+- [ ] Single run: press **Run with self healing** on a test case whose locator is broken → it runs, tries to heal, and reruns, and its files are in `frontend/artifacts/<test case id>/` → AC-2
+- [ ] Backend batch: select two test cases and press **Run Selected on Backend** → both finish, and the batch report opens → AC-2
+- [ ] Live verified script generation: generate a script for an approved test case → the job ends with a script checked against the live app → AC-2
+- [ ] Script validation: during that generation, the type check runs → no "module not found" error, and no `.spec.ts` file is left in `frontend/artifacts/.validation/` → AC-2
+- [ ] Object harvest: after a workspace run and a single run → the pages they visited are in the object repository, with no `[OBJREPO-HARVEST]` warning in the log → AC-2
+- [ ] Accessibility scan: start a scan from the dashboard → it finishes with a report → AC-2
+- [ ] Visual check: start a check on a page with an approved baseline → it is compared with that baseline, and asks for no new approval → AC-2, AC-3
+- [ ] `git grep -n playwrightt -- ':!docs' ':!backend/database'` → only the `.gitignore` entry for the old folder, and `testdata-implemention-summary.md`, which records history → AC-2
+
 ## Value sourcing
 
 - [ ] The run guard answer comes from FastAPI: remove `Executions.create` from the role, and the next run gets 403 without a new login → AC-7

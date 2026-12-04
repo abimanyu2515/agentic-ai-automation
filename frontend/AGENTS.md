@@ -17,8 +17,12 @@ This workspace is a Next.js application and a local Playwright test runner used 
 | `frontend/lib/playwright/object-harvest-session.ts` | Harvest timing during a run: settle rule, once per path, deadline, redaction |
 | `frontend/lib/playwright/a11y-scan-session.ts` / `a11y-standalone-scan.ts` | Accessibility scans after a run, and standalone scans (spec 0011) |
 | `frontend/lib/playwright/visual-capture.ts` / `visual-standalone-scan.ts` | Visual regression screenshots after a run, and standalone checks (spec 0013) |
-| `frontend/lib/server/backend.ts` | Webhook secret header for calls to FastAPI. Server side only: never import it from a client component |
-| `frontend/proxy.ts` | Refuses requests for any host but localhost, and writes from other websites. The workspace has no login, so do not add a matcher or drop `--hostname 127.0.0.1` from the scripts |
+| `frontend/lib/server/backend.ts` | `backendUrl()` and the webhook secret header for calls to FastAPI. Server side only: never import it from a client component |
+| `frontend/lib/server/run-guard.ts` | The only place that decides who may touch a run. Every route under `app/api/` uses it, and `tests/run-guard.test.ts` fails when one does not |
+| `frontend/lib/api/client.ts` | Every request of the browser, with one shared login refresh. Typed functions per area sit beside it |
+| `frontend/lib/api/stream.ts` | The live events of a run, with its own reconnect. A page holds at most one run stream |
+| `frontend/lib/routes.ts` | Every address of the app, and the safe `?next=` check |
+| `frontend/proxy.ts` | Refuses requests for any host but localhost, writes from other websites, and static evidence addresses. Sends pages without a login to `/login`. Do not add a matcher or drop `--hostname 127.0.0.1` from the scripts |
 | `frontend/lib/playwright/artifact-path.ts` | Safe paths under `public/artifacts/`. Every route that builds an artifact path from a request uses `artifactPath` |
 | `backend/services/playwright_runner.py` | Python side that creates and invokes generated Playwright tests |
 
@@ -33,6 +37,10 @@ pnpm dev
 
 # Build the workspace
 pnpm build
+
+# Unit tests (tests/*.test.ts), then browser tests (e2e/*.spec.ts)
+pnpm test
+pnpm test:e2e
 ```
 
 ## Conventions
@@ -46,7 +54,10 @@ pnpm build
 
 ## Gotchas
 
-* `next.config.mjs` currently allows TypeScript build errors. Do not treat a successful Next build as a complete type safety check.
+* The build fails on TypeScript errors. `BACKEND_URL` is fixed in the `/api/v1` rewrite when the app is built, so build again after changing it.
+* The execution queue and the stream subscribers live on `globalThis`, so a code reload in `next dev` keeps them. After you change their classes, restart `next dev`, or the old instance stays in use.
+* Next.js treats `127.0.0.1` and `localhost` as one host and cuts a redirect between them down to its path. `proxy.ts` uses a `Refresh` header for that move.
+* The browser test config is `playwright.e2e.config.ts`. A file named `playwright.config.ts` here would be picked up by generated runs.
 * The workspace uses a `pnpm-lock.yaml`. Prefer pnpm for dependency operations.
 * Generated artifacts under `public/artifacts/` can be large and should not be edited as source files.
 * `lib/object-harvest.js` must stay one plain function expression with no `import`, `export`, or globals, because Python reads its text and embeds it. Never fork a second copy of its element rules.

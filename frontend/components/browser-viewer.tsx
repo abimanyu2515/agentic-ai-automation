@@ -3,23 +3,25 @@
 import { useState, useEffect, useRef } from 'react';
 import { Play, Pause, RotateCcw, FastForward, SkipBack } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { getRunScreenshots } from '@/lib/api/workspace';
 
 interface BrowserViewerProps {
   executionId: string;
   isRunning: boolean;
   isPaused: boolean;
+  /** The newest screenshot of a live run. The page holds the only stream. */
+  liveScreenshot: string | null;
   onPause?: () => void;
   onResume?: () => void;
-  onRestart?: () => void;
 }
 
 export function BrowserViewer({
   executionId,
   isRunning,
   isPaused,
+  liveScreenshot,
   onPause,
   onResume,
-  onRestart,
 }: BrowserViewerProps) {
   const [currentScreenshot, setCurrentScreenshot] = useState<string | null>(null);
   const [screenshots, setScreenshots] = useState<string[]>([]);
@@ -32,15 +34,13 @@ export function BrowserViewer({
   // 1. Fetch screenshots once on load or status change
   const fetchAllScreenshots = async () => {
     try {
-      const response = await fetch(`/api/artifacts/${executionId}`);
-      if (!response.ok) return;
-      const data = await response.json();
-      if (data.allScreenshots && data.allScreenshots.length > 0) {
-        setScreenshots(data.allScreenshots);
+      const { allScreenshots: shots = [] } = await getRunScreenshots(executionId);
+      if (shots.length > 0) {
+        setScreenshots(shots);
         // During execution, follow the stream, otherwise don't reset index unless at 0
         if (!isRunning) {
-          setCurrentIndex(prev => Math.min(prev, data.allScreenshots.length - 1));
-          setCurrentScreenshot(data.allScreenshots[Math.min(currentIndex, data.allScreenshots.length - 1)]);
+          setCurrentIndex(prev => Math.min(prev, shots.length - 1));
+          setCurrentScreenshot(shots[Math.min(currentIndex, shots.length - 1)]);
         }
       }
     } catch (error) {
@@ -52,37 +52,12 @@ export function BrowserViewer({
     fetchAllScreenshots();
   }, [executionId, isRunning]);
 
-  // 2. Real-time simulation stream via SSE during execution
+  // 2. Follow the run while it is live
   useEffect(() => {
-    if (!isRunning) return;
-
-    const eventSource = new EventSource(`/api/stream?id=${executionId}`);
-
-    eventSource.addEventListener('message', (event) => {
-      try {
-        const message = JSON.parse(event.data);
-        if (message.type === 'screenshot' && message.data && message.data.url) {
-          const url = message.data.url;
-          setScreenshots((prev) => {
-            const next = [...prev, url];
-            setCurrentIndex(next.length - 1);
-            setCurrentScreenshot(url);
-            return next;
-          });
-        }
-      } catch (err) {
-        console.error('[Browser Viewer] SSE parse error:', err);
-      }
-    });
-
-    eventSource.addEventListener('error', () => {
-      eventSource.close();
-    });
-
-    return () => {
-      eventSource.close();
-    };
-  }, [executionId, isRunning]);
+    if (!isRunning || !liveScreenshot) return;
+    setCurrentScreenshot(liveScreenshot);
+    setScreenshots((shots) => [...shots, liveScreenshot]);
+  }, [isRunning, liveScreenshot]);
 
   // 3. Playback simulation runner (Replay Mode)
   useEffect(() => {

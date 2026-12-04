@@ -253,6 +253,11 @@ class ProjectRepository(ABC):
         pass
 
     @abstractmethod
+    def get_execution_project_id(self, execution_id: UUID) -> UUID | None:
+        """The project that owns a saved run, or None (spec 0014, AC-7)."""
+        pass
+
+    @abstractmethod
     def get_execution_results_for_batch(self, project_id: UUID, batch_id: UUID) -> list[ExecutionResult]:
         """Spec 0012: the runs of one batch in this project, oldest first."""
         pass
@@ -1131,6 +1136,11 @@ class JSONProjectRepository(ProjectRepository):
             cleaned.pop("project_id", None)
             return ExecutionResult.model_validate(cleaned)
         return None
+
+    def get_execution_project_id(self, execution_id: UUID) -> UUID | None:
+        saved = self._read_raw().get("execution_results", {}).get(str(execution_id))
+        project_id = saved.get("project_id") if saved else None
+        return UUID(project_id) if project_id else None
 
     def get_execution_results_for_batch(self, project_id: UUID, batch_id: UUID) -> list[ExecutionResult]:
         p_id_str, b_id_str = str(project_id), str(batch_id)

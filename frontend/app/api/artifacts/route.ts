@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { executionQueue } from '@/lib/playwright/execution-queue';
 import * as fs from 'fs/promises';
 import { artifactPath } from '@/lib/playwright/artifact-path';
+import { guardExecution } from '@/lib/server/run-guard';
 
 export async function GET(request: NextRequest) {
   try {
@@ -11,6 +12,9 @@ export async function GET(request: NextRequest) {
     if (!executionId) {
       return NextResponse.json({ error: 'Missing execution ID' }, { status: 400 });
     }
+
+    const guard = await guardExecution(request, 'view', executionId);
+    if (!guard.ok) return guard.response;
 
     const execution = executionQueue.getExecution(executionId);
     if (!execution) {

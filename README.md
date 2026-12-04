@@ -135,7 +135,11 @@ cp frontend/.env.example frontend/.env.local
 pnpm --dir frontend dev
 ```
 
-The workspace is available at `http://localhost:3000` by default. The UI reports when this server is unavailable. Without a matching `WORKSPACE_WEBHOOK_SECRET` in both `.env` and `frontend/.env.local`, run results are not saved and project credentials are not read (the backend answers `401`, or `503` when the backend value is empty). The workspace has no login and runs any script sent to it, so it listens on `127.0.0.1` only and answers only requests for `localhost` or `127.0.0.1`. Opening it from another machine does not work.
+The workspace is available at `http://localhost:3000` by default. The UI reports when this server is unavailable. Without a matching `WORKSPACE_WEBHOOK_SECRET` in both `.env` and `frontend/.env.local`, run results are not saved and project credentials are not read (the backend answers `401`, or `503` when the backend value is empty). The workspace uses the same login as the main app, through cookies. Starting a run needs `Executions.create` and access to the project. It runs the scripts it is given, so it listens on `127.0.0.1` only and answers only requests for `localhost` or `127.0.0.1`. Opening it from another machine does not work.
+
+Open the main app on `http://localhost:8000`, not `127.0.0.1`, so both apps share the login cookie. The old app keeps its own login per tab, so sign out of both apps before you switch users.
+
+`BACKEND_URL` in `frontend/.env.local` changes where the workspace finds FastAPI (default `http://127.0.0.1:8000`). Its value is fixed when you run `pnpm --dir frontend build`, so build again after you change it.
 
 ### Quick Start
 

@@ -1,16 +1,17 @@
-import { test, expect } from '@playwright/test';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { GET as getReport } from '../../frontend/app/api/artifacts/[executionId]/report/route';
-import { GET as getScreenshot } from '../../frontend/app/api/artifacts/[executionId]/screenshot/[filename]/route';
-import { GET as getScreenshots } from '../../frontend/app/api/artifacts/[executionId]/screenshots/[filename]/route';
-import { GET as getTrace } from '../../frontend/app/api/artifacts/[executionId]/trace/route';
-import { GET as getVideo } from '../../frontend/app/api/artifacts/[executionId]/video/route';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { GET as getReport } from '../app/api/artifacts/[executionId]/report/route';
+import { GET as getScreenshot } from '../app/api/artifacts/[executionId]/screenshot/[filename]/route';
+import { GET as getScreenshots } from '../app/api/artifacts/[executionId]/screenshots/[filename]/route';
+import { GET as getTrace } from '../app/api/artifacts/[executionId]/trace/route';
+import { GET as getVideo } from '../app/api/artifacts/[executionId]/video/route';
 
-// The workspace artifact routes must only serve files from the execution's own
-// folder. Calls the handlers directly, so no server or backend is needed:
-//   npx playwright test e2e/workspace-artifact-routes.spec.ts --project=chromium
+// The artifact routes must only serve files from the execution's own folder.
+// The caller check has its own tests, in run-guard.test.ts.
+vi.mock('@/lib/server/run-guard', () => ({ guardExecution: async () => ({ ok: true, projectId: 'p' }) }));
+
 const ID = '11111111-1111-4111-8111-111111111111';
 const SECRET = 'API_KEY=secret';
 const originalCwd = process.cwd();
@@ -26,7 +27,7 @@ function write(relative: string, content: string) {
 const call = (handler: any, params: Record<string, string>): Promise<Response> =>
   handler(new Request('http://localhost/'), { params: Promise.resolve(params) });
 
-test.beforeEach(() => {
+beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-routes-'));
   write('secret.env', SECRET);
   write('outside/report.html', SECRET);
@@ -39,7 +40,7 @@ test.beforeEach(() => {
   process.chdir(root);
 });
 
-test.afterEach(() => {
+afterEach(() => {
   process.chdir(originalCwd);
   fs.rmSync(root, { recursive: true, force: true });
 });

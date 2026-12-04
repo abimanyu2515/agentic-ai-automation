@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import * as fs from 'fs';
 import * as path from 'path';
+import { artifactPath } from './artifact-path';
 import type { HarvestSnapshot } from './object-harvest-session';
 
 export type ExecutionStatus = 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'stopped';
@@ -53,6 +54,8 @@ class ExecutionQueueManager {
   private queue: string[] = [];
   private currentExecutionId: string | null = null;
   private maxConcurrent: number = 1;
+  private restored = false;
+  private lastTurn: Promise<void> = Promise.resolve();
   private pausedExecutions: Set<string> = new Set();
   // Object repository harvest per execution (spec 0004). Kept in memory, not
   // in metadata.json, because snapshots can be large.
@@ -116,31 +119,30 @@ class ExecutionQueueManager {
     }
   }
 
-  private loadFromDisk(executionId: string): Execution | undefined {
+  // The runs an earlier process left in active_executions.json. Read once: after
+  // that this process writes the file, so memory is never older than the disk.
+  private restoreActive(): void {
+    if (this.restored) return;
+    this.restored = true;
     try {
-      const activePath = ExecutionQueueManager.ACTIVE_FILE;
-      if (fs.existsSync(activePath)) {
-        const content = fs.readFileSync(activePath, 'utf8');
-        const active = JSON.parse(content);
-        if (active[executionId]) {
-          this.executions.set(executionId, active[executionId]);
-          return active[executionId];
-        }
-      }
-    } catch {}
-
-    try {
-      const filePath = path.join(process.cwd(), 'public', 'artifacts', executionId, 'metadata.json');
-      if (fs.existsSync(filePath)) {
-        const content = fs.readFileSync(filePath, 'utf8');
-        const execution = JSON.parse(content);
-        this.executions.set(executionId, execution);
-        return execution;
+      if (!fs.existsSync(ExecutionQueueManager.ACTIVE_FILE)) return;
+      const active: Record<string, Execution> = JSON.parse(fs.readFileSync(ExecutionQueueManager.ACTIVE_FILE, 'utf8'));
+      for (const [id, execution] of Object.entries(active)) {
+        if (!this.executions.has(id)) this.executions.set(id, execution);
       }
     } catch (err) {
-      // ignore
+      console.error('[ExecutionQueueManager] Failed to read active executions from disk:', err);
     }
-    return undefined;
+  }
+
+  private loadFromDisk(executionId: string): Execution | undefined {
+    try {
+      const execution = JSON.parse(fs.readFileSync(artifactPath(executionId, 'metadata.json'), 'utf8'));
+      this.executions.set(executionId, execution);
+      return execution;
+    } catch {
+      return undefined; // no evidence folder, or not a run of this workspace
+    }
   }
 
   createExecution(script: string, metadata?: Partial<ExecutionMetadata>): string {
@@ -184,28 +186,12 @@ class ExecutionQueueManager {
   }
 
   getExecution(executionId: string): Execution | undefined {
-    let exec = this.executions.get(executionId);
-    if (!exec) {
-      exec = this.loadFromDisk(executionId);
-    }
-    return exec;
+    this.restoreActive();
+    return this.executions.get(executionId) ?? this.loadFromDisk(executionId);
   }
 
   getAllExecutions(): Execution[] {
-    try {
-      const activePath = ExecutionQueueManager.ACTIVE_FILE;
-      if (fs.existsSync(activePath)) {
-        try {
-          const content = fs.readFileSync(activePath, 'utf8');
-          const active = JSON.parse(content);
-          Object.keys(active).forEach(key => {
-            this.executions.set(key, active[key]);
-          });
-        } catch {}
-      }
-    } catch (err) {
-      console.error('[ExecutionQueueManager] Failed to read active executions from disk:', err);
-    }
+    this.restoreActive();
     return Array.from(this.executions.values());
   }
 
@@ -244,6 +230,7 @@ class ExecutionQueueManager {
     execution.metadata.status = status;
 
     if (status === 'completed' || status === 'failed' || status === 'stopped') {
+      this.queue = this.queue.filter((id) => id !== executionId);
       execution.metadata.finished = new Date().toISOString();
       const started = new Date(execution.metadata.started).getTime();
       const finished = new Date(execution.metadata.finished).getTime();
@@ -330,6 +317,23 @@ class ExecutionQueueManager {
     this.setStatus(executionId, 'failed');
   }
 
+  /**
+   * Run when every earlier run has ended. The engine shares one browser page, so
+   * a second run at the same time would close the page of the first.
+   */
+  runInTurn(executionId: string, run: () => Promise<void>): Promise<void> {
+    const turn = this.lastTurn.then(async () => {
+      if (this.executions.get(executionId)?.metadata.status !== 'queued') return; // stopped while it waited
+      try {
+        await run();
+      } finally {
+        if (this.currentExecutionId === executionId) this.currentExecutionId = null;
+      }
+    });
+    this.lastTurn = turn.catch(() => {});
+    return turn;
+  }
+
   startNextExecution(): string | null {
     if (this.currentExecutionId) return null;
     if (this.queue.length === 0) return null;
@@ -371,5 +375,7 @@ class ExecutionQueueManager {
   }
 }
 
-// Global singleton instance
-export const executionQueue = new ExecutionQueueManager();
+// One queue per process. Kept on globalThis, because each route bundle and each
+// reload in `next dev` evaluates this module again (spec 0014).
+const shared = globalThis as typeof globalThis & { __executionQueue?: ExecutionQueueManager };
+export const executionQueue = (shared.__executionQueue ??= new ExecutionQueueManager());

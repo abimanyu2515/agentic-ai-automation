@@ -1097,6 +1097,28 @@ def get_me(user: UserDB = Depends(get_current_user), db: Session = Depends(get_d
     }
 
 
+@app.get("/api/v1/auth/authorize")
+def authorize(
+    request: Request,
+    module: str,
+    action: str,
+    project_id: UUID | None = None,
+    execution_id: UUID | None = None,
+    user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """May this user do `action` on the project, or on the project of a run?
+    The Next.js app asks here before it touches a run (spec 0014, AC-7)."""
+    if (project_id is None) == (execution_id is None):
+        raise HTTPException(status_code=422, detail="Send exactly one of project_id or execution_id")
+    if execution_id is not None:
+        project_id = project_service.repo.get_execution_project_id(execution_id)
+        if project_id is None:
+            raise HTTPException(status_code=404, detail="Execution not found")
+    authorize_project(user, db, project_id, module, action, request)
+    return {"project_id": str(project_id)}
+
+
 # ==========================================================
 # External Tools Integration
 # ==========================================================

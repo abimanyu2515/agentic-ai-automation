@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test';
-import { assertionKey, createEngineExpect, stripAnsi } from '../../frontend/lib/playwright/engine-expect';
+import { assertionKey, createEngineExpect, stripAnsi } from '../lib/playwright/engine-expect';
 
 // The workspace engine's `expect` must give Playwright's verdicts. No backend needed:
-//   npx playwright test e2e/engine-expect.spec.ts --project=chromium
+//   pnpm test:e2e engine-expect.spec.ts
 const engineExpect = createEngineExpect(expect);
 const FAST = { timeout: 500 };
 

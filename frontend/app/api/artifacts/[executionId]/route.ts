@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { executionQueue } from '@/lib/playwright/execution-queue';
 import * as fs from 'fs/promises';
 import { artifactPath } from '@/lib/playwright/artifact-path';
+import { guardExecution } from '@/lib/server/run-guard';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,10 +10,10 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ executionId: string }> }
 ) {
-  console.log("--- GET ARTIFACTS DYNAMIC ROUTE HIT ---");
   try {
     const { executionId } = await params;
-    console.log("GET ARTIFACTS executionId:", executionId);
+    const guard = await guardExecution(request, 'view', executionId);
+    if (!guard.ok) return guard.response;
 
     // First try to get from execution queue
     const execution = executionQueue.getExecution(executionId);

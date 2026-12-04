@@ -18,3 +18,15 @@ export function artifactPath(executionId: string, ...parts: string[]): string {
   }
   return path.join(process.cwd(), 'public', 'artifacts', ...names);
 }
+
+/**
+ * The saved browser session of a project's tested app. It holds live login
+ * cookies, so it is never stored under `public/` (spec 0014, AC-8).
+ */
+export function sessionPath(projectId: string | undefined): string {
+  const name = projectId || 'default';
+  if (!isPlainName(name)) {
+    throw new Error('Invalid project ID');
+  }
+  return path.join(process.cwd(), 'artifacts', 'sessions', `${name}.json`);
+}
