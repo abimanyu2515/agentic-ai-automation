@@ -1,6 +1,6 @@
 // Accessibility section of the execution details screen (spec 0011, AC-12).
 // Shows the run's release gate, counts by impact, and the findings grouped as
-// violations and as needs human review. Every control is a native element
+// violations and as items to check manually. Every control is a native element
 // (details and summary, buttons, links), so it works by keyboard.
 import { API } from './api.js?v=35';
 import { escapeHTML, showToast } from './components.js?v=13';
@@ -35,9 +35,20 @@ const PAGE_ERROR = {
   axe_error: 'the scanner failed on this page',
 };
 
+// Short forms for the coverage line next to the gate.
+const SKIP_REASON = {
+  budget: 'page or time limit reached',
+  csp_blocked: 'page blocks the scanner',
+  requires_login: 'needs login',
+  navigation_failed: 'could not be opened',
+  axe_error: 'scanner failed',
+};
+
 const IMPACTS = ['critical', 'serious', 'moderate', 'minor'];
 
 const DISCLAIMER = 'An automated scan does not certify WCAG conformance.';
+
+const MANUAL_NOTE = 'The scanner could not decide on these, so a person should look at them. They do not affect the gate, and there is nothing to approve here.';
 
 function gateBadge(status) {
   const cls = GATE_BADGE[status] || 'badge-pending';
@@ -46,7 +57,7 @@ function gateBadge(status) {
 
 function countsHtml(counts) {
   const items = [...IMPACTS, 'needs_review'].map((key) => {
-    const label = key === 'needs_review' ? 'Needs review' : key[0].toUpperCase() + key.slice(1);
+    const label = key === 'needs_review' ? 'Check manually' : key[0].toUpperCase() + key.slice(1);
     return `<li class="a11y-count a11y-impact-${esc(key)}"><span class="a11y-count-value">${esc((counts || {})[key] || 0)}</span> ${esc(label)}</li>`;
   });
   return `<ul class="a11y-counts" aria-label="Findings by impact">${items.join('')}</ul>`;
@@ -57,6 +68,7 @@ function findingHtml(finding) {
     ? finding.wcag_criteria.map((c) => `WCAG ${esc(c)}`).join(', ')
     : 'No WCAG criterion (best practice)';
   const impact = finding.kind === 'needs_review' ? 'needs review' : (finding.impact || 'unknown');
+  const impactLabel = finding.kind === 'needs_review' ? 'check manually' : impact;
   const pages = (finding.pages || []).map((url) => `<li><code>${esc(url)}</code></li>`).join('');
   const more = finding.occurrences > (finding.pages || []).length
     ? `<div class="a11y-muted">Seen ${esc(finding.occurrences)} times in this run.</div>` : '';
@@ -69,7 +81,7 @@ function findingHtml(finding) {
     <details class="a11y-finding">
       <summary>
         <span class="a11y-rule"><code>${esc(finding.rule_id)}</code></span>
-        <span class="a11y-impact a11y-impact-${esc(impact.replace(' ', '_'))}">${esc(impact)}</span>
+        <span class="a11y-impact a11y-impact-${esc(impact.replace(' ', '_'))}">${esc(impactLabel)}</span>
         <span class="a11y-help">${esc(finding.help)}</span>
       </summary>
       <div class="a11y-finding-body">
@@ -86,9 +98,35 @@ function findingHtml(finding) {
     </details>`;
 }
 
-function groupHtml(title, findings, empty) {
+function groupHtml(title, findings, empty, note = '') {
   const body = findings.length ? findings.map(findingHtml).join('') : `<p class="a11y-muted">${esc(empty)}</p>`;
-  return `<section class="a11y-group"><h3>${esc(title)} (${findings.length})</h3>${body}</section>`;
+  return `<section class="a11y-group"><h3>${esc(title)} (${findings.length})</h3>${note && findings.length ? `<p class="a11y-muted">${esc(note)}</p>` : ''}${body}</section>`;
+}
+
+// "1 of 2 pages scanned. 1 skipped: needs login", or '' when nothing was
+// skipped, so a partial scan never reads as a clean pass.
+function coverageText(pages) {
+  const all = pages || [];
+  const skipped = all.filter((page) => page.error);
+  if (!skipped.length) return '';
+  const reasons = new Map();
+  skipped.forEach((page) => {
+    const reason = SKIP_REASON[page.error] || page.error;
+    reasons.set(reason, (reasons.get(reason) || 0) + 1);
+  });
+  const why = reasons.size === 1
+    ? [...reasons.keys()][0]
+    : [...reasons].map(([reason, count]) => `${reason} (${count})`).join(', ');
+  return `${all.length - skipped.length} of ${all.length} page${all.length === 1 ? '' : 's'} scanned. ${skipped.length} skipped: ${why}`;
+}
+
+function coverageHtml(report) {
+  const text = coverageText(report.pages);
+  if (!text) return '';
+  const hint = report.source === 'scan' && report.login_status === 'not_requested'
+    && report.pages.some((page) => page.error === 'requires_login')
+    ? ' To scan pages that need login, tick "Include pages behind login" when you start a scan.' : '';
+  return `<p class="a11y-coverage"><span aria-hidden="true">⚠</span> <strong>${esc(text)}.</strong>${esc(hint)}</p>`;
 }
 
 function pagesHtml(pages) {
@@ -130,10 +168,11 @@ export function accessibilityHtml(report, { headingId = 'a11y-heading', title = 
     ? `<p class="a11y-muted">Login: ${esc(report.login_status)}${report.error === 'login_failed' ? `. ${esc(SCAN_ERROR.login_failed)}` : ''}</p>` : '';
   return `
     ${header}
+    ${coverageHtml(report)}
     ${loginNote}
     ${countsHtml(report.counts)}
     ${groupHtml('Violations', violations, 'No violations found on the scanned pages.')}
-    ${groupHtml('Needs human review', review, 'Nothing needs a manual check.')}
+    ${groupHtml('Check manually', review, 'Nothing needs a manual check.', MANUAL_NOTE)}
     <details class="a11y-finding"><summary>Scanned pages (${(report.pages || []).length})</summary><div class="a11y-finding-body">${pagesHtml(report.pages)}</div></details>
     <p class="a11y-disclaimer">${esc(DISCLAIMER)}</p>`;
 }
@@ -204,7 +243,7 @@ function statusText(report) {
 
 function countsSummary(counts) {
   const c = counts || {};
-  return `${c.critical || 0} critical, ${c.serious || 0} serious, ${c.moderate || 0} moderate, ${c.minor || 0} minor, ${c.needs_review || 0} need review`;
+  return `${c.critical || 0} critical, ${c.serious || 0} serious, ${c.moderate || 0} moderate, ${c.minor || 0} minor, ${c.needs_review || 0} to check manually`;
 }
 
 export class AccessibilityScansPanel {
@@ -292,7 +331,7 @@ export class AccessibilityScansPanel {
             <td>${esc(formatDate(r.created_at))}</td>
             <td>${active ? `<span class="badge badge-pending">${esc(statusText(r))}</span>` : gateBadge(r.gate_status)}</td>
             <td>${active ? '' : esc(statusText(r))}</td>
-            <td>${active ? '' : `${esc(pages)} page${pages === 1 ? '' : 's'}`}</td>
+            <td>${active ? '' : esc(coverageText(r.pages) || `${pages} page${pages === 1 ? '' : 's'}`)}</td>
             <td>${active ? '' : esc(countsSummary(r.counts))}</td>
             <td>${active ? '' : `<button type="button" class="btn btn-secondary" data-a11y-report="${esc(r.id)}">View<span class="sr-only"> scan from ${esc(formatDate(r.created_at))}</span></button>`}</td>
           </tr>`;
