@@ -28,13 +28,13 @@ The login form must be on the target URL itself. Multi step logins and single si
 
 The **Accessibility** section of execution details, and each standalone scan report, shows:
 
-* The gate badge and the gate mode used.
-* Counts by impact (critical, serious, moderate, minor, needs review).
-* **Violations** and **Needs human review**, each with the rule, WCAG criteria, pages, element, the AI explanation, the fix (or what a person must check), the element screenshot for critical and serious problems, and a link to its bug report.
+* The gate badge and the gate mode used. When pages were skipped, a line under it says how many were scanned and why the rest were not, for example "1 of 2 pages scanned. 1 skipped: needs login".
+* Counts by impact (critical, serious, moderate, minor, check manually).
+* **Violations** and **Check manually** (items the scanner could not decide on; they never affect the gate and need no approval), each with the rule, WCAG criteria, pages, element, the AI explanation, the fix (or what a person must check), the element screenshot for critical and serious problems, and a link to its bug report.
 * The scanned pages, with the reason any page was skipped.
 * A "not scanned" state with its reason when the run was not scanned.
 
-HTML and PDF reports carry the same section, and JUnit files add a `testsuite name="accessibility"`.
+HTML and PDF reports carry the same section, including the skipped pages line, and JUnit files add a `testsuite name="accessibility"`.
 
 ## Project settings
 

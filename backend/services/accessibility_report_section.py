@@ -22,6 +22,7 @@ from __future__ import annotations
 import html
 import logging
 import xml.etree.ElementTree as ET
+from collections import Counter
 from uuid import UUID
 
 from backend.models.accessibility import AccessibilityReport, FindingKind, GateStatus
@@ -40,6 +41,18 @@ _PDF_GATE_COLORS = {
     "PASS": (0.06, 0.6, 0.4), "WARN": (0.75, 0.45, 0.02),
     "BLOCKED": (0.8, 0.15, 0.15), "NOT_SCANNED": (0.4, 0.45, 0.5),
 }
+# Same wording as SKIP_REASON and MANUAL_NOTE in frontend/js/accessibility.js.
+_SKIP_REASONS = {
+    "budget": "page or time limit reached",
+    "csp_blocked": "page blocks the scanner",
+    "requires_login": "needs login",
+    "navigation_failed": "could not be opened",
+    "axe_error": "scanner failed",
+}
+MANUAL_NOTE = (
+    "Check manually: the scanner could not decide on these, so a person should look at them. "
+    "They do not affect the gate."
+)
 # Rows in the findings table; the full list is in the app.
 MAX_TABLE_ROWS = 50
 
@@ -57,6 +70,18 @@ def get_accessibility_report_by_execution(project_id: UUID, execution_id: UUID, 
         return None
 
 
+def coverage_text(pages) -> str:
+    """"1 of 2 pages scanned. 1 skipped: needs login.", or "" when nothing was
+    skipped, so a partial scan never reads as a clean pass."""
+    skipped = [page for page in pages if page.error]
+    if not skipped:
+        return ""
+    reasons = Counter(_SKIP_REASONS.get(page.error, page.error) for page in skipped)
+    why = next(iter(reasons)) if len(reasons) == 1 else ", ".join(f"{r} ({n})" for r, n in reasons.items())
+    total = len(pages)
+    return f"{total - len(skipped)} of {total} page{'' if total == 1 else 's'} scanned. {len(skipped)} skipped: {why}."
+
+
 def accessibility_template_context(report: AccessibilityReport | None) -> dict:
     """Plain data for templates and the other renderers. A missing report is
     NOT_SCANNED with reason `no_report`."""
@@ -64,21 +89,22 @@ def accessibility_template_context(report: AccessibilityReport | None) -> dict:
         return {
             "gate_status": GateStatus.NOT_SCANNED.value, "gate_reason": "no_report", "gate_mode": None,
             "scanned": False, "not_scanned_text": _NOT_SCANNED_TEXT["no_report"], "counts": {},
-            "findings": [], "more_findings": 0, "pages": 0, "disclaimer": DISCLAIMER,
+            "findings": [], "more_findings": 0, "pages": 0, "coverage": "", "manual_note": "", "disclaimer": DISCLAIMER,
             "gate_color": _GATE_COLORS["NOT_SCANNED"],
         }
     status = report.gate_status.value
     scanned = report.gate_status != GateStatus.NOT_SCANNED
     rows = [
         {
-            "kind": "Needs review" if f.kind == FindingKind.NEEDS_REVIEW else "Violation",
+            "kind": "Check manually" if f.kind == FindingKind.NEEDS_REVIEW else "Violation",
             "rule_id": f.rule_id,
-            "impact": "needs review" if f.kind == FindingKind.NEEDS_REVIEW else (f.impact or "unknown"),
+            "impact": "check manually" if f.kind == FindingKind.NEEDS_REVIEW else (f.impact or "unknown"),
             "wcag": ", ".join(f.wcag_criteria) or "best practice",
             "selector": f.selector,
             "pages": len(f.pages),
             "explanation": f.ai_explanation or f.help,
             "fix": f.ai_fix,
+            "fix_label": "What to check" if f.kind == FindingKind.NEEDS_REVIEW else "Fix",
         }
         for f in report.findings
     ]
@@ -91,7 +117,9 @@ def accessibility_template_context(report: AccessibilityReport | None) -> dict:
         "counts": {key: int(report.counts.get(key, 0)) for key in (*IMPACTS, "needs_review")},
         "findings": rows[:MAX_TABLE_ROWS],
         "more_findings": max(0, len(rows) - MAX_TABLE_ROWS),
-        "pages": len(report.pages),
+        "pages": sum(1 for page in report.pages if not page.error),
+        "coverage": coverage_text(report.pages),
+        "manual_note": MANUAL_NOTE if report.counts.get("needs_review") else "",
         "disclaimer": DISCLAIMER,
         "gate_color": _GATE_COLORS.get(status, "#94a3b8"),
     }
@@ -116,10 +144,15 @@ def accessibility_html_section(report: AccessibilityReport | None) -> str:
     counts = " · ".join(
         f"{ctx['counts'][key]} {label}" for key, label in (
             ("critical", "critical"), ("serious", "serious"), ("moderate", "moderate"),
-            ("minor", "minor"), ("needs_review", "need review"),
+            ("minor", "minor"), ("needs_review", "to check manually"),
         )
     )
-    body = f"<p style='color:#cbd5e1;'>{e(counts)} on {ctx['pages']} page(s).</p>"
+    body = (
+        f"<p style='color:#fbbf24;font-weight:700;'>&#9888; {e(ctx['coverage'])}</p>" if ctx["coverage"] else ""
+    )
+    body += f"<p style='color:#cbd5e1;'>{e(counts)} on {ctx['pages']} scanned page(s).</p>"
+    if ctx["manual_note"]:
+        body += f"<p style='color:#94a3b8;font-size:0.85rem;'>{e(ctx['manual_note'])}</p>"
     if ctx["findings"]:
         rows = "".join(
             "<tr>"
@@ -128,7 +161,7 @@ def accessibility_html_section(report: AccessibilityReport | None) -> str:
             f"<td style='padding:6px;border-top:1px solid #334155;'>{e(r['wcag'])}</td>"
             f"<td style='padding:6px;border-top:1px solid #334155;word-break:break-all;'><code>{e(r['selector'])}</code></td>"
             f"<td style='padding:6px;border-top:1px solid #334155;'>{e(r['explanation'])}"
-            + (f"<br><span style='color:#94a3b8;'>Fix: {e(r['fix'])}</span>" if r["fix"] else "")
+            + (f"<br><span style='color:#94a3b8;'>{e(r['fix_label'])}: {e(r['fix'])}</span>" if r["fix"] else "")
             + "</td></tr>"
             for r in ctx["findings"]
         )
@@ -167,13 +200,19 @@ def draw_accessibility_pdf(add_page, report: AccessibilityReport | None) -> None
         page.insert_textbox(fitz.Rect(30, y, 565, y + 40), ctx["not_scanned_text"], fontsize=9, fontname="helvetica", color=(0.2, 0.2, 0.2))
         y += 50
     else:
+        if ctx["coverage"]:
+            page.insert_textbox(fitz.Rect(30, y - 10, 565, y + 30), ctx["coverage"], fontsize=9, fontname="helvetica-bold", color=(0.6, 0.35, 0.0))
+            y += 36
         c = ctx["counts"]
         summary = (
             f"{c['critical']} critical, {c['serious']} serious, {c['moderate']} moderate, {c['minor']} minor, "
-            f"{c['needs_review']} need review, on {ctx['pages']} page(s)."
+            f"{c['needs_review']} to check manually, on {ctx['pages']} scanned page(s)."
         )
         page.insert_text(fitz.Point(30, y), summary, fontsize=9, color=(0.2, 0.2, 0.2), fontname="helvetica")
         y += 20
+        if ctx["manual_note"]:
+            page.insert_textbox(fitz.Rect(30, y - 10, 565, y + 14), ctx["manual_note"], fontsize=8, fontname="helvetica", color=(0.4, 0.4, 0.4))
+            y += 20
         if not ctx["findings"]:
             page.insert_text(fitz.Point(30, y), "No accessibility findings on the scanned pages.", fontsize=9, color=(0.2, 0.2, 0.2), fontname="helvetica")
             y += 20
@@ -189,7 +228,7 @@ def draw_accessibility_pdf(add_page, report: AccessibilityReport | None) -> None
             )
             text = f"Element: {row['selector']}\n{row['explanation']}"
             if row["fix"]:
-                text += f"\nFix: {row['fix']}"
+                text += f"\n{row['fix_label']}: {row['fix']}"
             page.insert_textbox(fitz.Rect(36, y + 19, 559, y + 58), text[:600], fontsize=7.5, fontname="helvetica", color=(0.15, 0.15, 0.15))
             y += 64
         if ctx["more_findings"]:

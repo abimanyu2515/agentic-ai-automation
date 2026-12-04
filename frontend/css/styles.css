@@ -3513,6 +3513,15 @@ body.light-theme {
   gap: 8px;
 }
 
+.a11y-coverage {
+  margin: 8px 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-warning);
+  border-radius: var(--border-radius-md);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+}
+
 .a11y-muted {
   color: var(--text-secondary);
   font-size: 0.85rem;

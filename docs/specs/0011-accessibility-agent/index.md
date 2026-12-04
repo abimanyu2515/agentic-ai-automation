@@ -62,9 +62,9 @@ This spec adds an Accessibility Agent. It checks whether people with disabilitie
   - On success it scans the `requires_login` pages again. On failure it records `login_status=failed` and lists those pages with `error=requires_login`.
   - `include_login` requires the project's `is_safe_test_environment` (409 otherwise). Public page scans work for any project.
 - **AC-12**: The execution details screen shows an Accessibility section with:
-  - the gate badge
+  - the gate badge, with how many pages were scanned and why any were skipped
   - counts by impact
-  - findings grouped as violations and needs human review, each with rule, WCAG criteria, pages, element, AI explanation, fix, and a link to its bug report
+  - findings grouped as violations and check manually (`needs_review`), each with rule, WCAG criteria, pages, element, AI explanation, fix, and a link to its bug report
   - a "not scanned" state with its reason
 
   The project page offers **Run accessibility scan**, with the page checklist and an include login option, plus a list of past scan reports. Every control works by keyboard and has an accessible name.

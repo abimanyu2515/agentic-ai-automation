@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from backend.models.accessibility import (
     AccessibilityFinding,
+    AccessibilityPage,
     AccessibilityReport,
     AccessibilityReportStatus,
     AccessibilitySource,
@@ -776,7 +777,8 @@ def test_template_context_caps_the_findings_table():
 def test_legacy_html_section_shows_gate_counts_findings_and_disclaimer():
     html = accessibility_html_section(_report([_finding("label"), _finding("color-contrast", kind=FindingKind.NEEDS_REVIEW)]))
     assert "<h2>Accessibility</h2>" in html and ">WARN<" in html  # covers: AC-14
-    assert "1 serious" in html and "1 need review" in html
+    assert "1 serious" in html and "1 to check manually" in html
+    assert "What to check: Add a label" in html and "They do not affect the gate." in html
     assert "<code>label</code>" in html and "Fix: Add a label" in html
     assert "<th scope='col'" in html and DISCLAIMER in html
 
@@ -816,6 +818,53 @@ def test_legacy_pdf_page_carries_the_section_and_disclaimer():
     text = "".join(page.get_text() for page in doc)
     assert doc.page_count >= 2  # long finding lists flow onto more pages
     assert "GATE: BLOCKED" in text and "label" in text and DISCLAIMER in text  # covers: AC-14
+
+
+def test_every_report_format_says_which_pages_were_skipped():
+    from jinja2 import Environment, FileSystemLoader
+
+    fitz = pytest.importorskip("fitz")
+    report = _report([_finding("color-contrast", kind=FindingKind.NEEDS_REVIEW)], gate=GateStatus.PASS, pages=[
+        AccessibilityPage(url=f"{TARGET}/"),
+        AccessibilityPage(url=f"{TARGET}/inventory", error="requires_login"),
+    ])
+    env = Environment(loader=FileSystemLoader(str(Path(__file__).parents[1] / "templates")), autoescape=True)
+    doc = fitz.open()
+    draw_accessibility_pdf(lambda title: doc.new_page(), report)
+    outputs = [
+        accessibility_html_section(report),
+        env.get_template("components/accessibility_section.html").render(
+            context=SimpleNamespace(accessibility=accessibility_template_context(report))),
+        "".join(page.get_text() for page in doc),
+    ]
+
+    for text in outputs:
+        assert "1 of 2 pages scanned. 1 skipped: needs login." in text
+        assert "on 1 scanned page(s)" in text and "to check manually" in text
+        assert "They do not affect the gate." in " ".join(text.split())
+        assert "need review" not in text and "needs review" not in text
+
+
+def test_coverage_line_groups_reasons_and_is_empty_for_a_full_scan():
+    def page(error=None):
+        return AccessibilityPage(url=TARGET, error=error)
+
+    assert accessibility_template_context(_report(pages=[page()]))["coverage"] == ""
+    mixed = _report(pages=[page(), page("budget"), page("requires_login"), page("requires_login")])
+    assert accessibility_template_context(mixed)["coverage"] == (
+        "1 of 4 pages scanned. 3 skipped: page or time limit reached (1), needs login (2).")
+
+
+def test_legacy_pdf_keeps_a_coverage_line_that_wraps():
+    # insert_textbox draws nothing at all when the text does not fit its box.
+    fitz = pytest.importorskip("fitz")
+    doc = fitz.open()
+    errors = [None, "budget", "requires_login", "csp_blocked", "navigation_failed", "axe_error"]
+    draw_accessibility_pdf(lambda title: doc.new_page(), _report(
+        gate=GateStatus.PASS, pages=[AccessibilityPage(url=TARGET, error=e) for e in errors]))
+
+    text = " ".join(doc[0].get_text().split())
+    assert "1 of 6 pages scanned. 5 skipped:" in text and "scanner failed (1)." in text
 
 
 def test_legacy_pdf_page_for_a_run_that_was_not_scanned():
