@@ -181,6 +181,7 @@ from backend.dependencies.auth_dependencies import (
     authorize_project, check_permission, get_db, own_permissions, get_current_user, has_permission, install_access_log_filter,
     permitted_actions, require_jira_secret, require_project_access, require_project_permission,
     require_workspace_secret, warn_missing_webhook_secrets, workspace_or_user, workspace_or_project_permission, Caller,
+    ACCESS_COOKIE, REFRESH_COOKIE, clear_login_cookies, refuse_cross_origin_write, set_login_cookie,
 )
 from backend.services.auth_service import REFRESH, hash_password, verify_password, create_access_token, create_refresh_token, decode_token, signing_key
 from backend.services.artifact_manager import find_published_screenshot, find_run_artifact
@@ -336,11 +337,12 @@ async def project_create_validation_handler(request: Request, exc: RequestValida
         )
     return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
-# Enable CORS for development
+# Enable CORS for development. Credentials stay off: with any origin allowed,
+# they would let other sites read the API with the user's login cookie.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -3209,7 +3211,7 @@ class LoginRequest(BaseModel):
     password: str
 
 class RefreshRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str | None = None  # left out when the login cookie is used
 
 class UserCreate(BaseModel):
     email: str
@@ -3564,7 +3566,7 @@ def get_object_repository_scan(
 
 
 @app.post("/api/v1/auth/login")
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     user = db.query(UserDB).filter(UserDB.email == payload.email).first()
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
@@ -3587,6 +3589,9 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     db.commit()
     
     log_audit(db, user.id, None, "LOGIN", "USER", {"email": user.email})
+
+    set_login_cookie(request, response, ACCESS_COOKIE, access_token)
+    set_login_cookie(request, response, REFRESH_COOKIE, refresh_token)
     
     return {
         "access_token": access_token,
@@ -3601,12 +3606,18 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     }
 
 @app.post("/api/v1/auth/refresh")
-def refresh_session(payload: RefreshRequest, db: Session = Depends(get_db)):
+def refresh_session(request: Request, response: Response, payload: RefreshRequest | None = None, db: Session = Depends(get_db)):
+    sent_token = payload.refresh_token if payload else None
+    cookie_token = request.cookies.get(REFRESH_COOKIE)
+    if not sent_token and cookie_token:
+        refuse_cross_origin_write(request)
+    refresh_token = sent_token or cookie_token
+
     # Checked before the lookup, so changing JWT_SECRET_KEY also ends saved sessions.
-    if not decode_token(payload.refresh_token, REFRESH):
+    if not refresh_token or not decode_token(refresh_token, REFRESH):
         raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
 
-    db_token = db.query(RefreshTokenDB).filter(RefreshTokenDB.token == payload.refresh_token).first()
+    db_token = db.query(RefreshTokenDB).filter(RefreshTokenDB.token == refresh_token).first()
     if not db_token or db_token.revoked or db_token.expires_at.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc):
         raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
         
@@ -3615,11 +3626,21 @@ def refresh_session(payload: RefreshRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="User not found or inactive")
         
     access_token = create_access_token(data={"sub": user.email, "role": user.role})
-    return {"access_token": access_token}
+    if refresh_token == cookie_token:  # never mix two users' sessions in one browser
+        set_login_cookie(request, response, ACCESS_COOKIE, access_token)
+    # A cookie client never needs the token itself, so scripts do not get to see it.
+    return {"access_token": access_token} if sent_token else {"status": "success"}
 
 @app.post("/api/v1/auth/logout")
-def logout(payload: RefreshRequest, user: UserDB = Depends(get_current_user), db: Session = Depends(get_db)):
-    db_token = db.query(RefreshTokenDB).filter(RefreshTokenDB.token == payload.refresh_token).first()
+def logout(
+    request: Request, response: Response, payload: RefreshRequest | None = None,
+    user: UserDB = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    cookie_token = request.cookies.get(REFRESH_COOKIE)
+    refresh_token = (payload.refresh_token if payload else None) or cookie_token
+    if refresh_token == cookie_token:
+        clear_login_cookies(response)
+    db_token = db.query(RefreshTokenDB).filter(RefreshTokenDB.token == refresh_token).first()
     if db_token:
         db_token.revoked = True
         db.commit()

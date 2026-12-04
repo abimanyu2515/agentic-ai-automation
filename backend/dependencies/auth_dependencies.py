@@ -4,19 +4,25 @@ import logging
 import os
 import sys
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from fastapi import Depends, Header, HTTPException, Query, Request, status
+from fastapi import Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from backend.database.db import SessionLocal
 from backend.database.db_models import PermissionDB, ProjectUserDB, RoleDB, RolePermissionDB, UserDB
-from backend.services.auth_service import ACCESS, decode_token
+from backend.services.auth_service import ACCESS, REFRESH_TOKEN_EXPIRE_DAYS, decode_token
 
 logger = logging.getLogger(__name__)
 
 security_scheme = HTTPBearer(auto_error=False)
+
+# Login cookies. Scripts cannot read them, and the refresh cookie goes only to the auth routes.
+ACCESS_COOKIE = "agentic_access"
+REFRESH_COOKIE = "agentic_refresh"
+_COOKIE_PATHS = {ACCESS_COOKIE: "/", REFRESH_COOKIE: "/api/v1/auth"}
 
 # Env var names for the webhook secrets (spec 0009, AC-6 to AC-8).
 WORKSPACE_SECRET_VAR = "WORKSPACE_WEBHOOK_SECRET"
@@ -33,12 +39,57 @@ def get_db():
     finally:
         db.close()
 
+def set_login_cookie(request: Request, response: Response, name: str, token: str) -> None:
+    """Both cookies last as long as the refresh token. The access token inside
+    still expires after 15 minutes: the API then answers 401 and the client refreshes."""
+    response.set_cookie(
+        name, token, max_age=REFRESH_TOKEN_EXPIRE_DAYS * 24 * 3600, path=_COOKIE_PATHS[name],
+        httponly=True, samesite="lax", secure=request.url.scheme == "https",
+    )
+
+
+def clear_login_cookies(response: Response) -> None:
+    for name, path in _COOKIE_PATHS.items():
+        response.delete_cookie(name, path=path)
+
+
+def refuse_cross_origin_write(request: Request) -> None:
+    """Browsers attach cookies by themselves, so a write that relies on one must
+    come from our own pages. SameSite=Lax is not enough: it lets through other
+    ports of the same host and sibling subdomains. Sec-Fetch-Site is the
+    browser's own verdict, so it holds behind a proxy that changes Host. Plain
+    http pages outside localhost do not send it, so those compare Origin."""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return
+    fetch_site = request.headers.get("sec-fetch-site")
+    origin = request.headers.get("origin")
+    if fetch_site:
+        allowed = fetch_site in ("same-origin", "none")
+    else:
+        allowed = origin is None or urlsplit(origin).netloc == request.headers.get("host")
+    if not allowed:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-origin request refused")
+
+
+def _presented_token(request: Request, credentials: HTTPAuthorizationCredentials | None) -> str | None:
+    """The Bearer token, else the login cookie. A bad Bearer token never falls
+    back to the cookie, which may belong to another user."""
+    if credentials and credentials.credentials:
+        return credentials.credentials
+    token = request.cookies.get(ACCESS_COOKIE)
+    if token:
+        refuse_cross_origin_write(request)
+    return token
+
+
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(security_scheme),
     db: Session = Depends(get_db)
 ) -> UserDB:
-    # Under test client runs, bypass check if no credentials header is provided
-    if is_running_tests() and (not credentials or not credentials.credentials):
+    token = _presented_token(request, credentials)
+    # Under test client runs, bypass check if no token is provided
+    if is_running_tests() and not token:
         user = db.query(UserDB).filter(UserDB.role == "Superadmin").first()
         if user:
             return user
@@ -51,14 +102,13 @@ async def get_current_user(
             is_active=True
         )
 
-    if not credentials or not credentials.credentials:
+    if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated. Access token is missing.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    token = credentials.credentials
     payload = decode_token(token, ACCESS)
     if not payload or "sub" not in payload:
         raise HTTPException(
@@ -347,7 +397,7 @@ def workspace_or_user(body_model):
         if presented:
             _check_secret(request, presented, WORKSPACE_SECRET_VAR, "workspace")
             return Caller(user=None, payload=payload, db=db)
-        user = await get_current_user(credentials=credentials, db=db)
+        user = await get_current_user(request=request, credentials=credentials, db=db)
         return Caller(user=user, payload=payload, db=db)
     dependency.workspace_or_user = True  # marker for the route audit (AC-12)
     return dependency
@@ -367,7 +417,7 @@ def workspace_or_project_permission(module: str, action: str):
         if presented:
             _check_secret(request, presented, WORKSPACE_SECRET_VAR, "workspace")
             return None
-        user = await get_current_user(credentials=credentials, db=db)
+        user = await get_current_user(request=request, credentials=credentials, db=db)
         authorize_project(user, db, project_id, module, action, request)
         return user
     dependency.workspace_or_user = True  # marker for the route audit (spec 0009, AC-12)

@@ -2,7 +2,7 @@
 
 Base URL: `/api/v1`
 
-Authentication: JWT Bearer token in `Authorization` header.
+Authentication: JWT Bearer token in the `Authorization` header, or the login cookie (see [Auth](#auth)). When both are sent, only the Bearer token counts.
 
 ## Access control on data changing routes
 
@@ -49,7 +49,7 @@ A test case resolves to its project through scenario, requirement, project. A br
 
 Spec 0012: the batch start takes an optional `?test_cycle_id=<uuid>`. Every run of the batch is saved with that cycle and with the `batch_id` the response returns (`{"status": "started", "batch_id": "uuid"}`). A cycle that doesn't exist, or whose release belongs to another project, is `404 Test cycle not found`, and nothing is queued. Without it, the runs have no cycle.
 
-`GET /projects/{id}/batches/{batch_id}/html` builds one HTML report from the runs saved with that `batch_id` in this project. It needs `Executions.view` and project access through the Bearer token (there is no cookie), so a plain browser link gets `401`. Another project's batch, or a batch with no runs, is `404` (`No executions found for this batch`). Any other failure is logged and returns `500` without the error text. Every value in the report is HTML escaped, and the report has no script. The executions UI fetches it with the token and opens it as a `blob:` page with a `<base>` tag and a `Content-Security-Policy` `<meta>` (`default-src 'none'`), so a reload or bookmark of that page doesn't work; you reopen it from the app.
+`GET /projects/{id}/batches/{batch_id}/html` builds one HTML report from the runs saved with that `batch_id` in this project. It needs `Executions.view` and project access through the Bearer token or the login cookie. Another project's batch, or a batch with no runs, is `404` (`No executions found for this batch`). Any other failure is logged and returns `500` without the error text. Every value in the report is HTML escaped, and the report has no script. The executions UI fetches it with the token and opens it as a `blob:` page with a `<base>` tag and a `Content-Security-Policy` `<meta>` (`default-src 'none'`), so a reload or bookmark of that page doesn't work; you reopen it from the app.
 
 `GET /projects/{id}/batches/{batch_id}/stream` sends the batch's event log as server sent events, from its first event, and ends after `Completed` or `Error`. It has no auth (a browser `EventSource` can't send a Bearer token), so it streams only a backend batch whose log was started by this project. For anything else (an unknown id, an id that isn't a UUID, another project's batch, or a batch from before a server restart) it never answers with an HTTP error. It sends one event and ends:
 
@@ -1600,9 +1600,29 @@ POST /api/v1/auth/refresh
 
 **Response**: `200` — `{"access_token": "eyJ..."}`
 
+Without a body, the route uses the refresh cookie, replaces the access cookie, and returns `{"status": "success"}`.
+
 An expired, revoked, or unknown refresh token returns `401`.
 
 Both tokens are signed with `JWT_SECRET_KEY` and carry a `type` claim, `access` or `refresh`. Routes accept only access tokens in the `Authorization` header, and this route accepts only refresh tokens. Changing `JWT_SECRET_KEY` ends every session.
+
+### Login cookies
+
+Login also sets two `HttpOnly`, `SameSite=Lax` cookies that last 7 days: `agentic_access` (path `/`) and `agentic_refresh` (path `/api/v1/auth`). The access token inside `agentic_access` still expires after 15 minutes. On a `401`, call the refresh route without a body and retry.
+
+* The cookies are `Secure` when the request came over `https`. Behind a TLS proxy, forward `X-Forwarded-Proto` and make sure uvicorn trusts the proxy (`--forwarded-allow-ips`).
+* A write that relies on a cookie must come from the same origin, otherwise it is `403` `Cross-origin request refused`. Bearer requests are not affected.
+* CORS does not allow credentials, so pages on another origin cannot use the cookies. Serve the UI and `/api` from one origin.
+
+### Logout
+
+```
+POST /api/v1/auth/logout
+```
+
+Needs a signed in user. Revokes the `refresh_token` in the body, or the one in the cookie when there is no body, and clears the cookies that belong to it.
+
+**Response**: `200` — `{"status": "success"}`
 
 ---
 
