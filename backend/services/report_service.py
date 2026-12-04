@@ -357,7 +357,7 @@ Example transformations:
             try:
                 import urllib.request
                 import json
-                url = f"http://localhost:3000/api/status?id={execution_id_str}"
+                url = f"http://127.0.0.1:3000/api/status?id={execution_id_str}"
                 with urllib.request.urlopen(url, timeout=1) as response:
                     data = json.loads(response.read().decode('utf-8'))
                     raw_timeline = data.get("timeline", [])
