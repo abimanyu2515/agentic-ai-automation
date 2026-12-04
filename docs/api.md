@@ -1598,7 +1598,11 @@ POST /api/v1/auth/refresh
 }
 ```
 
-**Response**: `200` — `{"access_token": "eyJ...", "token_type": "bearer"}`
+**Response**: `200` — `{"access_token": "eyJ..."}`
+
+An expired, revoked, or unknown refresh token returns `401`.
+
+Both tokens are signed with `JWT_SECRET_KEY` and carry a `type` claim, `access` or `refresh`. Routes accept only access tokens in the `Authorization` header, and this route accepts only refresh tokens. Changing `JWT_SECRET_KEY` ends every session.
 
 ---
 

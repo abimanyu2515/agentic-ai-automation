@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from backend.database.db import SessionLocal
 from backend.database.db_models import PermissionDB, ProjectUserDB, RoleDB, RolePermissionDB, UserDB
-from backend.services.auth_service import decode_token
+from backend.services.auth_service import ACCESS, decode_token
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ async def get_current_user(
         )
 
     token = credentials.credentials
-    payload = decode_token(token)
+    payload = decode_token(token, ACCESS)
     if not payload or "sub" not in payload:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

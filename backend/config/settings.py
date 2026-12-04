@@ -269,6 +269,11 @@ class JiraConfig(BaseModel):
     resolved_statuses: list[str] = ["Done", "Closed", "Ready for Testing", "Resolved"]
 
 
+class AuthConfig(BaseModel):
+    """Read only from .env, never from YAML. `auth_service.signing_key` checks it."""
+    jwt_secret_key: str = ""
+
+
 class WebhookConfig(BaseModel):
     """Shared secrets for the machine callers (spec 0009). Read only from
     .env, never from YAML. Empty means the routes they gate return 503."""
@@ -348,6 +353,7 @@ class Settings(BaseSettings):
     visual: VisualConfig = VisualConfig()
     chat: ChatConfig = ChatConfig()
     token_usage: TokenUsageConfig = TokenUsageConfig()
+    auth: AuthConfig = AuthConfig()
     webhooks: WebhookConfig = WebhookConfig()
     notifications: NotificationConfig = NotificationConfig()
     # Read only from .env (never override.yaml); filled from llm.* when unset.
@@ -461,6 +467,9 @@ class Settings(BaseSettings):
                     raw["jira"]["resolved_statuses"] = [s.strip() for s in env_resolved.split(",")]
             else:
                 raw["jira"]["resolved_statuses"] = [s.strip() for s in env_resolved.split(",")]
+
+        # Key that signs login tokens: .env only, so a YAML value is dropped.
+        raw["auth"] = {"jwt_secret_key": (_env("JWT_SECRET_KEY") or "").strip()}
 
         # Webhook secrets (spec 0009): .env only, so a YAML value is dropped.
         raw["webhooks"] = {

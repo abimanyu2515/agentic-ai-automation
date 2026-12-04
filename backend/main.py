@@ -182,7 +182,7 @@ from backend.dependencies.auth_dependencies import (
     permitted_actions, require_jira_secret, require_project_access, require_project_permission,
     require_workspace_secret, warn_missing_webhook_secrets, workspace_or_user, workspace_or_project_permission, Caller,
 )
-from backend.services.auth_service import hash_password, verify_password, create_access_token, create_refresh_token, decode_token
+from backend.services.auth_service import REFRESH, hash_password, verify_password, create_access_token, create_refresh_token, decode_token, signing_key
 from backend.services.artifact_manager import find_published_screenshot, find_run_artifact
 from backend.services.audit_service import log_audit
 from backend.services.agent_activity import AgentActivityMiddleware, agent_activity_store, record_activity
@@ -363,6 +363,7 @@ def on_startup():
     from backend.database.db import SessionLocal, Base, engine, provider
     import backend.database.db_models  # Ensure models are loaded and registered with Base metadata
     from backend.database.db_seeder import seed_database
+    signing_key()  # stops startup when JWT_SECRET_KEY is missing or unsafe
     if provider == "json":
         Base.metadata.create_all(engine)
     # Spec 0009: mask `?secret=` in access lines and warn about empty secrets.
@@ -3601,6 +3602,10 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 
 @app.post("/api/v1/auth/refresh")
 def refresh_session(payload: RefreshRequest, db: Session = Depends(get_db)):
+    # Checked before the lookup, so changing JWT_SECRET_KEY also ends saved sessions.
+    if not decode_token(payload.refresh_token, REFRESH):
+        raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+
     db_token = db.query(RefreshTokenDB).filter(RefreshTokenDB.token == payload.refresh_token).first()
     if not db_token or db_token.revoked or db_token.expires_at.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc):
         raise HTTPException(status_code=401, detail="Invalid or expired refresh token")

@@ -4,6 +4,11 @@ every test in this directory - anything used by more than one test file
 belongs here, not copy-pasted into each one.
 """
 
+import os
+
+# Set before the app loads its settings, so tests never use the key in .env.
+os.environ["JWT_SECRET_KEY"] = "test-only-signing-key-0123456789abcdef"
+
 import pytest
 
 from backend.repository.token_usage_store import InMemoryTokenUsageStore

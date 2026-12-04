@@ -115,6 +115,8 @@ pip install -r requirements.txt
 # 4. Set up environment
 cp .env.example .env
 # Edit .env with your LLM provider and API keys
+# Add JWT_SECRET_KEY to .env. The server does not start without it. Generate a value with:
+python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 # 5. Install Playwright browser
 npx playwright install chromium
@@ -193,6 +195,7 @@ Key environment variables (`.env`):
 | `JIRA_BASE_URL` | JIRA instance URL | — |
 | `JIRA_EMAIL` | JIRA account email | — |
 | `JIRA_API_TOKEN` | JIRA API token | — |
+| `JWT_SECRET_KEY` | Required. Private random value, at least 32 characters, that signs login tokens. The server does not start without it. Changing it signs everyone out | — |
 | `WORKSPACE_WEBHOOK_SECRET` | Shared secret for the Playwright workspace (run results, credentials, script freeze and save). Same value in `backend/playwrightt/.env.local`. Empty means those routes return 503 | — |
 | `JIRA_WEBHOOK_SECRET` | Secret for `POST /api/v1/webhooks/jira`, sent as `?secret=` in the Jira webhook URL or an `X-Webhook-Secret` header. Empty means 503 | — |
 
