@@ -57,6 +57,14 @@ class WorkflowConfig(BaseModel):
     evaluation_threshold: float = 0.75
 
 
+class GuardrailsConfig(BaseModel):
+    """What every LLM call is checked for before it leaves the server (spec 0016)."""
+    pii_masking: bool = True
+    max_prompt_chars: int = Field(default=500000, ge=0)
+    # Email domains that stay readable, in addition to example.com and the reserved test domains.
+    allowed_email_domains: list[str] = []
+
+
 class AgentsConfig(BaseModel):
     requirement: bool = True
     scenario: bool = True
@@ -342,6 +350,7 @@ class Settings(BaseSettings):
     llm: LLMConfig = LLMConfig()
     repository: RepositoryConfig = RepositoryConfig()
     workflow: WorkflowConfig = WorkflowConfig()
+    guardrails: GuardrailsConfig = GuardrailsConfig()
     agents: AgentsConfig = AgentsConfig()
     browser: BrowserConfig = BrowserConfig()
     rag: RAGConfig = RAGConfig()
@@ -439,6 +448,12 @@ class Settings(BaseSettings):
         _override(raw, "visual", "max_pages", "VISUAL_MAX_PAGES", cast=int)
         _override(raw, "visual", "page_budget_ms", "VISUAL_PAGE_BUDGET_MS", cast=int)
         _override(raw, "visual", "ai_triage", "VISUAL_AI_TRIAGE", cast=_bool)
+
+        # LLM guardrails (spec 0016)
+        raw.setdefault("guardrails", {})
+        _override(raw, "guardrails", "pii_masking", "LLM_PII_MASKING", cast=_bool)
+        _override(raw, "guardrails", "max_prompt_chars", "LLM_MAX_PROMPT_CHARS", cast=int)
+        _override(raw, "guardrails", "allowed_email_domains", "LLM_PII_ALLOWED_EMAIL_DOMAINS", cast=_csv_lower)
 
         # Chat assistant settings from .env (spec 0005)
         raw.setdefault("chat", {})

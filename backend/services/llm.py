@@ -14,6 +14,10 @@ through that role's shared _RolePool, which rotates models, caps concurrent
 calls, paces calls per model and cools a model down after a 429.
 LLMService(config=...) skips all of that.
 
+Guardrails (spec 0016): every public call makes one PromptGuard. Personal data
+in the messages becomes placeholders before the call, and therefore before the
+LangSmith trace; the answer gets the real values back.
+
 Token usage (Token Utilization page): every completion attempt, successful
 or not, is reported to token_usage_service.record_llm_call with its tokens,
 latency and the agent from LLMService(agent=...) or the llm_context. Recording
@@ -35,6 +39,7 @@ from litellm.exceptions import RateLimitError
 from pydantic import BaseModel
 
 from backend.config.settings import LLM_ROLES, LLMConfig, LLMRoleConfig, get_settings
+from backend.services.llm_guardrails import LLMInputRejected, PromptGuard
 from backend.services.token_usage_service import record_llm_call
 
 logger = logging.getLogger(__name__)
@@ -190,6 +195,31 @@ def _finish_tool_call(call: dict) -> ChatToolCall:
         arguments=arguments,
         raw_arguments=raw,
     )
+
+
+def _restored_tool_call(guard: PromptGuard, call: ChatToolCall) -> ChatToolCall:
+    raw = guard.restore_json(call.raw_arguments)
+    if raw == call.raw_arguments:
+        return call
+    return _finish_tool_call({"id": call.id, "name": call.name, "arguments": raw})
+
+
+def _restored_chunks(guard: PromptGuard, chunks: Iterator["ChatChunk"]) -> Iterator["ChatChunk"]:
+    """A streamed reply with the real values back in its text and tool calls (spec 0016)."""
+    restorer = guard.stream_restorer()
+    for chunk in chunks:
+        if chunk.tool_call is not None:
+            tail = restorer.flush()
+            if tail:
+                yield ChatChunk(text=tail)
+            yield ChatChunk(tool_call=_restored_tool_call(guard, chunk.tool_call))
+        elif chunk.text:
+            text = restorer.feed(chunk.text)
+            if text:
+                yield ChatChunk(text=text)
+    tail = restorer.flush()
+    if tail:
+        yield ChatChunk(text=tail)
 
 
 class LLMRateLimitTimeout(LLMServiceError):
@@ -447,6 +477,30 @@ class LLMService:
                 f"Set {base_var} (e.g. http://localhost:11434) or switch provider."
             )
 
+    def _guard(self, messages: list[dict]) -> tuple[PromptGuard, list[dict]]:
+        """Mask the messages of one call (spec 0016). A prompt the guard refuses
+        is an LLMServiceError, which every caller already handles."""
+        guard = PromptGuard()
+        try:
+            protected = guard.protect(messages)
+        except LLMInputRejected as exc:
+            raise LLMServiceError(f"LLM call refused: {exc}") from exc
+        summary = guard.summary()
+        if summary["masked"] or summary["stripped"]:
+            logger.info(
+                "LLM guard role=%s agent=%s masked=%s stripped=%s",
+                self.role, self.agent, json.dumps(summary["masked"], sort_keys=True), summary["stripped"],
+            )
+        return guard, protected
+
+    @staticmethod
+    def _with_guard_metadata(guard: PromptGuard, kwargs: dict) -> dict:
+        """Counts for the LangSmith trace metadata, only when something was changed."""
+        summary = guard.summary()
+        if not (summary["masked"] or summary["stripped"]):
+            return kwargs
+        return {**kwargs, "metadata": {**(kwargs.get("metadata") or {}), "llm_guard": summary}}
+
     def _record_usage(
         self,
         config: LLMConfig,
@@ -594,6 +648,8 @@ class LLMService:
         client disconnect) releases the slot.
         """
         self._require_valid_config()
+        guard, messages = self._guard(messages)
+        guard_metadata = self._with_guard_metadata(guard, {}).get("metadata", {})
         tool_kwargs: dict = {"tools": tools} if tools else {}
         if tools and tool_choice:
             tool_kwargs["tool_choice"] = tool_choice
@@ -612,10 +668,10 @@ class LLMService:
             except Exception as exc:
                 self._record_usage(self.config, started, status="error", error=exc)
                 raise LLMServiceError(f"LLM call failed ({self.config.provider}/{self.config.model}): {exc}") from exc
-            yield from self._stream_chunks(
+            yield from _restored_chunks(guard, self._stream_chunks(
                 iter(stream), None, self.config,
                 on_done=self._stream_usage_recorder(self.config, started, messages),
-            )
+            ))
             return
 
         pool = _get_pool(self.role)
@@ -636,7 +692,7 @@ class LLMService:
             config = self._config_for(role_config, model)
             logger.info("LLM stream role=%s model=%s queue_wait=%.2fs", self.role, model, waited)
 
-            metadata = {"llm_role": self.role, "llm_model": model, "tags": [self.role, model]}
+            metadata = {**guard_metadata, "llm_role": self.role, "llm_model": model, "tags": [self.role, model]}
             trace = _LLMTrace.start(role=self.role, model=model, messages=messages, metadata=metadata)
             started = time.perf_counter()
             try:
@@ -671,10 +727,10 @@ class LLMService:
                 raise LLMServiceError(f"LLM call failed ({config.provider}/{config.model}): {exc}") from exc
 
             try:
-                yield from self._stream_chunks(
+                yield from _restored_chunks(guard, self._stream_chunks(
                     stream, first, config,
                     on_done=self._stream_usage_recorder(config, started, messages, trace),
-                )
+                ))
             finally:
                 pool.release()
             return
@@ -747,14 +803,17 @@ class LLMService:
     def generate(self, *, system: str, user: str, timeout: int = 30, **kwargs) -> str:
         """Plain text completion. Returns the raw response content."""
         self._require_valid_config()
+        guard, messages = self._guard(
+            [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        )
         response = self._complete(
-            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            messages=messages,
             timeout=timeout,
             json_mode=False,
             budget=self._new_budget(),
-            **kwargs,
+            **self._with_guard_metadata(guard, kwargs),
         )
-        return response.choices[0].message.content
+        return guard.restore(response.choices[0].message.content)
 
     def structured_generate(
         self,
@@ -786,14 +845,18 @@ class LLMService:
         # One max wait for every attempt of this call; a 429 is handled inside
         # _complete and never counts as one of the max_retries attempts.
         budget = self._new_budget()
+        schema_json = json.dumps(response_model.model_json_schema(), indent=2)
+        user_prompt = f"{user}\n\nYou MUST respond with a JSON object that adheres strictly to this JSON Schema:\n{schema_json}\n\nDo not include any extra keys, markdown tags, or explanations outside the JSON object."
+        # One guard for every attempt, so a retry sends the same placeholders.
+        guard, messages = self._guard(
+            [{"role": "system", "content": system}, {"role": "user", "content": _user_content(user_prompt, images)}]
+        )
+        kwargs = self._with_guard_metadata(guard, kwargs)
 
         for attempt in range(max_retries):
             try:
-                schema_json = json.dumps(response_model.model_json_schema(), indent=2)
-                user_prompt = f"{user}\n\nYou MUST respond with a JSON object that adheres strictly to this JSON Schema:\n{schema_json}\n\nDo not include any extra keys, markdown tags, or explanations outside the JSON object."
-
                 response = self._complete(
-                    messages=[{"role": "system", "content": system}, {"role": "user", "content": _user_content(user_prompt, images)}],
+                    messages=messages,
                     timeout=timeout,
                     json_mode=True,
                     budget=budget,
@@ -811,7 +874,9 @@ class LLMService:
                         "used its output-token budget before producing a final answer"
                     )
                 content = content.strip()
+                # Logged on failure, so it keeps the placeholders.
                 last_content = content
+                content = guard.restore_json(content)
                 # Strip markdown fences if present
                 if content.startswith("```"):
                     lines = content.splitlines()

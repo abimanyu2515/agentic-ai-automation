@@ -149,6 +149,12 @@ visual:
   webhook_payload_max_bytes: 200000
   scan_stale_after_seconds: 900
 
+# Checks on every LLM call (spec 0016). LLM_PII_* env vars override these.
+guardrails:
+  pii_masking: true            # email, phone, card, IBAN, public IP and vault values become placeholders
+  max_prompt_chars: 500000     # a larger prompt is refused before it is sent
+  allowed_email_domains: []    # stay readable, besides example.com and the reserved test domains
+
 chat:
   # Chat assistant (spec 0005). CHAT_* env vars override these.
   enabled: true

@@ -201,6 +201,18 @@ See [agents.md](agents.md#12-executionanalysisagent) for the rules.
 
 ---
 
+## Personal Data in LLM Calls
+
+Spec 0016. Every LLM call of every stage goes through `LLMService`, which masks personal data before the prompt is sent and puts the real values back in the answer:
+
+- **Masked**: email addresses, phone numbers, card numbers (Luhn), IBANs (mod 97), public IP addresses, and the vault username and password of the current project.
+- **Kept readable**: reserved test domains (`example.com`, `*.test` and similar), the domains in `LLM_PII_ALLOWED_EMAIL_DOMAINS`, private IP ranges, the project's target host, dates, versions and prices.
+- **Restored**: placeholders in answers, structured JSON, streamed chat text and chat tool call arguments. Stored test cases, scripts and chat history hold the real values.
+- **LangSmith**: the per call trace and the agent spans of the graph get placeholders only, and the trace metadata holds the counts per type (`llm_guard`).
+- **Input checks**: invisible characters that can hide instructions are removed, and a prompt over `max_prompt_chars` (500,000) is refused with an `LLMServiceError`. Both also apply with masking off.
+
+Settings are under `guardrails:` in `default_config.yaml`: `pii_masking` (on), `max_prompt_chars`, `allowed_email_domains`. The env vars `LLM_PII_MASKING`, `LLM_MAX_PROMPT_CHARS` and `LLM_PII_ALLOWED_EMAIL_DOMAINS` override them. Person names, addresses, screenshots for visual triage, RAGFlow uploads and Jira data are not covered.
+
 ## State Machine Design
 
 ### WorkflowState Schema

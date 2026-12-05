@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **LLM guardrails** (spec 0016): personal data no longer leaves the server in LLM prompts or LangSmith traces.
+  - Every `LLMService` call replaces emails, phone numbers, card numbers, IBANs, public IP addresses and the project's vault username and password with placeholders such as `<EMAIL_1>`, and puts the real values back in answers, structured results, chat text and chat tool calls.
+  - LangSmith agent spans and per call traces hold placeholders only. A call that masked something logs and traces the counts per type, never the values.
+  - Invisible characters that can hide instructions are removed from prompts, and prompts over 500,000 characters are refused.
+  - On by default. `LLM_PII_MASKING`, `LLM_PII_ALLOWED_EMAIL_DOMAINS` and `LLM_MAX_PROMPT_CHARS` change it.
 - **Approval enforcement** (spec 0015): no test case runs until a person approved it. This covers single, batch, chat and workspace runs, which answer `409 APPROVAL_REQUIRED`.
   - Approving and rejecting needs the `approve` permission. Tester does not have it by default.
   - The approver's name and the time are stored and shown, and each decision writes an audit entry.

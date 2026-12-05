@@ -225,7 +225,18 @@ Make human approval a condition for every run of a test case, and record who app
 - [ ] Verify it: `/check verify approval enforcement`
 - [x] Test it
 
+### 15. LLM Guardrails · in-progress · from spec 0016
+Keep personal data out of what the LLM provider and LangSmith receive, without changing what users see.
+**Done when:** every LLM call masks personal data and vault values before sending, answers come back with the real values, LangSmith only holds placeholders, and the input checks refuse oversized prompts and strip hidden characters.
+- [x] Design it (spec): [0016](../specs/0016-llm-guardrails/index.md)
+- Code: `backend/services/llm_guardrails.py`, `backend/services/llm.py`, `backend/graph/workflow.py`, `backend/agents/knowledge_retrieval_agent.py`, `backend/services/langsmith_tracer.py`, `backend/config/settings.py`
+- [x] Build it
+- [ ] Verify it: `/check verify llm guardrails`
+- [x] Test it
+
 ## Deferred
+
+- Name and address detection in LLM prompts, and masking of screenshots sent for visual triage (from spec 0016)
 
 - A second person rule, so nobody approves their own work (from spec 0015)
 

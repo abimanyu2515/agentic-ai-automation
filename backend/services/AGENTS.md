@@ -19,7 +19,8 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/grounded_playwright_service.py` | Inspects the target app, generates scripts from that evidence, and validates them |
 | `backend/services/playwright_script_validation.py` | Checks generated script locators against inspected page evidence |
 | `backend/services/locator_resolver.py` | Fallback locator strategy, used only when the primary locator fails |
-| `backend/services/llm.py` | The only litellm importer; reports every completion attempt for token usage |
+| `backend/services/llm.py` | The only litellm importer; reports every completion attempt for token usage; runs the guard on every call |
+| `backend/services/llm_guardrails.py` | `PromptGuard` (spec 0016): masks personal data and vault values before an LLM call and restores them in the answer; `mask_for_trace` for LangSmith spans |
 | `backend/services/token_usage_service.py` | Token usage recording (background writer), pricing, aggregation, budget and UI settings |
 | `backend/services/llm_context.py` | Attribution context (agent, operation, project, run) for token usage records |
 | `backend/services/agent_activity.py` | Live steps for the "What the agents are doing" panel: `record_activity`, the sink context, the in memory store, and the `X-Activity-Id` middleware |
@@ -84,6 +85,7 @@ Services contain backend business behavior that supports API routes and workflow
 * Self healing runs only on the backend run of one test case (`run_execution_and_stream`, started by **Run with self healing** or chat). Workspace and batch runs never heal; the automatic saved run path (spec 0011, AC-25 to AC-28) was reverted.
 * Self healing changes a stored script only through `ScriptRepairService`, and only after an automation issue RCA. A `Product Bug` RCA never changes a script. A saved repair holds keys only, and a script whose rerun fails is restored. The LLM never sees or edits the dataset rows of a data driven script. Script heals live in their own store (`script_heal_store.py`), never inside the test case record, so a test case save can't drop them. `WorkflowService` takes the script fields from the store before its post run test case save (spec 0011 amendment).
 * The `orx` strategy mapping exists in three places that must agree: the injected block in `object_repository_script.py`, `playwright_locator` in `object_repository_matcher.py`, and the in page match table in `backend/playwrightt/lib/object-harvest.js`.
+* Every LLM call masks personal data and vault values (spec 0016), and the answer gets the real values back. Don't mask or unmask in agents. A test that captures `completion` messages sees `<EMAIL_1>` style placeholders and an added notice in the system message. A new `@traceable` span takes `process_inputs`/`process_outputs` from `mask_for_trace` (see `_masked_traceable` in `workflow.py`).
 * Get the retriever with `get_retriever()`. With RAG off it is a `NullRetriever`.
 * Knowledge indexer queue items carry IDs only, and every remote RAGFlow delete is saved as a `KnowledgeRemoteDelete` row before it is sent (spec 0007).
 

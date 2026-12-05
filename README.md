@@ -176,6 +176,9 @@ Key environment variables (`.env`):
 | `ANALYSIS_LLM_PROVIDER` / `ANALYSIS_LLM_MODEL` | Provider and model for every other agent | `LLM_PROVIDER` / `LLM_MODEL` |
 | `ANALYSIS_LLM_API_KEY` / `ANALYSIS_LLM_API_BASE` | Key and base URL for analysis | as for generation |
 | `ANALYSIS_LLM_MAX_CONCURRENT` / `_COOLDOWN_SECONDS` / `_MAX_WAIT_SECONDS` | Analysis limits | 2 / 60 / 180 |
+| `LLM_PII_MASKING` | Replace personal data with placeholders before LLM calls and LangSmith traces, and put it back in answers (spec 0016) | true |
+| `LLM_PII_ALLOWED_EMAIL_DOMAINS` | Comma separated email domains that stay readable, such as test account domains | — |
+| `LLM_MAX_PROMPT_CHARS` | Refuse a prompt longer than this; 0 turns the limit off | 500000 |
 | `LANGSMITH_TRACING` | Enable LangSmith tracing | false |
 | `LANGSMITH_API_KEY` | LangSmith API key | — |
 | `RAG_ENABLED` | Enable RAG knowledge base | false |

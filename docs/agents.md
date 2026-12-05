@@ -24,6 +24,12 @@ All agents:
 
 ---
 
+## Personal Data in LLM Calls
+
+Agents never mask anything themselves. Every LLM call goes through `LLMService`, which runs `PromptGuard` from `backend/services/llm_guardrails.py` (spec 0016). Emails, phone numbers, card numbers, IBANs, public IP addresses and the project's vault username and password become placeholders such as `<EMAIL_1>` before the prompt leaves the server, and the answer gets the real values back. An agent therefore sees real values in its results, and a prompt may tell the model to copy a placeholder as written. The agent spans in LangSmith are masked one way: they keep the placeholders.
+
+---
+
 ## Live Agent Activity
 
 The "What the agents are doing" panel shows what each agent is working on: its name, the time, one sentence with real numbers, and a ✦ when the step came from an LLM. The logic is in `backend/services/agent_activity.py`.

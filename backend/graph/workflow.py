@@ -76,7 +76,8 @@ LangSmith Integration:
 from uuid import UUID
 
 from langgraph.graph import END, START, StateGraph
-
+
+from backend.services.llm_guardrails import mask_for_trace
 from backend.agents.base import BaseAgent
 from backend.agents.supervisor_agent import SupervisorAgent
 from backend.agents.evaluation_agent import EvaluationAgent
@@ -126,6 +127,21 @@ except ImportError:
         if len(args) == 1 and callable(args[0]):
             return args[0]
         return lambda f: f
+
+
+def _trace_outputs(outputs) -> dict:
+    masked = mask_for_trace(outputs)
+    return masked if isinstance(masked, dict) else {"output": masked}
+
+
+def _masked_traceable(*, name: str):
+    """An agent span whose inputs and outputs go to LangSmith with personal data
+    masked (spec 0016). Older langsmith releases have no process_inputs; tracing
+    must never break a node, so fall back."""
+    try:
+        return traceable(name=name, process_inputs=mask_for_trace, process_outputs=_trace_outputs)
+    except TypeError:
+        return traceable(name=name)
 
 
 # ==========================================================
@@ -225,85 +241,85 @@ def build_graph(
 
     retrieval_agents = {stage: _retrieval_agent(stage) for stage in STAGE_NODES}
 
-    @traceable(name="SupervisorAgent")
+    @_masked_traceable(name="SupervisorAgent")
     def _supervisor_node(state: WorkflowState) -> WorkflowState:
         return supervisor_agent.run(state)
 
-    @traceable(name="ScenarioAgent")
+    @_masked_traceable(name="ScenarioAgent")
     def _scenario_node(state: WorkflowState) -> WorkflowState:
         return scenario_agent.run(state)
 
-    @traceable(name="HumanApprovalAgent")
+    @_masked_traceable(name="HumanApprovalAgent")
     def _human_approval_node_1(state: WorkflowState) -> WorkflowState:
         return human_approval_agent.run(state)
 
-    @traceable(name="TestCaseAgent")
+    @_masked_traceable(name="TestCaseAgent")
     def _test_case_node(state: WorkflowState) -> WorkflowState:
         return test_case_agent.run(state)
 
-    @traceable(name="EvaluationAgent")
+    @_masked_traceable(name="EvaluationAgent")
     def _evaluation_node(state: WorkflowState) -> WorkflowState:
         return evaluation_agent.run(state)
 
-    @traceable(name="HumanApprovalAgent")
+    @_masked_traceable(name="HumanApprovalAgent")
     def _human_approval_node_2(state: WorkflowState) -> WorkflowState:
         return human_approval_agent.run(state)
 
-    @traceable(name="PlaywrightAgent")
+    @_masked_traceable(name="PlaywrightAgent")
     def _playwright_node(state: WorkflowState) -> WorkflowState:
         return playwright_agent.run(state)
 
-    @traceable(name="ExecutionAgent")
+    @_masked_traceable(name="ExecutionAgent")
     def _execution_node(state: WorkflowState) -> WorkflowState:
         return execution_agent.run(state)
 
-    @traceable(name="ReportAgent")
+    @_masked_traceable(name="ReportAgent")
     def _report_node(state: WorkflowState) -> WorkflowState:
         return report_agent.run(state)
 
-    @traceable(name="RequirementAnalystAgent")
+    @_masked_traceable(name="RequirementAnalystAgent")
     def _requirement_analyst_node(state: WorkflowState) -> WorkflowState:
         return requirement_analyst_agent.run(state)
 
-    @traceable(name="FeatureInventoryAgent")
+    @_masked_traceable(name="FeatureInventoryAgent")
     def _feature_inventory_node(state: WorkflowState) -> WorkflowState:
         return feature_inventory_agent.run(state)
 
-    @traceable(name="BacklogCreationAgent")
+    @_masked_traceable(name="BacklogCreationAgent")
     def _backlog_creation_node(state: WorkflowState) -> WorkflowState:
         return backlog_creation_agent.run(state)
 
-    @traceable(name="QAStoryAnalyzerAgent")
+    @_masked_traceable(name="QAStoryAnalyzerAgent")
     def _qa_story_analyzer_node(state: WorkflowState) -> WorkflowState:
         return qa_story_analyzer_agent.run(state)
 
-    @traceable(name="JiraSyncAgent")
+    @_masked_traceable(name="JiraSyncAgent")
     def _jira_sync_node(state: WorkflowState, config: dict | None = None) -> WorkflowState:
         return jira_sync_agent.run(state, config=config)
 
-    @traceable(name="ExecutionAnalysisAgent")
+    @_masked_traceable(name="ExecutionAnalysisAgent")
     def _execution_analysis_node(state: WorkflowState) -> WorkflowState:
         return execution_analysis_agent.run(state)
 
-    @traceable(name="SelfHealingAgent")
+    @_masked_traceable(name="SelfHealingAgent")
     def _self_healing_node(state: WorkflowState) -> WorkflowState:
         return self_healing_agent.run(state)
-    @traceable(name="AccessibilityAgent")
+    @_masked_traceable(name="AccessibilityAgent")
     def _accessibility_node(state: WorkflowState) -> WorkflowState:
         return accessibility_agent.run(state)
 
-    @traceable(name="VisualRegressionAgent")
+    @_masked_traceable(name="VisualRegressionAgent")
     def _visual_regression_node(state: WorkflowState) -> WorkflowState:
         return visual_regression_agent.run(state)
 
-    @traceable(name="BugReportingAgent")
+    @_masked_traceable(name="BugReportingAgent")
     def _bug_reporting_node(state: WorkflowState) -> WorkflowState:
         return bug_reporting_agent.run(state)
 
     def _retrieval_node_for(stage: str):
         agent = retrieval_agents[stage]
 
-        @traceable(name=f"KnowledgeRetrievalAgent[{stage}]")
+        @_masked_traceable(name=f"KnowledgeRetrievalAgent[{stage}]")
         def _node(state: WorkflowState) -> WorkflowState:
             return agent.run(state)
 
