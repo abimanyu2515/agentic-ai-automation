@@ -436,7 +436,7 @@ Ordered for the project's Tracer Bullet approach (carry one working flow through
 6b. [x] Permission fixes on Test Cases: the row's **Generate test data** checks `Playwright.create`. The two run buttons follow *Buttons that call more than one route*: hidden without `Executions.create`, the workspace one also without `Playwright.view`, and disabled with the reason when the selection has test cases with no script and the role lacks `Playwright.create`. Add Vitest cases for the rule and one browser test with a custom role, satisfies **AC-10**
 7. [x] Workspace restyled with the new tokens: editor, test case picker, batch run, live view, timeline, evidence, in memory auto run, satisfies **AC-11**, **AC-15**, **AC-16**
 8. [x] Executions: the combined list, observer pages for runs and batches, healing runs, triage, bugs, reports in the sandboxed frame with the security header, Rerun on the run pages, and report links built from settings, satisfies **AC-9**, **AC-11**, **AC-14**
-9. Object repository, Documents, and Jira traceability, satisfies **AC-11**
+9. [x] Object repository, Documents, and Jira traceability, satisfies **AC-11**
 10. Both dashboards with Recharts, and the accessibility and visual regression panels and run sections, satisfies **AC-11**
 11. Token utilization, LangSmith, and all Settings tabs, satisfies **AC-11**
 12. Chat panel in the shell: streaming, threads, action cards, view context, links, satisfies **AC-17**

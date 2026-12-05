@@ -39,12 +39,19 @@ _The parity list for AC-11, plus the checks that are easy to miss. Do each parit
 
 **Object repository**
 - [ ] Pages and elements: create, edit, rename, delete, locators, scores, health, Scan now, Healing section
+- [ ] Four cards: Scan the site (live status), Add a page, Review elements that need attention (counts, opens the first broken page, then one to review, then the first suggestion), Healed by self healing (count and the latest key)
+- [ ] Pages list: search by name or pattern, five rows until **Show all**, health bar, detection score (90% green, 70% amber, else red, "Not run yet"), status badge, delete page with the count of scripts that still reference it
+- [ ] Elements: health chips with counts (empty ones disabled), search by key, text, or Playwright call, expand a row for locators in order and the Healing section, copy the key, "edited" tag
+- [ ] Element dialog: key preview, type, description, up to 5 locators that move up and down, accessible name for `role`, **Exact match** for `role`, `label`, `text`, the Playwright preview, the rename toast with the count of rewritten scripts, server errors joined with "; "
+- [ ] Heal decisions in the dialog: Accept and Reject a suggestion, Revert (asks first) an applied or accepted heal
 
 **Documents**
 - [ ] Upload with type and size errors, index status updates, delete, sources
+- [ ] Drop or choose a file (PDF, DOCX, TXT, MD, CSV, XLSX). The status line says "Uploading", then "uploaded. Indexing runs in the background", or "Upload failed:" with FastAPI's reason. The list asks again every 5 seconds while a file is Pending or Indexing, and shows the indexing error under a Failed badge
 
 **Jira traceability**
 - [ ] Every link and status shown today
+- [ ] One card per scenario of the chosen requirement: name, Jira key as a link (new tab) or "Not Linkable", and the status (Done, In Progress, Sync Pending or Pending, Sync Failed or Failed, else the raw word), from the last sync result first. No sync button here, as before
 
 **Workspace**
 - [ ] Open from one test case, from a batch, and with none chosen. Edit, save, freeze, and upload test data
@@ -280,3 +287,42 @@ _Steps for `/projects/<id>/executions`, `/executions/<id>`, `/batches/<id>`, the
 
 ### Acceptance criteria coverage
 - AC-3 · missing evidence text · AC-9 · frame without scripts, security header, no rerun script, link from settings · AC-10 · hidden delete and edit · AC-11 · every UI step · AC-14 · one list by kind, run and batch pages · AC-16 · live pages pick up after leaving · AC-21 · 1024 px, keyboard, axe · AC-23 · tests and build
+
+## Object repository, Documents, and Jira traceability (task 9, added 2026-12-05)
+
+_The old views are `frontend-legacy/js/object-repository.js`, `renderDocuments` and `DocumentsTable`, and `renderJiraTraceability`. Behavior is the same as there, with the changes listed under *Intended changes*._
+
+### UI / manual
+- [ ] Object repository: open a page, reload → the same page is open, from `?page=` → AC-11, AC-12
+- [ ] Press **Scan now**, go to Requirements, come back → the scan still shows its progress, then "Scan finished: N pages, …", and the pages list refreshes → AC-16
+- [ ] **Review** with a broken element → the page of the first broken element opens, filtered to **Broken**. With only a suggestion waiting → its page opens with the element expanded → AC-11
+- [ ] Rename an element used by two scripts → "Saved. 2 test case scripts now use the new key." and the scripts use the new key → AC-11
+- [ ] Accept a suggestion in the element dialog → the toast, and the dialog now offers **Revert**. Revert asks first → AC-11
+- [ ] A role whose object repository `actions` are only `view` → no Scan, Add a page, Add element, Edit, or Delete buttons → AC-10
+- [ ] Documents: upload an `.exe` → "Upload failed:" with FastAPI's 415 reason, and nothing is added. Upload a file over the knowledge limit → the 413 reason → AC-11
+- [ ] Upload a PDF → it shows as Indexing…, then Indexed without a reload → AC-11, AC-16
+- [ ] A role with `Knowledge.view` only → no upload area and no delete buttons → AC-10
+- [ ] Jira traceability: a scenario whose `jira_issue_url` is `javascript:…` → its key shows as plain text, not a link → AC-11
+- [ ] Each of the three pages at 1024 px in both themes, by keyboard alone: no sideways page scroll, the element dialog keeps focus inside and closes with Escape → AC-21
+
+### Intended changes from the old views
+- The Documents upload and delete controls are hidden without `Knowledge.create` and `Knowledge.delete` (the old view showed them to everyone, AC-10)
+- The scan ID is kept while the app is open, so a scan in progress shows again after you leave the page (AC-16). The old view lost it
+- A Jira link is shown only for an `http` or `https` address
+- Heals are sorted newest first in the browser, so the Healed card never depends on the server's order
+- An empty locator value is refused in the dialog with "Enter what this locator looks for."
+
+### Value sourcing
+- [ ] Object repository buttons: the `actions` of `GET /object-repository/permissions`, not the role's permission list. Remove `ObjectRepository.edit` from the role → Edit goes on the next load
+- [ ] Health counts and the score: `counts` and `score` of each page in `GET /object-repository/pages`. Elements, and the client side health filter: `GET /pages/{id}/elements?limit=500`
+- [ ] Review card: page `counts`, plus `GET /heals?status=suggested`. Healed card: `GET /heals?status=applied`, matched to a page by the first part of `key`
+- [ ] Documents: `GET /projects/{id}/documents`. Status from `embedding_status`, error from `error`
+- [ ] Jira traceability: `GET /projects/{id}/scenarios` filtered by `requirement_id`, status from `last_jira_sync_status`, then `jira_sync_status`. Requirement from `?requirement=`, else the first of the chosen release
+
+### Commands
+- [x] `pnpm --dir frontend test` → `tests/task-9-views.test.ts` passes (Playwright calls, scores, page status, heal decisions, Review target, search, Jira status and links, document status and sizes) → AC-11
+- [x] `pnpm --dir frontend exec playwright test -c playwright.e2e.config.ts e2e/task-9-views.spec.ts` with the app running → 8 pass, including the view only roles and axe in both themes → AC-10, AC-11, AC-21
+- [x] `pnpm --dir frontend build` → passes → AC-23
+
+### Acceptance criteria coverage
+- AC-10 · hidden object repository and document actions · AC-11 · every UI step · AC-12 · `?page=` survives a reload · AC-16 · scan and indexing pick up after leaving · AC-21 · 1024 px, keyboard, axe · AC-23 · tests and build

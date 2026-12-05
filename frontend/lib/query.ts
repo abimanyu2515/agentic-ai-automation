@@ -23,6 +23,12 @@ export const keys = {
   healingRun: (projectId: string, executionId: string) => ['healing-run', projectId, executionId],
   bugReports: (projectId: string, status: string) => ['bug-reports', projectId, status],
   bugReport: (projectId: string, reportId: string) => ['bug-report', projectId, reportId],
+  documents: (projectId: string) => ['documents', projectId],
+  objectPermissions: (projectId: string) => ['object-permissions', projectId],
+  objectPages: (projectId: string) => ['object-pages', projectId],
+  objectElements: (projectId: string, pageId: string) => ['object-elements', projectId, pageId],
+  objectHeals: (projectId: string, status: string) => ['object-heals', projectId, status],
+  objectScan: (projectId: string, scanId: string) => ['object-scan', projectId, scanId],
 };
 
 declare module '@tanstack/react-query' {

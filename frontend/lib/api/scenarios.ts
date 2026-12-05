@@ -16,6 +16,8 @@ export interface Scenario {
   jira_issue_key: string | null;
   jira_issue_url: string | null;
   jira_sync_status: string | null;
+  /** The result of the last sync. Jira traceability reads it before `jira_sync_status`. */
+  last_jira_sync_status?: string | null;
 }
 
 export type ScenarioChange = Partial<Pick<Scenario, 'scenario_name' | 'description' | 'priority' | 'approved' | 'rejected'>>;
