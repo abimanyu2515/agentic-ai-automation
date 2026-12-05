@@ -110,7 +110,7 @@ from backend.services.project_service import ProjectService
 from backend.services.workflow_service import WorkflowService
 from backend.services.grounded_playwright_service import GroundedPlaywrightScriptService
 from backend.services.script_generation_jobs import ScriptGenerationJobs
-from backend.schemas.project_dto import ProjectCreate, ProjectResponse
+from backend.schemas.project_dto import GoldenDatasetSummary, ProjectCreate, ProjectResponse
 from backend.repository.project_repository import ProjectURLConflictError, get_project_repository
 from backend.services.project_configuration import (
     ProjectConfigurationError,
@@ -186,6 +186,7 @@ from backend.dependencies.auth_dependencies import (
 from backend.services.auth_service import REFRESH, hash_password, verify_password, create_access_token, create_refresh_token, decode_token, signing_key
 from backend.services.artifact_manager import find_published_screenshot, find_run_artifact, remove_orphaned_run_folders
 from backend.services.audit_service import log_audit
+from backend.services.golden_dataset_service import GoldenDatasetError, GoldenDatasetService, summary as golden_dataset_summary
 from backend.services.agent_activity import AgentActivityMiddleware, agent_activity_store, record_activity
 from backend.services.llm_context import LLMContextMiddleware
 from backend.services.token_usage_service import get_token_usage_service
@@ -447,6 +448,7 @@ object_repository_scan_service = ObjectRepositoryScanService(object_repository_s
 locator_healing_service = LocatorHealingService()
 script_repair_service = ScriptRepairService()
 healing_run_service = HealingRunService()
+golden_dataset_service = GoldenDatasetService()
 
 
 def _script_heal_response(heal) -> ScriptHealResponse:
@@ -580,6 +582,7 @@ def resolve_project_response(p, all_projects=None) -> ProjectResponse:
         visual_gate_mode=getattr(p, "visual_gate_mode", "warn"),
         visual_threshold_percent=getattr(p, "visual_threshold_percent", 0.1),
         visual_mask_selectors=list(getattr(p, "visual_mask_selectors", None) or []),
+        golden_dataset=golden_dataset_summary(p),
         readiness=readiness_for_project(p, owner_projects),
     )
 
@@ -826,6 +829,44 @@ def get_project(project_id: UUID):
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
     return resolve_project_response(p)
+
+
+# Golden dataset (spec 0014, AC-24, AC-25). Plain `def` routes, so FastAPI
+# parses the file in its thread pool.
+
+def _golden_audit(db: Session, user: UserDB, project_id: UUID):
+    return lambda action, changes: log_audit(db, user.id, project_id, action, "PROJECT", changes)
+
+
+@app.put("/api/v1/projects/{project_id}/golden-dataset", response_model=GoldenDatasetSummary)
+def upload_golden_dataset(
+    project_id: UUID,
+    file: UploadFile = File(...),
+    user: UserDB = Depends(require_project_permission("Projects", "edit")),
+    db: Session = Depends(get_db),
+):
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        return golden_dataset_service.upload(
+            project, file.file, file.filename or "", user.id, audit=_golden_audit(db, user, project_id)
+        )
+    except GoldenDatasetError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.delete("/api/v1/projects/{project_id}/golden-dataset", status_code=status.HTTP_204_NO_CONTENT)
+def delete_golden_dataset(
+    project_id: UUID,
+    user: UserDB = Depends(require_project_permission("Projects", "edit")),
+    db: Session = Depends(get_db),
+):
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    golden_dataset_service.remove(project, audit=_golden_audit(db, user, project_id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 class DashboardRecentExecution(BaseModel):
     id: UUID
     test_case_id: UUID
@@ -1869,6 +1910,40 @@ def get_test_cases(project_id: UUID):
         ]
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+# Golden dataset comparison (spec 0014, AC-26, AC-27). Registered before the
+# /testcases/{test_case_id} routes so `golden-dataset-comparison` is never read as an id.
+
+@app.get("/api/v1/projects/{project_id}/testcases/golden-dataset-comparison")
+def golden_dataset_comparison(
+    project_id: UUID,
+    requirement_id: Optional[UUID] = Query(None),
+    user: UserDB = Depends(require_project_permission("TestCases", "view")),
+):
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    test_cases = project_service.get_test_cases_for_project(project_id)
+    if requirement_id is not None:
+        scenario_ids = {
+            s.id for s in project_service.get_scenarios_for_project(project_id) if s.requirement_id == requirement_id
+        }
+        test_cases = [tc for tc in test_cases if tc.scenario_id in scenario_ids]
+    rows = [
+        {
+            "id": tc.id,
+            "test_case_ref_id": tc.test_case_ref_id,
+            "title": tc.title,
+            "steps": tc.steps,
+            "expected_result": tc.expected_result,
+        }
+        for tc in test_cases
+    ]
+    try:
+        return golden_dataset_service.compare_project(project, rows)
+    except GoldenDatasetError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
 
 
 # Script heals (spec 0011, AC-12, AC-13). Registered before the

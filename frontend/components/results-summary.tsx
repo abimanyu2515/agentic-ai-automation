@@ -1,6 +1,12 @@
 'use client';
 
-import { CheckCircle, AlertCircle, Clock, Image, List } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { CircleCheckIcon, CircleXIcon, ClockIcon, ImageIcon, ListIcon } from 'lucide-react';
+import { EvidenceImage, screenshotUrl } from '@/components/evidence';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import type { ExecutionStatus } from '@/lib/playwright/execution-queue';
+import { runStatusLook } from '@/lib/run-status';
 
 interface TimelineEvent {
   timestamp: string;
@@ -11,7 +17,7 @@ interface TimelineEvent {
 }
 
 interface ResultsSummaryProps {
-  status: 'completed' | 'running' | 'failed' | 'stopped';
+  status: ExecutionStatus;
   duration: number;
   screenshots: string[];
   timeline: TimelineEvent[];
@@ -26,11 +32,7 @@ function mapEventToStep(event: TimelineEvent, index: number, executionId: string
 
   // Check if this event represents a screenshot or has a screenshot details
   const screenshotFilename = details.endsWith(".png") ? details : null;
-  const screenshotUrl = screenshotFilename 
-    ? (screenshotFilename.startsWith('/') || screenshotFilename.startsWith('http')
-        ? screenshotFilename
-        : `/api/artifacts/${executionId}/screenshots/${screenshotFilename}`)
-    : null;
+  const stepScreenshot = screenshotFilename ? screenshotUrl(executionId, screenshotFilename, 'screenshots') : null;
 
   let title = eventName;
   let action = `Execute test step: '${eventName}'.`;
@@ -85,7 +87,7 @@ function mapEventToStep(event: TimelineEvent, index: number, executionId: string
     result = isPlaceholder ? "Screenshot image saved on disk." : "Step executed successfully.";
   }
 
-  let finalScreenshotUrl = screenshotUrl;
+  let finalScreenshotUrl = stepScreenshot;
   if (!finalScreenshotUrl && (evtType === "error" || eventName.toLowerCase().includes("error"))) {
     let errorFilename = screenshots.find(
       s => s.toLowerCase().includes('error') || s.toLowerCase().includes('failed')
@@ -94,9 +96,7 @@ function mapEventToStep(event: TimelineEvent, index: number, executionId: string
       errorFilename = screenshots[screenshots.length - 1];
     }
     if (errorFilename) {
-      finalScreenshotUrl = errorFilename.startsWith('/') || errorFilename.startsWith('http')
-        ? errorFilename
-        : `/api/artifacts/${executionId}/screenshots/${errorFilename}`;
+      finalScreenshotUrl = screenshotUrl(executionId, errorFilename, 'screenshots');
     }
   }
 
@@ -117,179 +117,131 @@ export function ResultsSummary({
   timeline,
   executionId,
 }: ResultsSummaryProps) {
+  const look = runStatusLook(status);
   const isPassed = status === 'completed';
-  const statusColor = isPassed ? 'text-green-600' : 'text-red-600';
-  const statusBgColor = isPassed ? 'bg-green-50' : 'bg-red-50';
-  const statusBorder = isPassed ? 'border-green-200' : 'border-red-200';
+  const isOver = status === 'completed' || status === 'failed' || status === 'stopped';
 
-  // Filter out events that represent visual steps or failures
-  const stepEvents = (timeline || []).filter(
-    (evt) => evt.type === 'error' || (evt.details && evt.details.endsWith('.png'))
-  );
-
-  const steps = stepEvents.map((evt, idx) => mapEventToStep(evt, idx, executionId, screenshots));
+  // Only the steps with a screenshot or a failure make the walkthrough.
+  const steps = (timeline || [])
+    .filter((evt) => evt.type === 'error' || (evt.details && evt.details.endsWith('.png')))
+    .map((evt, idx) => mapEventToStep(evt, idx, executionId, screenshots));
 
   return (
-    <div className="space-y-6">
-      {/* Status Header */}
-      <div className={`${statusBgColor} border ${statusBorder} rounded-lg p-6`}>
-        <div className="flex items-start gap-4">
-          {isPassed ? (
-            <CheckCircle className={`w-8 h-8 ${statusColor} flex-shrink-0 mt-1`} />
+    <div className="flex flex-col gap-6">
+      <Card edge={look.edge ?? undefined}>
+        <CardContent className="flex items-center gap-4">
+          {isPassed
+            ? <CircleCheckIcon aria-hidden="true" className="size-8 shrink-0 text-success" />
+            : <CircleXIcon aria-hidden="true" className={isOver ? 'size-8 shrink-0 text-destructive' : 'size-8 shrink-0 text-muted-foreground'} />}
+          <div className="flex flex-col gap-1">
+            <h2 className="text-2xl font-semibold">{isOver ? (isPassed ? 'Passed' : look.label) : 'Not finished yet'}</h2>
+            <p className="text-muted-foreground">Run <span className="font-mono">{executionId.slice(0, 8)}</span></p>
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <Metric icon={<ClockIcon />} label="Duration" value={`${(duration || 0).toFixed(2)}s`} />
+        <Metric icon={<ImageIcon />} label="Screenshots" value={screenshots.length} />
+        <Metric icon={<ListIcon />} label="Timeline events" value={timeline.length} />
+      </div>
+
+      <Card>
+        <CardHeader><CardTitle><h3>Step by step walkthrough</h3></CardTitle></CardHeader>
+        <CardContent>
+          {steps.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No walkthrough steps yet.</p>
           ) : (
-            <AlertCircle className={`w-8 h-8 ${statusColor} flex-shrink-0 mt-1`} />
+            <ol className="flex flex-col gap-4">
+              {steps.map((step, idx) => (
+                <li key={idx} className="grid grid-cols-1 gap-4 rounded-xl border bg-muted/30 p-4 lg:grid-cols-2">
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center gap-3">
+                      <Badge>Step {idx + 1}</Badge>
+                      <span className="font-medium">{step.title}</span>
+                      <span className="ml-auto font-mono text-xs text-muted-foreground">{step.time}</span>
+                    </div>
+                    <dl className="flex flex-col gap-2 border-t pt-3 text-sm">
+                      <StepPart term="Action taken">{step.action}</StepPart>
+                      <StepPart term="Observation">{step.observation}</StepPart>
+                      <StepPart term="Result"><span className="font-medium">{step.result}</span></StepPart>
+                    </dl>
+                  </div>
+                  <div className="flex aspect-video items-center justify-center overflow-hidden rounded-lg border bg-muted">
+                    {step.screenshotUrl
+                      ? <EvidenceImage src={step.screenshotUrl} alt={`Step ${idx + 1}: ${step.title}`} className="h-full w-full object-contain" />
+                      : <span className="text-xs text-muted-foreground">No screenshot for this step</span>}
+                  </div>
+                </li>
+              ))}
+            </ol>
           )}
-          <div className="flex-1">
-            <h2 className={`text-2xl font-bold ${statusColor} mb-1`}>
-              {isPassed ? 'PASSED' : 'FAILED'}
-            </h2>
-            <p className="text-gray-600">Execution {executionId.slice(0, 8)}</p>
-          </div>
-        </div>
-      </div>
+        </CardContent>
+      </Card>
 
-      {/* Metrics */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white border border-gray-300 rounded-lg p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <Clock className="w-5 h-5 text-blue-600" />
-            <span className="text-sm font-medium text-gray-600">Duration</span>
-          </div>
-          <p className="text-2xl font-bold text-gray-900">{(duration || 0).toFixed(2)}s</p>
-        </div>
-
-        <div className="bg-white border border-gray-300 rounded-lg p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <Image className="w-5 h-5 text-blue-600" />
-            <span className="text-sm font-medium text-gray-600">Screenshots</span>
-          </div>
-          <p className="text-2xl font-bold text-gray-900">{screenshots.length}</p>
-        </div>
-
-        <div className="bg-white border border-gray-300 rounded-lg p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <List className="w-5 h-5 text-blue-600" />
-            <span className="text-sm font-medium text-gray-600">Timeline Events</span>
-          </div>
-          <p className="text-2xl font-bold text-gray-900">{timeline.length}</p>
-        </div>
-      </div>
-
-      {/* Walkthrough List */}
-      <div className="bg-white border border-gray-300 rounded-lg p-6">
-        <h3 className="text-lg font-semibold text-gray-900 mb-4 border-b pb-2">
-          Step-by-Step Walkthrough
-        </h3>
-        {steps.length === 0 ? (
-          <p className="text-sm text-gray-500">No walkthrough steps generated yet.</p>
-        ) : (
-          <div className="space-y-6">
-            {steps.map((step, idx) => (
-              <div key={idx} className="grid grid-cols-1 md:grid-cols-2 gap-6 p-4 border border-gray-200 rounded-lg bg-gray-50/50">
-                <div className="space-y-3">
-                  <div className="flex items-center gap-3">
-                    <span className="bg-blue-600 text-white font-bold text-xs px-2.5 py-1 rounded">
-                      STEP {idx + 1}
-                    </span>
-                    <span className="font-semibold text-gray-800">{step.title}</span>
-                    <span className="text-xs text-gray-500 font-mono ml-auto">{step.time}</span>
-                  </div>
-                  
-                  <div className="text-sm space-y-2 border-t pt-2">
-                    <div>
-                      <span className="text-xs font-bold text-gray-500 uppercase tracking-wider block">Actions Taken</span>
-                      <p className="text-gray-700">{step.action}</p>
-                    </div>
-                    <div>
-                      <span className="text-xs font-bold text-gray-500 uppercase tracking-wider block">Observation</span>
-                      <p className="text-gray-700">{step.observation}</p>
-                    </div>
-                    <div>
-                      <span className="text-xs font-bold text-gray-500 uppercase tracking-wider block">Result</span>
-                      <p className="text-gray-700 font-medium">{step.result}</p>
-                    </div>
-                  </div>
-                </div>
-                
-                <div className="flex items-center justify-center bg-gray-100 rounded-lg border border-gray-200 aspect-video overflow-hidden">
-                  {step.screenshotUrl ? (
-                    <img
-                      src={step.screenshotUrl}
-                      alt={`Step ${idx + 1}`}
-                      className="w-full h-full object-contain"
-                    />
-                  ) : (
-                    <span className="text-xs text-gray-400">No Screenshot Captured</span>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Screenshots Gallery */}
       {screenshots.length > 0 && (
-        <div className="bg-white border border-gray-300 rounded-lg p-6">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">
-            Screenshots Gallery ({screenshots.length})
-          </h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {screenshots.map((screenshotUrl, index) => (
-              <div
-                key={index}
-                className="border border-gray-200 rounded-lg overflow-hidden bg-gray-50 hover:shadow-md transition-shadow"
-              >
-                <div className="aspect-video bg-gray-200 flex items-center justify-center">
-                  <img
-                    src={screenshotUrl.startsWith('/') || screenshotUrl.startsWith('http') ? screenshotUrl : `/api/artifacts/${executionId}/screenshot/${screenshotUrl}`}
-                    alt={`Screenshot ${index + 1}`}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-                <div className="p-2 bg-white">
-                  <p className="text-xs text-gray-600">
-                    Screenshot {index + 1}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+        <Card>
+          <CardHeader><CardTitle><h3>Screenshots ({screenshots.length})</h3></CardTitle></CardHeader>
+          <CardContent>
+            <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {screenshots.map((file, index) => (
+                <li key={index} className="overflow-hidden rounded-xl border">
+                  <div className="flex aspect-video items-center justify-center bg-muted">
+                    <EvidenceImage src={screenshotUrl(executionId, file)} alt={`Screenshot ${index + 1}`} className="h-full w-full object-cover" />
+                  </div>
+                  <p className="p-2 text-xs text-muted-foreground">Screenshot {index + 1}</p>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
       )}
 
-      {/* Timeline Summary */}
       {timeline.length > 0 && (
-        <div className="bg-white border border-gray-300 rounded-lg p-6">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">
-            Full Execution Logs
-          </h3>
-          <div className="space-y-2">
-            {timeline.slice(-8).map((event, index) => (
-              <div
-                key={index}
-                className="flex items-center justify-between py-2 border-b border-gray-200 last:border-0"
-              >
-                <div className="flex items-center gap-2">
-                  <div
-                    className={`w-2 h-2 rounded-full ${
-                      event.type === 'error'
-                        ? 'bg-red-500'
-                        : event.type === 'warning'
-                        ? 'bg-yellow-500'
-                        : 'bg-green-500'
-                    }`}
-                  />
-                  <span className="text-sm text-gray-700">{event.event}</span>
-                </div>
-                <span className="text-xs text-gray-500 font-mono">
-                  +{typeof event.time === 'number' ? event.time.toFixed(2) : event.time}s
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
+        <Card>
+          <CardHeader><CardTitle><h3>Last log lines</h3></CardTitle></CardHeader>
+          <CardContent>
+            <ul className="flex flex-col">
+              {timeline.slice(-8).map((event, index) => (
+                <li key={index} className="flex items-center justify-between gap-4 border-b py-2 last:border-0">
+                  <span className="flex items-center gap-2 text-sm">
+                    <span
+                      aria-hidden="true"
+                      className={`size-2 shrink-0 rounded-full ${event.type === 'error' ? 'bg-destructive' : event.type === 'warning' ? 'bg-warning' : 'bg-success'}`}
+                    />
+                    {event.event}
+                  </span>
+                  <span className="font-mono text-xs text-muted-foreground">
+                    +{typeof event.time === 'number' ? event.time.toFixed(2) : event.time}s
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
       )}
+    </div>
+  );
+}
+
+function Metric({ icon, label, value }: { icon: ReactNode; label: string; value: string | number }) {
+  return (
+    <Card size="sm">
+      <CardContent className="flex flex-col gap-1">
+        <span className="flex items-center gap-2 text-xs font-medium tracking-wide text-muted-foreground uppercase [&>svg]:size-4 [&>svg]:text-primary">
+          {icon}{label}
+        </span>
+        <span className="font-mono text-2xl font-semibold">{value}</span>
+      </CardContent>
+    </Card>
+  );
+}
+
+function StepPart({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{term}</dt>
+      <dd>{children}</dd>
     </div>
   );
 }

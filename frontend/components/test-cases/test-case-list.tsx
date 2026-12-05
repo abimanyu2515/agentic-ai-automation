@@ -18,13 +18,15 @@ import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import type { Requirement } from '@/lib/api/requirements';
 import type { Scenario } from '@/lib/api/scenarios';
-import { type TestCase, addTestCaseNote, deleteTestCase, listTestCaseNotes, updateTestCase } from '@/lib/api/test-cases';
+import { type GoldenMatch, type TestCase, addTestCaseNote, deleteTestCase, listTestCaseNotes, updateTestCase } from '@/lib/api/test-cases';
 import type { Edge } from '@/lib/edge';
 import { keys } from '@/lib/query';
+import { goldenMatchOf } from '@/lib/golden';
 import { requirementLabel } from '@/lib/requirements';
 import { EVALUATION, VALIDATION, healBadge, runBadge } from '@/lib/test-cases';
 import { useDecisions } from '@/lib/use-decisions';
 import { EditTestCaseDialog } from './edit-test-case-dialog';
+import { GoldenMatchCell } from './golden-dataset';
 import { GenerateTestData, ScriptActions } from './script-actions';
 import { ScriptHealSection } from './script-heal';
 
@@ -43,9 +45,12 @@ interface ListProps {
   empty: ReactNode;
   /** More buttons for the selected test cases, such as the batch runs. */
   actions?: (selectedIds: string[]) => ReactNode;
+  /** The golden dataset comparison, keyed by test case ID. Null or missing hides the Golden match column. */
+  golden?: Record<string, GoldenMatch> | null;
 }
 
-export function TestCaseList({ projectId, testCases, scenarios, requirements, isQueue = false, empty, actions }: ListProps) {
+export function TestCaseList(props: ListProps) {
+  const { projectId, testCases, scenarios, requirements, isQueue = false, empty, actions, golden = null } = props;
   const client = useQueryClient();
   const canEdit = useCan('TestCases.edit');
   const canRun = useCan('Executions.create');
@@ -114,6 +119,7 @@ export function TestCaseList({ projectId, testCases, scenarios, requirements, is
                 {/* Waiting test cases have no script yet: scripts are written for approved ones. */}
                 {!isQueue && <TableHead>Last run</TableHead>}
                 {!isQueue && <TableHead>Script</TableHead>}
+                {golden && <TableHead>Golden match</TableHead>}
                 {isQueue && <TableHead>Decision</TableHead>}
               </TableRow>
             </TableHeader>
@@ -134,6 +140,7 @@ export function TestCaseList({ projectId, testCases, scenarios, requirements, is
                     reason={reasons.get(testCase.id) ?? null}
                     isSaving={isSaving}
                     onDecide={(decision) => decide([testCase.id], decision)}
+                    golden={golden && goldenMatchOf(golden, testCase.id)}
                   />
                 );
               })}
@@ -158,10 +165,12 @@ interface RowProps {
   reason: string | null;
   isSaving: boolean;
   onDecide: (decision: 'approve' | 'reject') => void;
+  /** This row's golden match, or null when the column is hidden. */
+  golden: GoldenMatch | null;
 }
 
 function TestCaseRows(props: RowProps) {
-  const { projectId, testCase, scenario, requirement, isQueue, canSelect, isSelected, onSelect, reason, isSaving, onDecide } = props;
+  const { projectId, testCase, scenario, requirement, isQueue, canSelect, isSelected, onSelect, reason, isSaving, onDecide, golden } = props;
   const canEdit = useCan('TestCases.edit');
   const [isOpen, setIsOpen] = useState(false);
   const { id, title, evaluation_status: evaluation } = testCase;
@@ -226,11 +235,12 @@ function TestCaseRows(props: RowProps) {
             </div>
           </TableCell>
         )}
+        {golden && <TableCell><GoldenMatchCell match={golden} title={title} /></TableCell>}
         {isQueue && <TableCell><div className="flex gap-2">{decisionButtons}</div></TableCell>}
       </TableRow>
       {isOpen && (
         <TableRow id={detailsId} className="hover:bg-transparent">
-          <TableCell colSpan={isQueue ? 4 + Number(canSelect) : 5 + Number(canSelect)} className="whitespace-normal">
+          <TableCell colSpan={(isQueue ? 4 : 5) + Number(canSelect) + Number(Boolean(golden))} className="whitespace-normal">
             <TestCaseDetails
               projectId={projectId} testCase={testCase} requirement={requirement} isQueue={isQueue} decisionButtons={decisionButtons}
             />
@@ -261,10 +271,10 @@ function TestCaseDetails({ projectId, testCase, requirement, isQueue, decisionBu
         </Detail>
       )}
       <Detail title="Steps">
-        <ol className="list-decimal pl-5">{steps.map((step, index) => <li key={index} className="break-words">{step}</li>)}</ol>
+        <ol className="list-decimal pl-5">{steps.map((step, index) => <li key={index} className=" wrap-break-word">{step}</li>)}</ol>
       </Detail>
-      <Detail title="Expected result"><p className="break-words whitespace-pre-wrap">{testCase.expected_result}</p></Detail>
-      {testCase.evaluation_reason && <Detail title="Evaluation"><p className="break-words">{testCase.evaluation_reason}</p></Detail>}
+      <Detail title="Expected result"><p className=" wrap-break-word whitespace-pre-wrap">{testCase.expected_result}</p></Detail>
+      {testCase.evaluation_reason && <Detail title="Evaluation"><p className=" wrap-break-word">{testCase.evaluation_reason}</p></Detail>}
       {dataSets.length > 0 && <Detail title={`Generated test data (${dataSets.length})`}><TestData testCase={testCase} /></Detail>}
       <div className="grid grid-cols-[2fr_1fr] gap-4">
         <Detail title="Automation script">
@@ -272,7 +282,7 @@ function TestCaseDetails({ projectId, testCase, requirement, isQueue, decisionBu
             ? <ScriptActions projectId={projectId} requirementId={requirement.id} testCase={testCase} />
             : <p className="text-muted-foreground">The requirement of this test case is gone.</p>}
           {testCase.script_validation_diagnostic && (
-            <p className="mt-2 break-words text-muted-foreground">
+            <p className="mt-2  wrap-break-word text-muted-foreground">
               Last check ({testCase.script_validation_attempts} {testCase.script_validation_attempts === 1 ? 'attempt' : 'attempts'}):{' '}
               {testCase.script_validation_diagnostic}
             </p>

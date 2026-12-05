@@ -1,7 +1,6 @@
 """Adding requirements manually or by file import must never replace existing ones."""
 
 import io
-from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -107,10 +106,39 @@ def test_xlsx_rows_without_ids_each_become_a_requirement(service, project):
     assert len({r.requirement_id for r in requirements}) == 3
 
 
-def test_pdf_requirements_can_be_parsed_without_pymupdf(service):
-    pdf_path = Path(__file__).resolve().parents[2] / "Sample-TestCases_HotelApplication.pdf"
+def _text_pdf(lines: list[str]) -> bytes:
+    """A one page PDF holding `lines` as real text, built by hand so no sample file is needed."""
+    text = " ".join(f"({line}) Tj T*" for line in lines)
+    content = f"BT /F1 12 Tf 14 TL 72 720 Td {text} ET".encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R"
+        b" /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    pdf, offsets = b"%PDF-1.4\n", []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(pdf))
+        pdf += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    xref = len(pdf)
+    pdf += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    pdf += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    return pdf
 
-    blocks = service.parse_requirements_from_file(pdf_path.name, pdf_path.read_bytes())
+
+def test_pdf_requirements_can_be_parsed_without_pymupdf(service):
+    # Spec 0014 removed the hotel sample PDF from the repo root, so the test makes its own.
+    pdf = _text_pdf([
+        "REQ-1 Room booking",
+        "Guests can search for free rooms by date and book one.",
+        "REQ-2 Cancellation",
+        "Guests can cancel a booking up to one day before arrival.",
+    ])
+
+    blocks = service.parse_requirements_from_file("requirements.pdf", pdf)
 
     assert blocks
     assert any(block["description"].strip() for block in blocks)

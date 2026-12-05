@@ -51,6 +51,13 @@ class ProjectDB(Base):
     visual_gate_mode = Column(String(10), nullable=False, default="warn", server_default="warn")
     visual_threshold_percent = Column(Float, nullable=False, default=0.1, server_default=text("0.1"))
     visual_mask_selectors = Column(JSON, nullable=False, default=list, server_default=text("'[]'"))
+    # Spec 0014, AC-24: golden dataset file, all null without one.
+    golden_dataset_filename = Column(String(255), nullable=True)
+    golden_dataset_format = Column(String(10), nullable=True)
+    golden_dataset_size = Column(Integer, nullable=True)
+    golden_dataset_case_count = Column(Integer, nullable=True)
+    golden_dataset_uploaded_at = Column(DateTime(timezone=True), nullable=True)
+    golden_dataset_uploaded_by = Column(UUID(as_uuid=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
     

@@ -110,9 +110,9 @@ test('a run goes from the picker to its evidence, and stays closed to others', a
   // Live, through one stream
   await page.goto(`/execution/${executionId}`);
   await expect(page).toHaveURL(`/projects/${projectId}/workspace/runs/${executionId}`);
-  await page.getByRole('button', { name: 'browser' }).click();
+  await page.getByRole('tab', { name: 'Browser' }).click();
   await expect(page.getByAltText('Browser view')).toBeVisible();
-  await expect(page.getByText('Status: completed')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Workspace run, status Passed')).toBeVisible({ timeout: 60_000 });
 
   // Evidence needs the login
   const { screenshots } = (await (await page.request.get(`/api/status?id=${executionId}`)).json()).artifacts;
@@ -152,7 +152,7 @@ test('a link from the old UI asks before it runs', async ({ page }) => {
   await expect(question).toBeHidden();
   await expect(page).not.toHaveURL(/auto_run/);
   await page.reload();
-  await expect(page.getByText('Batch Queue (1 Test Cases)')).toBeVisible();
+  await expect(page.getByText('Batch queue, 1 test case')).toBeVisible();
   await expect(question).toBeHidden();
   expect(starts).toEqual([]);
 

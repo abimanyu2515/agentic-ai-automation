@@ -4,6 +4,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Editor from '@monaco-editor/react';
 import { useTheme } from 'next-themes';
+import { toast } from 'sonner';
+import { ChevronDownIcon, CircleAlertIcon, LockIcon, PlayIcon, SaveIcon, SnowflakeIcon } from 'lucide-react';
+import { ExecutionList } from '@/components/execution-list';
+import { PageHeader } from '@/components/page';
+import { useCan } from '@/components/shell/providers';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -14,9 +20,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { ExecutionList } from '@/components/execution-list';
-import { Play, Code2, Save, ChevronDown } from 'lucide-react';
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Spinner } from '@/components/ui/spinner';
+import { Textarea } from '@/components/ui/textarea';
+import { type Edge, edgeColor } from '@/lib/edge';
 import type { Execution, ExecutionStatus } from '@/lib/playwright/execution-queue';
 import { ApiError } from '@/lib/api/client';
 import { isFinished } from '@/lib/api/stream';
@@ -34,7 +46,10 @@ import {
   saveScript,
   startRun,
 } from '@/lib/api/workspace';
+import { takeRunOffer } from '@/lib/auto-run';
 import { routes } from '@/lib/routes';
+import { runStatusLook } from '@/lib/run-status';
+import { cn } from '@/lib/utils';
 
 // How a case of the batch ended. `skipped` has no script or could not start.
 type BatchResult = ExecutionStatus | 'error' | 'skipped';
@@ -69,6 +84,10 @@ interface WorkspaceProps {
 
 export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId, askToRun }: WorkspaceProps) {
   const router = useRouter();
+  // Each button follows the FastAPI or Next.js route it calls (spec 0014, *Permission map*).
+  const canRun = useCan('Executions.create');
+  const canEdit = useCan('TestCases.edit');
+
   const [script, setScript] = useState('');
   const [executions, setExecutions] = useState<Execution[]>([]);
   const [queue, setQueue] = useState<string[]>([]);
@@ -76,14 +95,13 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
   const [runsError, setRunsError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Recent Executions starts collapsed; the user opens it when they want the history.
+  // Recent runs start collapsed; the user opens them when they want the history.
   const [showExecutions, setShowExecutions] = useState(false);
 
   const [testCaseId, setTestCaseId] = useState<string | null>(initialTestCaseId);
   const [testCases, setTestCases] = useState<TestCaseSummary[]>([]);
   const [testCaseTitle, setTestCaseTitle] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState(false);
   const [isFrozen, setIsFrozen] = useState(false);
   const [scenario, setScenario] = useState<WorkspaceScenario | null>(null);
   const [uploadTestData, setUploadTestData] = useState(false);
@@ -128,8 +146,10 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
           const { test_cases } = await getWorkspaceBatch(projectId, batchIds);
           if (left || test_cases.length === 0) return;
           setBatchTestCases(test_cases);
-          showBatchCase(test_cases[0], 'Batch Case');
-          setIsAskingToRun(askToRun);
+          showBatchCase(test_cases[0], 'Batch case');
+          // The old UI's `auto_run=1`, or the offer of "Generate test data and run".
+          // Either way it only asks; nothing runs without a click.
+          setIsAskingToRun(takeRunOffer(projectId, batchIds.split(',')) || askToRun);
           return;
         }
         if (initialTestCaseId) {
@@ -138,7 +158,7 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
           setScript(data.playwright_script ?? '');
           setIsFrozen(data.is_frozen ?? false);
           setScenario(data.scenario ?? null);
-          setTestCaseTitle(`Test Case: ${initialTestCaseId.substring(0, 8)}`);
+          setTestCaseTitle(`Test case ${initialTestCaseId.substring(0, 8)}`);
         }
         const cases = await listTestCases(projectId);
         if (!left) setTestCases(cases);
@@ -174,15 +194,13 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
   };
 
   // Save script back to FastAPI
-  const handleSave = async () => {
+  const handleSave = async (quiet = false) => {
     if (isFrozen || !testCaseId) return;
     setIsSaving(true);
-    setSaveSuccess(false);
     setError(null);
     try {
       await saveScript(projectId, testCaseId, script);
-      setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 2000);
+      if (!quiet) toast.success('Script saved');
     } catch (err) {
       setError(`Save failed: ${messageOf(err)}`);
     } finally {
@@ -203,7 +221,7 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
 
     for (const [i, testCase] of batchTestCases.entries()) {
       setCurrentBatchIndex(i);
-      showBatchCase(testCase, `Batch Case [${i + 1}/${batchTestCases.length}]`);
+      showBatchCase(testCase, `Batch case ${i + 1} of ${batchTestCases.length}`);
 
       let result: BatchResult = 'skipped';
       if (!testCase.playwright_script) {
@@ -229,7 +247,7 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
 
     setIsBatchRunning(false);
     setCurrentBatchIndex(null);
-    setTestCaseTitle(`Batch Execution Completed (${batchTestCases.length} runs)`);
+    setTestCaseTitle(`Batch finished, ${batchTestCases.length} runs`);
     if (problems.length > 0) setError(`Not run: ${problems.join('; ')}`);
     await fetchExecutions();
   };
@@ -244,9 +262,9 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
     setError(null);
 
     try {
-      // Auto-save script back to FastAPI before execution to keep it authoritative (if not frozen)
-      if (testCaseId && !isFrozen && overrideScript === undefined) {
-        await handleSave();
+      // Save first, so FastAPI keeps the script that ran (unless it is frozen).
+      if (testCaseId && canEdit && !isFrozen && overrideScript === undefined) {
+        await handleSave(true);
       }
       await startRun({
         script: overrideScript ?? script,
@@ -283,8 +301,12 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
     }));
   };
 
+  const isBatch = batchTestCases.length > 0;
+  const isBusy = isLoading || isBatchRunning;
+  const passed = executions.filter((e) => e?.metadata?.status === 'completed').length;
+
   return (
-    <div className="-m-6">
+    <div className="flex flex-col gap-6">
       <AlertDialog open={isAskingToRun} onOpenChange={(open) => !open && closeQuestion()}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -296,316 +318,248 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                closeQuestion();
-                void runBatchSequentially();
-              }}
-            >
-              Run
-            </AlertDialogAction>
+            {canRun && (
+              <AlertDialogAction
+                onClick={() => {
+                  closeQuestion();
+                  void runBatchSequentially();
+                }}
+              >
+                Run
+              </AlertDialogAction>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Header */}
-        <div className="mb-8 flex justify-between items-start">
-          <div>
-            <div className="flex items-center gap-3 mb-2">
-              <Code2 className="w-8 h-8 text-blue-600" />
-              <h1 className="text-4xl font-bold text-foreground">Playwright Workspace</h1>
-            </div>
-            <p className="text-muted-foreground">
-              {testCaseTitle 
-                ? `${testCaseTitle} — Persisted to the Enterprise Platform`
-                : 'Author, verify, and run browser automation scripts'}
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            {testCaseId && (
-              <Button
-                onClick={handleSave}
-                disabled={isSaving || isLoading}
-                variant="outline"
-                className="border-border text-foreground hover:bg-muted"
-              >
-                <Save className="w-4 h-4 mr-2" />
-                {isSaving ? 'Saving...' : 'Save Changes'}
-              </Button>
+
+      <PageHeader
+        title="Playwright workspace"
+        description={testCaseTitle ?? 'Write, check, and run browser automation scripts for this project.'}
+      >
+        {testCaseId && canEdit && (
+          <Button variant="outline" onClick={() => void handleSave()} disabled={isFrozen || isSaving || isBusy}>
+            {isSaving ? <Spinner data-icon="inline-start" /> : <SaveIcon data-icon="inline-start" />}
+            {isSaving ? 'Saving' : 'Save changes'}
+          </Button>
+        )}
+      </PageHeader>
+
+      {/* Counts of this project's workspace runs */}
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <Metric label="Runs" value={executions.length} edge="primary" />
+        <Metric label="Queued" value={queue.length} edge="teal" />
+        <Metric label="Running" value={current ? 1 : 0} edge="warning" />
+        <Metric label="Completed" value={passed} edge="success" />
+      </div>
+
+      {error && (
+        <Alert variant="destructive">
+          <CircleAlertIcon />
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+
+      {isBatch && (
+        <Card>
+          <CardHeader>
+            <CardTitle><h2>Batch queue, {batchTestCases.length} test case{batchTestCases.length === 1 ? '' : 's'}</h2></CardTitle>
+            <CardDescription>The cases run one after the other in this workspace, in one shared browser session.</CardDescription>
+            {canRun && (
+              <CardAction>
+                <Button onClick={() => void runBatchSequentially()} disabled={isBatchRunning}>
+                  {isBatchRunning ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
+                  {isBatchRunning ? 'Running the batch' : 'Run selected batch'}
+                </Button>
+              </CardAction>
             )}
-          </div>
-        </div>
-
-
-
-        {/* Batch Queue View */}
-        {batchTestCases.length > 0 && (
-          <div className="mb-6 bg-card border border-border rounded-lg p-5 shadow-lg">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
-              <div>
-                <h3 className="font-semibold text-xl text-foreground flex items-center gap-2">
-                  📦 Batch Queue ({batchTestCases.length} Test Cases)
-                </h3>
-                <p className="text-muted-foreground text-sm">
-                  Executing test cases sequentially within the Playwright Workspace using a shared browser session.
-                </p>
-              </div>
-              <Button
-                onClick={runBatchSequentially}
-                disabled={isBatchRunning}
-                className="bg-green-600 hover:bg-green-700 text-white font-semibold cursor-pointer px-6 py-2 rounded-lg"
-              >
-                {isBatchRunning ? 'Running Batch Sequential Queue...' : 'Run Selected Batch'}
-              </Button>
-            </div>
-            
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+          </CardHeader>
+          <CardContent>
+            <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {batchTestCases.map((tc, idx) => {
                 const isActive = currentBatchIndex === idx;
                 const result = batchResults[tc.id];
-                const isCompleted = !isActive && result === 'completed';
-                const isNotPassed = !isActive && result !== undefined && !isCompleted;
-                const isPending = !isActive && result === undefined;
-                
+                const look = runStatusLook(isActive ? 'running' : result);
+                const isShown = testCaseId === tc.id;
                 return (
-                  <div
-                    key={tc.id}
-                    className={`p-4 rounded-xl border text-sm flex items-center justify-between cursor-pointer transition-all duration-200 ${
-                      isActive
-                        ? 'border-blue-500 bg-blue-500/10 shadow-md ring-1 ring-blue-500/30'
-                        : isCompleted
-                        ? 'border-green-500/30 bg-green-500/5 hover:bg-green-500/10'
-                        : 'border-border bg-muted/20 hover:bg-muted/40 hover:border-muted-foreground/30'
-                    }`}
-                    onClick={() => {
-                      if (!isBatchRunning) {
-                        showBatchCase(tc, `Batch Case [${idx + 1}/${batchTestCases.length}]`);
-                      }
-                    }}
-                  >
-                    <div className="truncate pr-2">
-                      <p className="font-semibold truncate text-foreground">{tc.title}</p>
-                      <p className="text-xs text-muted-foreground truncate font-mono mt-0.5">{tc.id.substring(0, 8)}</p>
-                    </div>
-                    <div>
-                      {isActive && <span className="text-xs bg-blue-500/20 text-blue-400 font-semibold px-2.5 py-0.5 rounded-full animate-pulse border border-blue-500/30">Running</span>}
-                      {isCompleted && <span className="text-xs bg-green-500/20 text-green-400 font-semibold px-2.5 py-0.5 rounded-full border border-green-500/30">Passed</span>}
-                      {isNotPassed && <span className="text-xs bg-red-500/20 text-red-400 font-semibold px-2.5 py-0.5 rounded-full border border-red-500/30 capitalize">{result}</span>}
-                      {isPending && <span className="text-xs bg-muted text-muted-foreground font-semibold px-2.5 py-0.5 rounded-full border border-border">Pending</span>}
-                    </div>
-                  </div>
+                  <li key={tc.id}>
+                    <button
+                      type="button"
+                      disabled={isBatchRunning}
+                      aria-current={isShown ? 'true' : undefined}
+                      onClick={() => showBatchCase(tc, `Batch case ${idx + 1} of ${batchTestCases.length}`)}
+                      className={cn(
+                        'flex w-full items-center justify-between gap-3 rounded-xl border border-l-4 bg-card p-3 text-left text-sm transition-colors outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default',
+                        look.edge ? edgeColor[look.edge] : 'border-l-border',
+                        isShown && 'bg-muted/50',
+                      )}
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium">{tc.title}</span>
+                        <span className="block truncate font-mono text-xs text-muted-foreground">{tc.id.substring(0, 8)}</span>
+                      </span>
+                      <Badge variant={result === undefined && !isActive ? 'outline' : look.badge}>
+                        {result === undefined && !isActive ? 'Waiting' : look.label}
+                      </Badge>
+                    </button>
+                  </li>
                 );
               })}
+            </ol>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle><h2>Script</h2></CardTitle>
+          <CardDescription>
+            {isFrozen ? 'This script is frozen. It runs as it is and cannot be saved.' : 'Saved to the test case before each run.'}
+          </CardDescription>
+          <CardAction>
+            {isFrozen && <Badge variant="outline"><LockIcon />Frozen</Badge>}
+            {!isFrozen && testCaseId && canEdit && (
+              <Button variant="outline" size="sm" onClick={() => void handleFreeze()}>
+                <SnowflakeIcon data-icon="inline-start" />Freeze script
+              </Button>
+            )}
+          </CardAction>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          {scenario && (
+            <div className="rounded-lg border bg-muted/40 p-3 text-sm">
+              <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Scenario</p>
+              <p className="font-medium">{scenario.scenario_name}</p>
+              {scenario.description && <p className="text-muted-foreground">{scenario.description}</p>}
             </div>
+          )}
+
+          {!batchIds && (
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="test-case">Test case</Label>
+              <select
+                id="test-case"
+                value={testCaseId ?? ''}
+                disabled={isBusy || isSaving}
+                onChange={(e) =>
+                  router.push(routes.workspace(projectId, {
+                    test_case_id: e.target.value,
+                    test_cycle_id: testCycleId,
+                  }))
+                }
+                className="h-9 w-full max-w-xl rounded-lg border border-input bg-field px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
+              >
+                <option value="">{testCases.length > 0 ? 'Choose a test case' : 'No test cases in this project'}</option>
+                {testCases.map((testCase) => (
+                  <option key={testCase.id} value={testCase.id}>{testCase.title}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="overflow-hidden rounded-lg border">
+            <Editor
+              height="420px"
+              defaultLanguage="typescript"
+              value={script}
+              onChange={(val) => setScript(val || '')}
+              theme={resolvedTheme === 'light' ? 'vs' : 'vs-dark'}
+              options={{
+                minimap: { enabled: false },
+                fontSize: 13,
+                lineNumbers: 'on',
+                automaticLayout: true,
+                tabSize: 2,
+                readOnly: false,
+                ariaLabel: 'Playwright script',
+              }}
+            />
           </div>
-        )}
 
-        <div className="grid grid-cols-1 gap-6">
-          {/* Script Editor, then Recent Executions, then Status */}
-          <div className="space-y-4">
-            <div className="bg-card rounded-lg border border-border p-4 shadow-sm">
-              <h2 className="text-lg font-semibold mb-3 flex items-center justify-between text-foreground">
-                <span className="flex items-center gap-2">
-                  <Code2 className="w-5 h-5" />
-                  Monaco Editor
-                </span>
-                {isFrozen && <span className="text-xs bg-red-500/10 border border-red-500/30 text-red-400 px-2 py-0.5 rounded flex items-center gap-1 font-normal">🔒 Locked</span>}
-                {!isFrozen && testCaseId && (
-                  <Button
-                    onClick={handleFreeze}
-                    variant="outline"
-                    className="h-7 text-xs border-red-500/30 text-red-400 hover:bg-red-500/10"
-                  >
-                    Freeze Code
-                  </Button>
-                )}
-              </h2>
-
-              {scenario && (
-                <div className="p-3 bg-muted/30 border border-border rounded text-sm mb-3">
-                  <div className="font-semibold text-foreground mb-1 flex items-center gap-1.5">
-                    <span className="text-xs text-muted-foreground uppercase font-normal">Scenario:</span>
-                    {scenario.scenario_name}
-                  </div>
-                  <p className="text-muted-foreground text-xs">{scenario.description}</p>
-                </div>
-              )}
-              
-              {!batchIds && (
-                <div className="mb-3">
-                  <label htmlFor="test-case" className="mb-1 block text-sm text-foreground">Test case</label>
-                  <select
-                    id="test-case"
-                    value={testCaseId ?? ''}
-                    disabled={isLoading || isSaving}
-                    onChange={(e) =>
-                      router.push(routes.workspace(projectId, {
-                        test_case_id: e.target.value,
-                        test_cycle_id: testCycleId,
-                      }))
-                    }
-                    className="w-full rounded border border-border bg-card p-2 text-sm text-foreground"
-                  >
-                    <option value="">{testCases.length > 0 ? 'Choose a test case' : 'No test cases in this project'}</option>
-                    {testCases.map((testCase) => (
-                      <option key={testCase.id} value={testCase.id}>{testCase.title}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div className="border border-border rounded overflow-hidden">
-                <Editor
-                  height="400px"
-                  defaultLanguage="typescript"
-                  value={script}
-                  onChange={(val) => setScript(val || '')}
-                  theme={resolvedTheme === 'light' ? 'vs' : 'vs-dark'}
-                  options={{
-                    minimap: { enabled: false },
-                    fontSize: 13,
-                    lineNumbers: 'on',
-                    automaticLayout: true,
-                    tabSize: 2,
-                    readOnly: false
+          <div className="flex flex-col gap-3 border-t pt-4">
+            <Label className="cursor-pointer">
+              <Checkbox checked={uploadTestData} onCheckedChange={(checked) => setUploadTestData(checked === true)} />
+              Send test data with the run
+            </Label>
+            {uploadTestData && (
+              <div className="flex flex-col gap-2">
+                <Input
+                  type="file"
+                  accept=".json,.csv,.txt"
+                  aria-label="Test data file"
+                  className="max-w-sm"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void file.text().then(setTestDataText);
                   }}
                 />
+                <Textarea
+                  aria-label="Test data"
+                  placeholder="Paste or upload test data (JSON, CSV, or plain text)"
+                  value={testDataText}
+                  onChange={(e) => setTestDataText(e.target.value)}
+                  className="min-h-24 font-mono text-xs"
+                />
               </div>
+            )}
+          </div>
 
-              <div className="mt-4 border-t border-border pt-3">
-                <label className="flex items-center gap-2 text-sm text-foreground cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={uploadTestData}
-                    onChange={(e) => setUploadTestData(e.target.checked)}
-                    className="rounded border-border bg-card text-blue-600 focus:ring-blue-500 cursor-pointer"
-                  />
-                  <span>Are you willing to upload test data?</span>
-                </label>
-                
-                {uploadTestData && (
-                  <div className="mt-2 space-y-2">
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="file"
-                        accept=".json,.csv,.txt"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            const reader = new FileReader();
-                            reader.onload = (evt) => {
-                              setTestDataText(evt.target?.result as string || "");
-                            };
-                            reader.readAsText(file);
-                          }
-                        }}
-                        className="text-xs text-muted-foreground file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-blue-600/10 file:text-blue-400 hover:file:bg-blue-600/20 cursor-pointer"
-                      />
-                    </div>
-                    <textarea
-                      placeholder="Paste or upload test data (JSON, CSV or plain text) here before execution..."
-                      value={testDataText}
-                      onChange={(e) => setTestDataText(e.target.value)}
-                      className="w-full h-24 p-2 bg-muted/30 border border-border rounded text-xs text-foreground font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="flex gap-2 mt-4">
-                <Button
-                  onClick={() => handleExecute()}
-                  disabled={isLoading || isBatchRunning || !script.trim()}
-                  className="w-full bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
-                >
-                  <Play className="w-4 h-4 mr-2" />
-                  {isLoading || isBatchRunning ? 'Running...' : batchTestCases.length > 0 ? 'Run Selected Batch' : 'Execute Script'}
-                </Button>
-              </div>
-
-              {saveSuccess && (
-                <div className="mt-4 p-2 bg-green-500/10 border border-green-500/30 rounded text-green-400 text-sm text-center">
-                  Changes successfully saved to Enterprise Platform!
-                </div>
-              )}
-
-              {error && (
-                <div role="alert" className="mt-4 p-3 bg-red-500/10 border border-red-500/30 rounded text-red-400 text-sm">
-                  {error}
-                </div>
-              )}
+          {canRun && (
+            <div>
+              <Button onClick={() => void handleExecute()} disabled={isBusy || !script.trim()}>
+                {isBusy ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
+                {isBusy ? 'Running' : isBatch ? 'Run selected batch' : 'Execute Script'}
+              </Button>
             </div>
+          )}
+        </CardContent>
+      </Card>
 
-            {/* Recent Executions - below the Monaco Editor */}
-            <div className="bg-card rounded-lg border border-border p-4 shadow-sm">
-              <h2 className="text-lg font-semibold text-foreground">
-                <button
-                  type="button"
-                  className="flex w-full items-center justify-between gap-2 text-left"
-                  aria-expanded={showExecutions}
-                  aria-controls="recent-executions"
-                  onClick={() => setShowExecutions((open) => !open)}
-                >
-                  <span>
-                    Recent Executions{' '}
-                    <span className="text-sm font-normal text-muted-foreground">({executions.length})</span>
-                  </span>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className={`h-5 w-5 text-muted-foreground transition-transform ${showExecutions ? 'rotate-180' : ''}`}
-                  />
-                </button>
-              </h2>
-              {runsError && (
-                <p role="alert" className="mt-2 text-sm text-red-400">The runs could not be loaded: {runsError}</p>
-              )}
-              {showExecutions && (
-              <div id="recent-executions" className="mt-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <h2>
+              <button
+                type="button"
+                className="flex items-center gap-2 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                aria-expanded={showExecutions}
+                aria-controls="recent-executions"
+                onClick={() => setShowExecutions((open) => !open)}
+              >
+                Recent runs <span className="font-normal text-muted-foreground">({executions.length})</span>
+                <ChevronDownIcon aria-hidden="true" className={cn('size-4 text-muted-foreground transition-transform', showExecutions && 'rotate-180')} />
+              </button>
+            </h2>
+          </CardTitle>
+          <CardDescription>Open a run for its live view, timeline, and evidence.</CardDescription>
+        </CardHeader>
+        {(runsError || showExecutions) && (
+          <CardContent id="recent-executions" className="flex flex-col gap-3">
+            {runsError && <p role="alert" className="text-sm text-destructive">The runs could not be loaded: {runsError}</p>}
+            {showExecutions && (
               <ExecutionList
                 projectId={projectId}
                 executions={executions}
-                queue={queue}
-                current={current}
-                onStatusChange={handleStatusChange}
-                onRerun={(rerunScript) => {
+                onStatusChange={canRun ? handleStatusChange : undefined}
+                onRerun={canRun ? (rerunScript) => {
                   setScript(rerunScript);
-                  handleExecute(rerunScript);
-                }}
+                  void handleExecute(rerunScript);
+                } : undefined}
               />
-              </div>
-              )}
-            </div>
-
-            {/* Status Summary */}
-            <div className="bg-card rounded-lg border border-border p-4 shadow-sm">
-              <h3 className="font-semibold mb-3 text-foreground">Status</h3>
-              <div className="space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Total Executions</span>
-                  <span className="font-mono text-foreground">{executions.length}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Queued</span>
-                  <span className="font-mono text-purple-600">{queue.length}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Running</span>
-                  <span className="font-mono text-blue-600">
-                    {current ? '1' : '0'}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Completed</span>
-                  <span className="font-mono text-green-600">
-                    {executions.filter((e) => e?.metadata?.status === 'completed')
-                      .length}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+            )}
+          </CardContent>
+        )}
+      </Card>
     </div>
+  );
+}
+
+function Metric({ label, value, edge }: { label: string; value: number; edge: Edge }) {
+  return (
+    <Card size="sm" edge={edge}>
+      <CardContent className="flex flex-col gap-1">
+        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{label}</span>
+        <span className="font-mono text-2xl font-semibold">{value}</span>
+      </CardContent>
+    </Card>
   );
 }

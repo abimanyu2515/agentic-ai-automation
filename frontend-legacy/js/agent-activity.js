@@ -2,7 +2,7 @@
 // request runs. The page picks an activity id, sends it as X-Activity-Id with
 // the request, and polls that id until the request settles.
 import { API } from './api.js?v=35';
-import { escapeHTML } from './components.js?v=13';
+import { escapeHTML } from './components.js?v=14';
 
 const POLL_MS = 1000;
 const STATE_TEXT = { running: 'Running', done: 'Finished', failed: 'Stopped with an error', lost: 'Connection lost' };

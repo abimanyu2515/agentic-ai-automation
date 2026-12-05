@@ -42,6 +42,7 @@ A test case resolves to its project through scenario, requirement, project. A br
 | `POST /projects/{id}/executions/{eid}/sync-bug` | `Executions.edit` |
 | `POST /projects/{id}/releases`, `POST /releases/{rid}/cycles` | `Executions.create` |
 | `POST /projects/{id}/users` | `Users.edit` plus project access |
+| `PUT`, `DELETE /projects/{id}/golden-dataset` | `Projects.edit` plus project access |
 | Object repository `POST`, `PATCH`, `DELETE` | `ObjectRepository.*` plus project access |
 | `POST`, `DELETE /external-tools`, `POST /admin/reset-demo-data` | `Settings.edit` (global) |
 
@@ -176,6 +177,35 @@ GET /api/v1/projects/{project_id}
 
 **Response**: `200` — `ProjectResponse`, `404` if not found.
 
+`ProjectResponse` (here and in the project list) includes `golden_dataset`: `{filename, format, size, case_count, uploaded_at, uploaded_by}` when the project has a golden file, else `null`. `uploaded_by` is a user ID.
+
+---
+
+### Upload or Replace the Golden Dataset
+
+```
+PUT /api/v1/projects/{project_id}/golden-dataset
+```
+
+Spec 0014, AC-24 and AC-25. Multipart `file`, a `.pdf` or `.csv` of at most 10 MB. Each project holds at most one golden file (its reference test cases), and there is no default file. The file is saved at `<RAG_STORAGE_ROOT>/<project_id>/golden_dataset/golden.<format>`. That path is built from the project ID and format, never from the request.
+
+* **PDF**: `TC-<number>` blocks, each with a title ("To verify", "To check", or "Test"), numbered steps (at most 10), and an expected result. At most 200 pages. Encrypted PDFs are refused.
+* **CSV**: UTF-8 (a byte order mark is allowed), comma separated, with a header row holding `ref_id`, `title`, `steps`, `expected_result` in any case and order. Extra columns are ignored. Steps split on line breaks inside the cell, else on ` | `, and a leading `1.` or `1)` is stripped. A row with neither title nor steps is skipped, and an empty `ref_id` becomes `ROW-<n>`. At most 5,000 rows.
+
+**Access**: login (`401`), `Projects.edit` (`403`), the project (`404`), project access (`403`).
+
+**Response**: `200` — the golden dataset summary. `413` above 10 MB. `415` for another extension, or content that is not a real PDF or UTF-8 CSV. `422` for an unreadable PDF, too many pages or rows, a missing or repeated CSV column, or zero test cases found (the message gives the expected layout). On any error nothing is saved and the earlier golden file stays in use. A replacement in the other format removes the old file. Writes an audit row `GOLDEN_DATASET_UPLOAD` (module `PROJECT`) with the filename and case count.
+
+---
+
+### Remove the Golden Dataset
+
+```
+DELETE /api/v1/projects/{project_id}/golden-dataset
+```
+
+Clears the six golden dataset fields, then deletes the file. **Access** as for the upload. **Response**: `204`, also when there is no golden file, so a repeat is safe. `404` for an unknown project. Writes an audit row `GOLDEN_DATASET_DELETE` when a file was removed.
+
 ---
 
 ### Update Project
@@ -217,7 +247,7 @@ DELETE /api/v1/projects/{project_id}
 
 **Access**: a signed in user (`401`) with access to the project (`403`) and the `Projects` `delete` permission (`403`).
 
-Deleting a project also removes its uploaded knowledge files (`<RAG_STORAGE_ROOT>/<project_id>/`) right away, and deletes its RAGFlow dataset in the background. A failed dataset delete is logged and never blocks the project delete.
+Deleting a project also removes its uploaded knowledge files (`<RAG_STORAGE_ROOT>/<project_id>/`, except the `golden_dataset/` folder, which a soft deleted project keeps) right away, and deletes its RAGFlow dataset in the background. A failed dataset delete is logged and never blocks the project delete.
 
 ---
 
@@ -472,6 +502,36 @@ GET /api/v1/projects/{project_id}/testcases
   }
 ]
 ```
+
+---
+
+### Golden Dataset Comparison
+
+```
+GET /api/v1/projects/{project_id}/testcases/golden-dataset-comparison?requirement_id=<uuid>
+```
+
+Spec 0014, AC-26 and AC-27. Scores every test case of the project (the same set as `GET /testcases`), or only those of `requirement_id`, against the project's golden file. Test cases are read fresh on each call, so edits show on the next load.
+
+**Access**: login (`401`), `TestCases.view` (`403`), the project (`404`), project access (`403`). Unlike `GET /testcases`, it is not an open read route.
+
+**Response**: `200` — a map of test case ID to result, `{}` without a golden file:
+
+```json
+{
+  "<test case id>": {
+    "match_found": true,
+    "similarity_percentage": 87.4,
+    "title_similarity": 90.0,
+    "steps_similarity": 85.2,
+    "expected_result_similarity": 91.0,
+    "golden_test_case": {"ref_id": "TC-1", "title": "To verify login"}
+  },
+  "<another id>": {"match_found": false, "similarity_percentage": 0}
+}
+```
+
+Matching: an exact `ref_id` match first (trimmed and uppercased on both sides; when two golden cases share a ref ID, the first in the file wins), else the golden case with the best title (30%) and steps (70%) similarity above 0.4. The score is title 20%, steps 60%, expected result 20%, by `difflib.SequenceMatcher`, with one decimal. `409` `Golden file could not be read, upload it again` when the project has a golden file but it is missing or no longer parses.
 
 ---
 

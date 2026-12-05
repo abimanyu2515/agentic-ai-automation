@@ -10,6 +10,18 @@ export interface Project {
   target_url: string | null;
   /** Script checks may submit forms on the site only when this is on. */
   is_safe_test_environment: boolean;
+  /** The project's reference test cases, or null without a golden file (spec 0014, AC-24). */
+  golden_dataset: GoldenDataset | null;
+}
+
+export interface GoldenDataset {
+  filename: string;
+  format: 'pdf' | 'csv';
+  size: number;
+  case_count: number;
+  uploaded_at: string;
+  /** A user ID, for the audit trail. */
+  uploaded_by: string | null;
 }
 
 export interface NewProject {
@@ -41,6 +53,16 @@ export const listProjects = () => api<Project[]>('/api/v1/projects');
 export const getProject = (projectId: string) => api<Project>(at(projectId));
 export const createProject = (project: NewProject) =>
   api<Project>('/api/v1/projects', { method: 'POST', json: { ...project, framework: 'playwright' } });
+
+/** Upload or replace the golden file: a PDF or CSV of at most 10 MB. */
+export function uploadGoldenDataset(projectId: string, file: File) {
+  const body = new FormData();
+  body.append('file', file);
+  return api<GoldenDataset>(`${at(projectId)}/golden-dataset`, { method: 'PUT', body });
+}
+
+/** Safe to repeat: answers 204 also when there is no golden file. */
+export const removeGoldenDataset = (projectId: string) => api<null>(`${at(projectId)}/golden-dataset`, { method: 'DELETE' });
 
 export const listReleases = (projectId: string) => api<Release[]>(`${at(projectId)}/releases`);
 export const createRelease = (projectId: string, release: NewRelease) =>

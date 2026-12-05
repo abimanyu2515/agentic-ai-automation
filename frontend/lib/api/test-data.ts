@@ -30,3 +30,14 @@ export const generateTestDataCases = (projectId: string, requirementId: string, 
       + '/generate-testdata-tests?generate_scripts=false',
     { method: 'POST', headers: { 'X-Activity-Id': activityId } },
   );
+
+/**
+ * 20 test data rows, an approved test case for each, and their Playwright scripts, in one call.
+ * Only for a Playwright project. Runs the agent once, where the old view called it twice.
+ */
+export const generateTestDataWithScripts =(projectId: string, requirementId: string, activityId: string) =>
+  api<TestDataResult>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}`
+      + '/generate-testdata-tests',
+    { method: 'POST', headers: { 'X-Activity-Id': activityId } },
+  );

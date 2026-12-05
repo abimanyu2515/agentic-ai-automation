@@ -185,7 +185,18 @@ class KnowledgeService:
         queue a best effort delete of its dataset. `project` is the copy read
         before the delete. Never raises."""
         try:
-            shutil.rmtree(self._project_folder(project.id), ignore_errors=True)
+            # Spec 0014: a soft deleted project keeps its golden dataset file.
+            folder = self._project_folder(project.id)
+            if folder.is_dir():
+                for child in folder.iterdir():
+                    if child.name == "golden_dataset":
+                        continue
+                    if child.is_dir():
+                        shutil.rmtree(child, ignore_errors=True)
+                    else:
+                        child.unlink(missing_ok=True)
+                if not any(folder.iterdir()):
+                    folder.rmdir()
             dataset_id = getattr(project, "rag_dataset_id", None)
             if dataset_id:
                 self.indexer.enqueue_dataset_delete(project.id, dataset_id, reason="project_deleted")

@@ -58,6 +58,22 @@ const activity = (activityId: string) => ({ 'X-Activity-Id': activityId });
 
 export const listTestCases = (projectId: string) => api<TestCase[]>(at(projectId));
 
+/** How one test case compares with the project's golden file (spec 0014, AC-26). */
+export type GoldenMatch =
+  | {
+    match_found: true;
+    similarity_percentage: number;
+    title_similarity: number;
+    steps_similarity: number;
+    expected_result_similarity: number;
+    golden_test_case: { ref_id: string; title: string };
+  }
+  | { match_found: false; similarity_percentage: number };
+
+/** Keyed by test case ID. `{}` without a golden file, 409 when the file cannot be read. */
+export const getGoldenComparison = (projectId: string) =>
+  api<Record<string, GoldenMatch>>(`${at(projectId)}/golden-dataset-comparison`);
+
 /** Writes and scores test cases for the approved scenarios that have no approved test case. May take 20 minutes. */
 export const generateTestCases = (projectId: string, requirementId: string, activityId: string) =>
   api<TestCase[]>(`${ofRequirement(projectId, requirementId)}/generate-testcases`, { method: 'POST', headers: activity(activityId) });

@@ -17,6 +17,7 @@ import { generationState, isAwaitingReview, ofApprovedScenarios } from '@/lib/te
 import { useRequirementChoice } from '@/lib/use-requirement';
 import { cn } from '@/lib/utils';
 import { GenerateTestCases, testCaseArea } from './generate-test-cases';
+import { GoldenDatasetFile, GoldenProblem, useGolden } from './golden-dataset';
 import { RunSelected, ScriptCheck } from './script-tools';
 import { TestCaseList } from './test-case-list';
 
@@ -33,6 +34,7 @@ export function TestCasesPage({ projectId }: { projectId: string }) {
   const approved = shown.filter(({ evaluation_status: status }) => status === 'approved');
   const waiting = scenarios.data ? ofApprovedScenarios(all, scenarios.data).filter(isAwaitingReview).length : 0;
   const failed = [scenarios, testCases].find(({ data, error: failure }) => !data && failure);
+  const golden = useGolden(projectId);
 
   return (
     <div className="flex flex-col gap-6">
@@ -47,6 +49,7 @@ export function TestCasesPage({ projectId }: { projectId: string }) {
         )}
       </PageHeader>
 
+      <GoldenDatasetFile projectId={projectId} />
       {error && <LoadError what="The requirements" error={error} onRetry={retry} />}
       {!error && isPending && <PageLoading />}
       {!error && !isPending && !requirement && (
@@ -79,12 +82,14 @@ export function TestCasesPage({ projectId }: { projectId: string }) {
           )}
           {scenarios.data && testCases.data && (
             <>
+              {golden.problem && <GoldenProblem problem={golden.problem} />}
               <TestCaseList
                 key={requirement.id}
                 projectId={projectId}
                 testCases={shown}
                 scenarios={scenarios.data}
                 requirements={choices}
+                golden={golden.comparison}
                 actions={(selectedIds) => <RunSelected projectId={projectId} requirementId={requirement.id} selectedIds={selectedIds} />}
                 empty={(
                   <Empty className="border">

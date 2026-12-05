@@ -1,92 +1,47 @@
 'use client';
 
-import { TimelineEvent } from '@/lib/playwright/execution-queue';
-import { CheckCircle2, AlertCircle, Info, XCircle } from 'lucide-react';
+import { CircleAlertIcon, CircleCheckIcon, CircleXIcon, InfoIcon } from 'lucide-react';
+import type { TimelineEvent } from '@/lib/playwright/execution-queue';
+import { cn } from '@/lib/utils';
 
-interface ExecutionTimelineProps {
-  events: TimelineEvent[];
-  isLoading?: boolean;
-}
+// One look per event type: an icon, and the same colored left edge the cards use.
+const LOOKS = {
+  success: { Icon: CircleCheckIcon, icon: 'text-success', edge: 'border-l-success', label: 'Passed' },
+  error: { Icon: CircleXIcon, icon: 'text-destructive', edge: 'border-l-destructive', label: 'Error' },
+  warning: { Icon: CircleAlertIcon, icon: 'text-warning', edge: 'border-l-warning', label: 'Warning' },
+  info: { Icon: InfoIcon, icon: 'text-primary', edge: 'border-l-chart-1', label: 'Info' },
+} as const;
 
-export function ExecutionTimeline({ events, isLoading = false }: ExecutionTimelineProps) {
-  const getIcon = (type: string) => {
-    switch (type) {
-      case 'success':
-        return <CheckCircle2 className="w-5 h-5 text-green-600" />;
-      case 'error':
-        return <XCircle className="w-5 h-5 text-red-600" />;
-      case 'warning':
-        return <AlertCircle className="w-5 h-5 text-yellow-600" />;
-      case 'info':
-      default:
-        return <Info className="w-5 h-5 text-blue-600" />;
-    }
-  };
+/** The clock time of an ISO timestamp, or nothing when it has none. */
+const clockOf = (timestamp: string) => timestamp?.split('T')[1]?.split('.')[0] ?? '';
 
-  const getTextColor = (type: string) => {
-    switch (type) {
-      case 'success':
-        return 'text-green-900';
-      case 'error':
-        return 'text-red-900';
-      case 'warning':
-        return 'text-yellow-900';
-      case 'info':
-      default:
-        return 'text-blue-900';
-    }
-  };
-
-  const getBgColor = (type: string) => {
-    switch (type) {
-      case 'success':
-        return 'bg-green-50 border-green-200';
-      case 'error':
-        return 'bg-red-50 border-red-200';
-      case 'warning':
-        return 'bg-yellow-50 border-yellow-200';
-      case 'info':
-      default:
-        return 'bg-blue-50 border-blue-200';
-    }
-  };
+export function ExecutionTimeline({ events, isLoading = false }: { events: TimelineEvent[]; isLoading?: boolean }) {
+  if (events.length === 0) {
+    return (
+      <p role="status" className="py-8 text-center text-muted-foreground">
+        {isLoading ? 'Waiting for events' : 'No timeline events yet'}
+      </p>
+    );
+  }
 
   return (
-    <div className="space-y-0">
-      {events.length === 0 ? (
-        <div className="text-center py-8 text-gray-500">
-          {isLoading ? 'Waiting for events...' : 'No timeline events yet'}
-        </div>
-      ) : (
-        events.map((event, index) => (
-          <div
-            key={index}
-            className={`flex gap-4 p-4 border-l-4 ${getBgColor(event.type)}`}
-          >
-            <div className="flex-shrink-0 pt-0.5">
-              {getIcon(event.type)}
-            </div>
-            <div className="flex-grow">
-              <div className="flex items-baseline gap-2">
-                <span className="font-mono text-xs text-gray-500">
-                  {event.timestamp.split('T')[1].split('.')[0]}
-                </span>
-                <span className={`font-semibold ${getTextColor(event.type)}`}>
-                  {event.event}
-                </span>
-                <span className="text-xs text-gray-500">
-                  (+{event.time.toFixed(2)}s)
-                </span>
+    <ol className="flex flex-col gap-2">
+      {events.map((event, index) => {
+        const look = LOOKS[event.type] ?? LOOKS.info;
+        return (
+          <li key={index} className={cn('flex gap-3 rounded-lg border border-l-4 bg-card p-3', look.edge)}>
+            <look.Icon aria-label={look.label} className={cn('mt-0.5 size-5 shrink-0', look.icon)} />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className="font-mono text-xs text-muted-foreground">{clockOf(event.timestamp)}</span>
+                <span className="font-medium">{event.event}</span>
+                <span className="font-mono text-xs text-muted-foreground">+{event.time.toFixed(2)}s</span>
               </div>
-              {event.details && (
-                <p className="mt-1 text-sm text-gray-700 break-all">
-                  {event.details}
-                </p>
-              )}
+              {event.details && <p className="mt-1 text-sm break-all text-muted-foreground">{event.details}</p>}
             </div>
-          </div>
-        ))
-      )}
-    </div>
+          </li>
+        );
+      })}
+    </ol>
   );
 }

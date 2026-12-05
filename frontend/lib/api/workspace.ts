@@ -78,6 +78,3 @@ export const listRuns = (projectId: string) => api<ProjectRuns>(`/api/status?${q
 
 export const controlRun = (executionId: string, action: string) =>
   api<Execution>(`/api/status?${query({ id: executionId, action })}`, { method: 'PUT' });
-
-export const getRunScreenshots = (executionId: string) =>
-  api<{ allScreenshots?: string[] }>(`/api/artifacts/${encodeURIComponent(executionId)}`);

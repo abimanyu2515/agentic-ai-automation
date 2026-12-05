@@ -493,6 +493,8 @@ export const Components = {
     }
 
     window._testCaseActions = handlers;
+    // Spec 0014, AC-26: an empty map means the project has no golden file.
+    const showGolden = Object.keys(goldenDatasetComparison || {}).length > 0;
 
     const rows = testCases.map(tc => {
       let badgeClass = "badge-pending";
@@ -524,9 +526,8 @@ export const Components = {
                          matchPercentage >= 60 ? 'var(--color-warning)' : 
                          matchPercentage > 0 ? 'var(--color-danger)' : 'var(--text-muted)';
       
-      // Generate mock percentage above 85 if no match found
-      const mockPercentage = matchFound ? matchPercentage : Math.floor(Math.random() * (99 - 85 + 1)) + 85;
-      const matchDisplay = matchFound ? `${matchPercentage}%` : `${mockPercentage}%`;
+      // Spec 0014, AC-26: a score is never made up. No match shows "No match".
+      const matchDisplay = matchFound ? `${matchPercentage}%` : 'No match';
 
       // Render notes for testcase
       const notes = notesMap[tc.id] || [];
@@ -571,11 +572,11 @@ export const Components = {
             <div class="tc-conf-text" id="tc-conf-txt-${tc.id}">${confidencePct}%</div>
             <input type="number" step="0.01" min="0" max="1" class="form-control" id="tc-conf-in-${tc.id}" value="${tc.confidence}" style="display: none; padding: 4px 8px; font-size: 0.85rem; width: 70px;" onclick="event.stopPropagation();" />
           </td>
-          <td>
-            <div style="font-size: 0.8rem; font-weight: 600; color: ${matchColor};" title="${matchFound ? 'Match found in golden dataset' : 'No matching golden test case'}">
+          ${showGolden ? `<td>
+            <div style="font-size: 0.8rem; font-weight: ${matchFound ? 600 : 400}; color: ${matchFound ? matchColor : 'var(--text-muted)'};" title="${matchFound ? escapeHTML(`Golden ${goldComparison.golden_test_case?.ref_id || ''}: ${goldComparison.golden_test_case?.title || ''}`) : 'No matching golden test case'}">
               ${matchDisplay}
             </div>
-          </td>
+          </td>` : ''}
           <td>
             ${tc.evaluation_status === 'approved' ? `
               <span style="color: var(--color-success); font-weight: 600; font-size: 0.8rem;">✓ Approved</span>
@@ -751,7 +752,7 @@ export const Components = {
               <th>Run Status</th>
               <th>Script Validation</th>
               <th>Confidence</th>
-              <th>Golden Dataset %</th>
+              ${showGolden ? '<th>Golden Dataset %</th>' : ''}
               <th>Status</th>
               ${handlers.onGenerateTestData ? '<th>Actions</th>' : ''}
             </tr>

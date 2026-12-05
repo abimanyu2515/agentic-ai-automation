@@ -133,6 +133,17 @@ def _visual_fields(row) -> dict:
     }
 
 
+GOLDEN_FIELDS = ("filename", "format", "size", "case_count", "uploaded_at", "uploaded_by")
+
+
+def _golden_fields(row) -> dict:
+    """Spec 0014, AC-24: the golden dataset columns. An unknown format reads
+    as no golden file instead of failing the whole project load."""
+    if getattr(row, "golden_dataset_format", None) not in ("pdf", "csv"):
+        return {f"golden_dataset_{name}": None for name in GOLDEN_FIELDS}
+    return {f"golden_dataset_{name}": getattr(row, f"golden_dataset_{name}", None) for name in GOLDEN_FIELDS}
+
+
 @_rollback_on_database_errors
 class PostgresProjectRepository(ProjectRepository):
     def __init__(self):
@@ -202,6 +213,7 @@ class PostgresProjectRepository(ProjectRepository):
                 self_healing_enabled=_self_healing_enabled(p),
                 **_a11y_fields(p),
                 **_visual_fields(p),
+                **_golden_fields(p),
                 created_at=p.created_at,
                 requirements=[r.id for r in p.requirements if include_deleted or not r.is_deleted],
                 is_deleted=p.is_deleted,
@@ -236,6 +248,7 @@ class PostgresProjectRepository(ProjectRepository):
             self_healing_enabled=_self_healing_enabled(p),
             **_a11y_fields(p),
             **_visual_fields(p),
+            **_golden_fields(p),
             created_at=p.created_at,
             requirements=[r.id for r in p.requirements if include_deleted or not r.is_deleted],
             is_deleted=p.is_deleted,
@@ -328,6 +341,8 @@ class PostgresProjectRepository(ProjectRepository):
         db_proj.visual_gate_mode = project.visual_gate_mode
         db_proj.visual_threshold_percent = project.visual_threshold_percent
         db_proj.visual_mask_selectors = list(project.visual_mask_selectors)
+        for name in GOLDEN_FIELDS:
+            setattr(db_proj, f"golden_dataset_{name}", getattr(project, f"golden_dataset_{name}", None))
         owner_id = db_proj.owner_id
         try:
             self._flush_or_commit()

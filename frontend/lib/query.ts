@@ -15,6 +15,7 @@ export const keys = {
   scenarioNotes: (projectId: string, scenarioId: string) => ['scenario-notes', projectId, scenarioId],
   testCases: (projectId: string) => ['test-cases', projectId],
   testCaseNotes: (projectId: string, testCaseId: string) => ['test-case-notes', projectId, testCaseId],
+  goldenComparison: (projectId: string) => ['golden-comparison', projectId],
 };
 
 declare module '@tanstack/react-query' {

@@ -1,191 +1,90 @@
 'use client';
 
-import type { Execution, ExecutionStatus } from '@/lib/playwright/execution-queue';
+import Link from 'next/link';
+import { PauseIcon, PlayIcon, RotateCwIcon, SquareIcon } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Play, Pause, X, RotateCw } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import type { Execution } from '@/lib/playwright/execution-queue';
 import { routes } from '@/lib/routes';
+import { formatDuration, formatStarted, isControllable, runStatusLook } from '@/lib/run-status';
 
 interface ExecutionListProps {
   projectId: string;
   executions: Execution[];
-  queue: string[];
-  current: string | null;
-  onStatusChange: (executionId: string, action: string) => void;
+  /** Pause, resume, and stop. Left out for a role without `Executions.create`. */
+  onStatusChange?: (executionId: string, action: 'pause' | 'resume' | 'stop') => void;
+  /** Left out for a role without `Executions.create`. */
   onRerun?: (script: string) => void;
 }
 
-function getStatusColor(status: ExecutionStatus): string {
-  switch (status) {
-    case 'completed':
-      return 'bg-green-100 text-green-800 border border-green-300';
-    case 'running':
-      return 'bg-blue-100 text-blue-800 border border-blue-300';
-    case 'paused':
-      return 'bg-yellow-100 text-yellow-800 border border-yellow-300';
-    case 'failed':
-      return 'bg-red-100 text-red-800 border border-red-300';
-    case 'stopped':
-      return 'bg-gray-100 text-gray-800 border border-gray-300';
-    case 'queued':
-    default:
-      return 'bg-purple-100 text-purple-800 border border-purple-300';
-  }
-}
-
-function formatDuration(seconds?: number): string {
-  if (!seconds) return '-';
-  const mins = Math.floor(seconds / 60);
-  const secs = (seconds % 60).toFixed(1);
-  return `${mins}m ${secs}s`;
-}
-
-// Date and time, e.g. "19 Nov 2026, 3:42:10 pm", in the viewer's locale.
-function formatStarted(started?: string | number | Date): string {
-  if (!started) return '-';
-  const date = new Date(started);
-  if (Number.isNaN(date.getTime())) return '-';
-  return date.toLocaleString(undefined, {
-    day: '2-digit', month: 'short', year: 'numeric',
-    hour: 'numeric', minute: '2-digit', second: '2-digit',
-  });
-}
-
-export function ExecutionList({
-  projectId,
-  executions,
-  queue,
-  current,
-  onStatusChange,
-  onRerun,
-}: ExecutionListProps) {
-  const router = useRouter();
+/** The workspace runs of one project, newest first as the queue gives them. */
+export function ExecutionList({ projectId, executions, onStatusChange, onRerun }: ExecutionListProps) {
+  const runs = executions.filter((execution) => execution?.metadata?.executionId);
 
   return (
-    <div className="bg-card rounded-lg border border-border overflow-hidden">
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="bg-muted/50 border-b border-border">
-            <tr>
-              <th className="px-4 py-3 text-left font-semibold text-foreground">
-                Execution ID
-              </th>
-              <th className="px-4 py-3 text-left font-semibold text-foreground">
-                Status
-              </th>
-              <th className="px-4 py-3 text-left font-semibold text-foreground">
-                Duration
-              </th>
-              <th className="px-4 py-3 text-left font-semibold text-foreground">
-                Started
-              </th>
-              <th className="px-4 py-3 text-right font-semibold text-foreground">
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {executions.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">
-                  No executions yet
-                </td>
-              </tr>
-            ) : (
-              executions.map((execution) => (
-                <tr
-                  key={execution?.metadata?.executionId || Math.random().toString()}
-                  className="border-b border-border hover:bg-muted/50 cursor-pointer transition-colors"
-                  onClick={() => {
-                    if (execution?.metadata?.executionId) {
-                      router.push(routes.workspaceRun(projectId, execution.metadata.executionId));
-                    }
-                  }}
-                >
-                  <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
-                    {execution?.metadata?.executionId ? `${execution.metadata.executionId.slice(0, 8)}...` : 'unknown'}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`inline-block px-3 py-1 rounded-full text-xs font-medium ${getStatusColor(
-                        execution?.metadata?.status || 'queued'
-                      )}`}
-                    >
-                      {execution?.metadata?.status || 'queued'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-foreground">
-                    {formatDuration(execution?.metadata?.duration)}
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground">
-                    {formatStarted(execution?.metadata?.started)}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <div
-                      className="flex gap-2 justify-end"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {execution?.metadata?.status === 'running' && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            if (execution?.metadata?.executionId) {
-                              onStatusChange(execution.metadata.executionId, 'pause');
-                            }
-                          }}
-                        >
-                          <Pause className="w-4 h-4 text-foreground" />
+    // Scrolls inside itself, so it needs the keyboard focus (AC-21).
+    <div tabIndex={0} role="region" aria-label="Workspace runs" className="overflow-auto rounded-lg border outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Execution</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead>Duration</TableHead>
+            <TableHead>Started</TableHead>
+            <TableHead className="text-right">Actions</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {runs.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">No runs yet</TableCell>
+            </TableRow>
+          ) : (
+            runs.map(({ metadata, script }) => {
+              const id = metadata.executionId;
+              const look = runStatusLook(metadata.status);
+              const short = id.slice(0, 8);
+              return (
+                <TableRow key={id} edge={look.edge ?? undefined}>
+                  <TableCell>
+                    <Link href={routes.workspaceRun(projectId, id)} className="font-mono text-xs text-primary underline-offset-4 hover:underline">
+                      {short}
+                    </Link>
+                  </TableCell>
+                  <TableCell><Badge variant={look.badge}>{look.label}</Badge></TableCell>
+                  <TableCell className="font-mono text-xs">{formatDuration(metadata.duration)}</TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">{formatStarted(metadata.started)}</TableCell>
+                  <TableCell>
+                    <div className="flex justify-end gap-1">
+                      {onStatusChange && metadata.status === 'running' && (
+                        <Button size="icon-sm" variant="ghost" aria-label={`Pause run ${short}`} onClick={() => onStatusChange(id, 'pause')}>
+                          <PauseIcon />
                         </Button>
                       )}
-                      {execution?.metadata?.status === 'paused' && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            if (execution?.metadata?.executionId) {
-                              onStatusChange(execution.metadata.executionId, 'resume');
-                            }
-                          }}
-                        >
-                          <Play className="w-4 h-4 text-foreground" />
+                      {onStatusChange && metadata.status === 'paused' && (
+                        <Button size="icon-sm" variant="ghost" aria-label={`Resume run ${short}`} onClick={() => onStatusChange(id, 'resume')}>
+                          <PlayIcon />
                         </Button>
                       )}
-                      {(execution?.metadata?.status === 'running' ||
-                        execution?.metadata?.status === 'paused' ||
-                        execution?.metadata?.status === 'queued') && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            if (execution?.metadata?.executionId) {
-                              onStatusChange(execution.metadata.executionId, 'stop');
-                            }
-                          }}
-                        >
-                          <X className="w-4 h-4 text-foreground" />
+                      {onStatusChange && isControllable(metadata.status) && (
+                        <Button size="icon-sm" variant="ghost" aria-label={`Stop run ${short}`} onClick={() => onStatusChange(id, 'stop')}>
+                          <SquareIcon />
                         </Button>
                       )}
-                      {(execution?.metadata?.status === 'completed' ||
-                        execution?.metadata?.status === 'failed' ||
-                        execution?.metadata?.status === 'stopped') && onRerun && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => onRerun(execution.script)}
-                          title="Rerun Execution"
-                        >
-                          <RotateCw className="w-4 h-4 text-foreground" />
+                      {onRerun && !isControllable(metadata.status) && script && (
+                        <Button size="icon-sm" variant="ghost" aria-label={`Run ${short} again`} onClick={() => onRerun(script)}>
+                          <RotateCwIcon />
                         </Button>
                       )}
                     </div>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })
+          )}
+        </TableBody>
+      </Table>
     </div>
   );
 }

@@ -29,7 +29,7 @@ _The parity list for AC-11, plus the checks that are easy to miss. Do each parit
 
 **Test cases**
 - [ ] Generate and evaluate, edit, delete, notes, approve, reject, bulk actions
-- [ ] Golden dataset: upload a PDF and a CSV, replace, remove, the Golden match column and its popover, "No match" rows (never a made up number, in both apps), and no upload button without `Projects.edit` (AC-24 to AC-27). The old column never worked before 2026-12-05, so compare both apps after task 6a, not against the old behavior
+- [x] Golden dataset: upload a PDF and a CSV, replace, remove, the Golden match column and its popover, "No match" rows (never a made up number, in both apps), and no upload button without `Projects.edit` (AC-24 to AC-27). The old column never worked before 2026-12-05, so compare both apps after task 6a, not against the old behavior
 - [ ] Framework picker, one script, scripts for all approved cases, validation status, test data for one case
 - [ ] Run with self healing, healing badges, script diff, accept, reject, revert
 - [ ] Run Selected Batch (workspace) and Run Selected on Backend
@@ -178,3 +178,64 @@ _Steps for `/projects/<id>/test-data`, the old `#/testdatagent` view. `e2e/test-
 
 ### Acceptance criteria coverage
 - AC-10 · run button and link hidden without `TestCases.create` · AC-11 · every UI step · AC-16 · run goes on after leaving · AC-21 · 1024 px, keyboard, axe · AC-23 · unit test and build
+
+## Golden dataset (task 6a, added 2026-12-05)
+
+### UI / manual
+- [ ] Signed in with `Projects.edit`, open Test Cases and upload a CSV with `ref_id,title,steps,expected_result` → the file name, case count, and date show beside the button, and the **Golden match** column appears → AC-24, AC-26
+- [ ] Sign in as a user without `Projects.edit` → no Upload, Replace, or Remove buttons → AC-24
+- [ ] Upload an 11 MB file (413), a `.txt` (415), a CSV renamed to `.pdf` (415), and a CSV with only its header (422, the message gives the expected layout) → each time the earlier file stays in use → AC-25
+- [ ] Hover or tab to a score badge → the golden ref ID and title, and the title, steps, and expected result scores. Green from 80, amber from 60, red below. A row with no match shows **No match** → AC-26
+- [ ] Delete `data/projects/<id>/golden_dataset/golden.csv` by hand and reload → a message above the table, and no column (never "No match" on every row) → AC-26
+- [ ] Edit a matched test case's title and reload → its score changes. Replace the file, then remove it → the column follows, then goes → AC-27
+- [ ] Old UI on port 8000, Test Cases → no random 85 to 99%, "No match" in muted text, and no golden column when the project has no file → AC-26
+- [ ] Soft delete a project that has a golden file → `golden_dataset/golden.<format>` is still on disk, its knowledge files are gone → spec 0014 Data model
+
+### Value sourcing
+- [ ] Column shown and file summary: from `golden_dataset` in `GET /projects/{id}`. Set the project's golden fields to null → the column hides
+- [ ] Score per row: from `GET /testcases/golden-dataset-comparison`. A test case missing from the map shows "No match"
+- [ ] Upload controls: from `Projects.edit` in `/auth/me`, checked with two users
+- [ ] Parser: from the file's checked type. A `.CSV` in capitals parses as CSV
+- [ ] Who and when: the audit row `GOLDEN_DATASET_UPLOAD` holds the signed in user and the server's UTC time
+- [ ] Comparison cases: from the file on disk, cached by `golden_dataset_uploaded_at`. Replace the file → the new cases are used at once
+
+### Commands
+- [ ] `pytest -q backend/tests/test_golden_dataset.py` → passes → AC-24 to AC-27
+- [ ] `alembic current` → `c8e4a2f6b913 (head)`, and `projects` has the six `golden_dataset_*` columns → AC-24
+- [ ] `pnpm --dir frontend test` and `pnpm --dir frontend build` → pass → AC-23
+
+### Acceptance criteria coverage
+- AC-24 · upload and permission steps, migration command · AC-25 · the four refused uploads · AC-26 · badge, popover, No match, unreadable file, old UI · AC-27 · edit, replace, and remove steps
+
+## Workspace (task 7, added 2026-12-05)
+
+_Steps for `/projects/<id>/workspace` and `/projects/<id>/workspace/runs/<execution id>`, and the new **Generate test data and run** button on Test data. `e2e/workspace.spec.ts` and `e2e/test-data.spec.ts` lock most of them._
+
+### UI / manual
+- [ ] Open the workspace with no test case → an empty editor, the **Test case** picker, four count cards (Runs, Queued, Running, Completed), and no demo script → AC-15
+- [ ] Choose a test case, edit, **Save changes** (a "Script saved" toast), **Freeze script** (a Frozen badge, Save turns off) → AC-11
+- [ ] Tick **Send test data with the run**, upload a `.csv`, press **Execute Script** → the run starts and appears under **Recent runs** with a Running badge and a colored left edge → AC-11
+- [ ] In **Recent runs**: pause, resume, and stop a run by their labeled icon buttons, and rerun a finished one → AC-11
+- [ ] Open a run → the Results, Browser, Timeline, and Evidence tabs. Move between them with the arrow keys, Home, and End → AC-11, AC-21
+- [ ] Open a run page while it is live → the Browser tab shows the newest screenshot at once, then live frames → AC-11, AC-16
+- [ ] Open an old run whose evidence folder is gone → its screenshots and video show "Evidence is not available for this run" → AC-3
+- [ ] A role without `Executions.create` → no Execute Script, Run selected batch, Rerun, pause, or stop. Without `TestCases.edit` → no Save or Freeze → AC-10
+- [ ] Test data with `TestCases.create`, `Executions.create`, and `Playwright.view` → **Generate test data and run** writes the cases and scripts in one call, opens the workspace with the 20 test cases, and asks "Run these test cases?". Cancel → nothing runs. Reload → it does not ask again → AC-11, AC-16
+- [ ] Press **Generate test data and run**, then open another page before it ends → a toast with **Open workspace** when it is ready, and the page you are on stays → AC-16
+- [ ] Both pages at 1024 px in both themes, by keyboard alone → no sideways page scroll, the runs table scrolls inside itself → AC-21
+
+### Value sourcing
+- [ ] Run lists and counts: from `GET /api/status?projectId=`. Another project's runs never show
+- [ ] Status badge and edge: from `metadata.status`. An unknown status shows its own name, never "Passed"
+- [ ] Browser view before a live frame: from the run's newest saved screenshot (`artifacts.screenshots`)
+- [ ] Ask to run: from the in memory offer, or `auto_run=1` until cutover. Open the same `test_case_ids` link in a new tab → no question
+- [ ] Workspace cycle after **Generate test data and run**: the cycle chosen in the top bar, else no `test_cycle_id`
+- [ ] Hidden buttons: from the `permissions` of `/auth/me`
+
+### Commands
+- [ ] `pnpm --dir frontend test` → `tests/auto-run.test.ts` passes → AC-11
+- [ ] `pnpm --dir frontend exec playwright test -c playwright.e2e.config.ts e2e/workspace.spec.ts e2e/test-data.spec.ts` with both servers → 9 pass, including axe → AC-10, AC-11, AC-15, AC-21
+- [ ] `pnpm --dir frontend build` → passes → AC-23
+
+### Acceptance criteria coverage
+- AC-3 · missing evidence text · AC-10 · hidden buttons · AC-11 · every UI step · AC-15 · empty workspace · AC-16 · generate and run goes on after leaving · AC-21 · tabs by keyboard, 1024 px, axe · AC-23 · tests and build
