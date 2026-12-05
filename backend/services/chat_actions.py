@@ -849,7 +849,9 @@ class ChatActionExecutor:
     def _run_update_scenario(self, project, action: dict, user_id) -> dict:
         params = action["params"]
         scenario_id = UUID(params["scenario_id"])
-        updated = self.project_service.update_scenario(scenario_id, **params["changes"])
+        updated = self.project_service.update_scenario(
+            scenario_id, **params["changes"], editor=self._reviewer_name(user_id),
+        )
         if updated is None:
             raise ActionInvalid(CHANGED_MESSAGE)
         return {"summary": f"Updated {len(params['changes'])} fields on '{updated.scenario_name}'", "link_view": "scenarios", "link_id": str(updated.requirement_id)}
@@ -928,7 +930,8 @@ class ChatActionExecutor:
             changes["test_data"] = data
         # The service resets an approval when the approved content changes (spec 0015, AC-8).
         updated = self.project_service.update_test_case(
-            test_case_id=case.id, **changes, audit=self._approval_audit_for(user_id, project.id, "TESTCASE"),
+            test_case_id=case.id, **changes, editor=self._reviewer_name(user_id),
+            audit=self._approval_audit_for(user_id, project.id, "TESTCASE"),
         )
         if updated is None:
             raise ActionInvalid(CHANGED_MESSAGE)
@@ -1108,7 +1111,9 @@ class ChatActionExecutor:
 
         report_id = UUID(action["params"]["bug_report_id"])
         try:
-            report = self.bug_reports.submit(project.id, report_id, actor=str(user_id))
+            report = self.bug_reports.submit(
+                project.id, report_id, actor=str(user_id), reviewer=self._reviewer_name(user_id),
+            )
         except (LookupError, BugReportError) as exc:
             raise ActionInvalid(str(exc)) from None
         if report.status == BugReportStatus.SUBMIT_FAILED:

@@ -28,6 +28,7 @@ from backend.models.execution_result import ExecutionResult, ExecutionStatus
 from backend.services import run_history
 from backend.services.log_evidence_collector import LogEvidence, LogEvidenceCollector
 from backend.services.script_safety import BLOCKED_SCRIPT
+from backend.services.ai_provenance import collect_provenance, stamp
 from backend.utils.prompts import load_prompt
 
 logger = logging.getLogger(__name__)
@@ -118,9 +119,11 @@ class LogAnalysisService:
         """Fill the triage fields of `result` in place and return it."""
         if getattr(result.status, "value", result.status) in (ExecutionStatus.PASSED.value, ExecutionStatus.SKIPPED.value):
             self._mark_not_failed(result)
+            stamp(result, "analysis", None)
             return result
         if result.failure_category == BLOCKED_SCRIPT:
             self._mark_blocked(result)
+            stamp(result, "analysis", None)
             return result
 
         evidence = self.collector.collect(result, self._secrets(project_id, test_case))
@@ -131,13 +134,18 @@ class LogAnalysisService:
         result.run_history_summary = history.model_dump()
         result.failing_step = evidence.failing_action or None
 
-        try:
-            prompt = with_project_knowledge(self._prompt(result, test_case, evidence, history), retrieved_context)
-            analysis = self.llm_service.structured_generate(user=prompt, response_model=LogAnalysisResponse)
-            self._apply(result, analysis, evidence, history)
-        except Exception as exc:
-            logger.warning("Log analysis LLM call failed: execution_id=%s error=%s", result.id, exc)
-            self._apply_fallback(result, evidence, exc)
+        with collect_provenance() as provenance:
+            try:
+                prompt = with_project_knowledge(self._prompt(result, test_case, evidence, history), retrieved_context)
+                analysis = self.llm_service.structured_generate(user=prompt, response_model=LogAnalysisResponse)
+                self._apply(result, analysis, evidence, history)
+            except Exception as exc:
+                logger.warning("Log analysis LLM call failed: execution_id=%s error=%s", result.id, exc)
+                self._apply_fallback(result, evidence, exc)
+                stamp(result, "analysis", None)
+                return result
+        # The failure analysis came from the LLM; the fallback above has no label (spec 0017).
+        stamp(result, "analysis", provenance.result())
         return result
 
     # ------------------------------------------------------------------

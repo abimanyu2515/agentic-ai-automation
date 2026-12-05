@@ -25,6 +25,7 @@ from playwright.async_api import Page, async_playwright
 from pydantic import BaseModel, Field
 
 from backend.services.agent_activity import record_activity, script_size
+from backend.services.ai_provenance import note_prompt
 from backend.services.llm import DEFAULT_LLM_TIMEOUT, LLMService, LLMServiceError
 from backend.services.object_repository_script import use_object_keys
 
@@ -37,6 +38,17 @@ logger = logging.getLogger(__name__)
 STEP_LLM_TIMEOUT = 120
 MAX_ARIA_CHARS = 3000
 MAX_INTERACTIVE_ELEMENTS = 80
+
+# Prompts noted with the script they produce (spec 0017). Only their fixed text is
+# hashed; the trace and page state change on every call.
+_SYSTEM_PROMPT = "You are a senior QA automation engineer who writes TypeScript @playwright/test scripts."
+_STEP_RULES = """Rules:
+1. If Current Step (including its expected verification) is completely satisfied on the page, return action="done" (selector may be omitted).
+2. Otherwise, return the NEXT single atomic Playwright action using a verified selector from Live Interactive Elements.
+3. Prefer [data-testid], [data-test], #id, or unique attribute selectors.
+4. For multi-box PIN/OTP inputs (e.g., 5 separate inputs with maxlength="1"), fill each box sequentially.
+5. `ts_playwright_code` MUST be valid TypeScript @playwright/test syntax (e.g. `await page.locator('...').click();`).
+"""
 
 # This agent's name in the "What the agents are doing" panel. Its steps give step
 # numbers and action kinds only: step text and fill values can hold test data.
@@ -360,9 +372,10 @@ Strict Requirements:
 """
 
     started = time.perf_counter()
+    note_prompt("script_generator_agent/system", _SYSTEM_PROMPT)
     final_text = await asyncio.to_thread(
         llm.generate,
-        system="You are a senior QA automation engineer who writes TypeScript @playwright/test scripts.",
+        system=_SYSTEM_PROMPT,
         user=synthesis_prompt,
         timeout=DEFAULT_LLM_TIMEOUT,
         temperature=1.0,
@@ -483,9 +496,10 @@ Strict Requirements:
     label = _activity_label(test_title)
     started = time.perf_counter()
     for attempt in (1, 2):
+        note_prompt("script_generator_agent/system", _SYSTEM_PROMPT)
         final_text = await asyncio.to_thread(
             llm.generate,
-            system="You are a senior QA automation engineer who writes TypeScript @playwright/test scripts.",
+            system=_SYSTEM_PROMPT,
             user=synthesis_prompt + feedback,
             timeout=DEFAULT_LLM_TIMEOUT,
             temperature=1.0,
@@ -631,17 +645,12 @@ Live ARIA Snapshot:
 Live Interactive Elements (one JSON object per line):
 {interactive_elements}
 
-Rules:
-1. If Current Step (including its expected verification) is completely satisfied on the page, return action="done" (selector may be omitted).
-2. Otherwise, return the NEXT single atomic Playwright action using a verified selector from Live Interactive Elements.
-3. Prefer [data-testid], [data-test], #id, or unique attribute selectors.
-4. For multi-box PIN/OTP inputs (e.g., 5 separate inputs with maxlength="1"), fill each box sequentially.
-5. `ts_playwright_code` MUST be valid TypeScript @playwright/test syntax (e.g. `await page.locator('...').click();`).
-{credentials_rule}"""
+{_STEP_RULES}{credentials_rule}"""
 
                     # LLMService is synchronous; keep the event loop free for the browser.
                     call_started = time.perf_counter()
                     try:
+                        note_prompt("script_generator_agent/step", _STEP_RULES)
                         decision = await asyncio.to_thread(
                             llm.structured_generate,
                             user=prompt,

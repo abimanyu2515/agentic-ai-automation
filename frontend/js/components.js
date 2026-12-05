@@ -68,7 +68,7 @@ export function renderScriptHealSection(tc) {
       <h4 id="tc-script-heal-title-${tc.id}" class="tc-script-heal-title">Script healing</h4>
       <dl class="tc-script-heal-facts">
         <div><dt>Status</dt><dd>${escapeHTML(SCRIPT_HEAL_STATUS_TEXT[heal.status] || heal.status)}</dd></div>
-        <div><dt>Failure analysis</dt><dd>${escapeHTML(heal.rca_category)}</dd></div>
+        <div><dt>Failure analysis</dt><dd>${escapeHTML(heal.rca_category)} <span class="badge badge-ai" title="The failure analysis is an AI suggestion">AI suggestion</span></dd></div>
         <div><dt>Root cause</dt><dd>${escapeHTML(heal.root_cause_summary || 'Not given')}</dd></div>
         ${heal.failing_step ? `<div><dt>Failing step</dt><dd>${escapeHTML(heal.failing_step)}</dd></div>` : ''}
         <div><dt>Reason</dt><dd>${escapeHTML(heal.reason)}</dd></div>
@@ -79,7 +79,7 @@ export function renderScriptHealSection(tc) {
           <pre tabindex="0" aria-label="Old script">${scriptDiffColumn(oldLines, newLines, 'old')}</pre>
         </figure>
         <figure>
-          <figcaption>New script</figcaption>
+          <figcaption>New script ${aiLabel(heal.ai_provenance?.new_script, { label: 'AI repair' })}</figcaption>
           <pre tabindex="0" aria-label="New script">${scriptDiffColumn(newLines, oldLines, 'new')}</pre>
         </figure>
       </div>
@@ -168,6 +168,28 @@ export function formatBytes(bytes) {
 }
 
 // "by NAME on DATE" under an approval. Approvals from before spec 0015 may have no name.
+// Spec 0017: an "AI" pill for AI-written content, with the model, prompt and time
+// on hover. `unknownIsAI` labels items that only agents create (scenarios, test
+// cases) even when they predate recorded provenance.
+export function aiLabel(provenance, { unknownIsAI = false, label = 'AI' } = {}) {
+  if (!provenance) {
+    if (!unknownIsAI) return '';
+    return `<span class="badge badge-ai" title="Written by AI. The model was not recorded.">${escapeHTML(label)}</span>`;
+  }
+  const lines = ['Written by AI'];
+  const model = provenance.model && provenance.model !== 'unrecorded' ? provenance.model : 'not recorded';
+  lines.push(`Model: ${model}${provenance.role ? ` (${provenance.role})` : ''}`);
+  if (provenance.prompts?.length) lines.push(`Prompt: ${provenance.prompts.join(', ')}`);
+  if (provenance.generated_at) lines.push(`Written: ${new Date(provenance.generated_at).toLocaleString()}`);
+  let text = label;
+  if (provenance.edited_by) {
+    const when = provenance.edited_at ? ` on ${new Date(provenance.edited_at).toLocaleString()}` : '';
+    lines.push(`Edited by ${provenance.edited_by}${when}`);
+    text = `${label} · edited by ${provenance.edited_by}`;
+  }
+  return `<span class="badge badge-ai" title="${escapeHTML(lines.join('\n'))}">${escapeHTML(text)}</span>`;
+}
+
 function approverLine(item) {
   if (!item.reviewer) return '';
   const date = item.approved_at ? ` on ${new Date(item.approved_at).toLocaleDateString()}` : '';
@@ -316,6 +338,7 @@ export const Components = {
             <div style="display: flex; align-items: center; gap: 8px;">
               <span id="caret-${sc.id}" style="display: inline-block; transition: transform var(--transition-fast); transform: rotate(0deg); color: var(--text-secondary);">▶</span>
               <span class="scenario-name-text" id="name-txt-${sc.id}">${escapeHTML(sc.scenario_name)}</span>
+              ${aiLabel(sc.ai_provenance?.content, { unknownIsAI: true })}
             </div>
             <input type="text" class="form-control" id="name-in-${sc.id}" value="${escapeHTML(sc.scenario_name)}" style="display: none; padding: 4px 8px; font-size: 0.85rem;" onclick="event.stopPropagation();" />
           </td>
@@ -548,6 +571,7 @@ export const Components = {
             <div style="display: flex; align-items: center; gap: 8px;">
               <span id="tc-caret-${tc.id}" style="display: inline-block; transition: transform var(--transition-fast); transform: rotate(${window.appInstance?.expandedTestCaseIds?.has(tc.id) ? '90deg' : '0deg'}); color: var(--text-secondary);">▶</span>
               <span class="tc-title-text" id="tc-title-txt-${tc.id}">${escapeHTML(tc.title)}</span>
+              ${aiLabel(tc.ai_provenance?.steps, { unknownIsAI: true })}
             </div>
             <input type="text" class="form-control" id="tc-title-in-${tc.id}" value="${escapeHTML(tc.title)}" style="display: none; padding: 4px 8px; font-size: 0.85rem;" onclick="event.stopPropagation();" />
           </td>
@@ -568,6 +592,7 @@ export const Components = {
               ${escapeHTML(validationStatus)}
             </span>
             ${scriptHealBadge(tc.latest_script_heal)}
+            ${aiLabel(tc.ai_provenance?.script, { label: 'AI script' })}
           </td>
           <td>
             <div class="tc-conf-text" id="tc-conf-txt-${tc.id}">${confidencePct}%</div>
@@ -980,7 +1005,7 @@ export const Components = {
 
       return `
         <tr id="pw-row-${tc.id}">
-          <td style="font-weight: 600; min-width: 150px;">${escapeHTML(tc.title)}</td>
+          <td style="font-weight: 600; min-width: 150px;">${escapeHTML(tc.title)} ${aiLabel(tc.ai_provenance?.steps, { unknownIsAI: true })}</td>
           <td style="color: var(--text-secondary); min-width: 250px;">
             ${tc.steps.map((s, idx) => `<div>${idx + 1}. ${escapeHTML(s)}</div>`).join('')}
           </td>
@@ -989,6 +1014,7 @@ export const Components = {
           <td>
             ${hasScript ? `
               <span class="badge badge-approved" style="font-weight: 500;">✓ Script Ready</span>
+              ${aiLabel(tc.ai_provenance?.script, { label: 'AI script' })}
             ` : `
               <span class="badge badge-review" style="font-weight: 500;">No Script</span>
             `}
@@ -1056,7 +1082,7 @@ export const Components = {
                     transition: all 0.2s;"
              onclick="window._playwrightWorkspaceHandlers.onSelectTestCase('${tc.id}')">
           <div style="font-weight: 600; font-size: 0.85rem; display: flex; justify-content: space-between; align-items: start; gap: 8px;">
-            <span>${escapeHTML(tc.title)}</span>
+            <span>${escapeHTML(tc.title)} ${aiLabel(tc.ai_provenance?.script, { label: 'AI script' })}</span>
             <span class="badge ${hasScript ? 'badge-approved' : 'badge-review'}" style="font-size: 0.65rem; flex-shrink: 0; padding: 2px 6px;">
               ${hasScript ? '✓ Script' : 'No Script'}
             </span>

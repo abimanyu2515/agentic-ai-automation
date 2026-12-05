@@ -510,6 +510,7 @@ def _test_case_response(tc, renderer: ScriptRenderer | None = None, latest_heals
         groundedness_score=getattr(tc, "groundedness_score", None),
         unsupported_claims=list(getattr(tc, "unsupported_claims", None) or []),
         generated_at=tc.generated_at,
+        ai_provenance=getattr(tc, "ai_provenance", None) or {},
         reviewer=getattr(tc, "reviewer", None),
         approved_at=getattr(tc, "approved_at", None),
         jira_issue_key=getattr(tc, "jira_issue_key", None),
@@ -533,6 +534,7 @@ def resolve_scenario_response(s) -> ScenarioResponse:
         approved=s.approved,
         rejected=s.rejected,
         generated_at=s.generated_at,
+        ai_provenance=getattr(s, "ai_provenance", None) or {},
         reviewer=s.reviewer,
         approved_at=s.approved_at,
         jira_issue_key=getattr(s, "jira_issue_key", None),
@@ -1687,6 +1689,7 @@ def update_scenario(
         approved=data.approved,
         rejected=data.rejected,
         reviewer=reviewer_name(user),
+        editor=reviewer_name(user),
         audit=_approval_audit(db, user.id, project_id, "SCENARIO"),
     )
     if not updated:
@@ -2014,6 +2017,7 @@ def update_test_case(
         evaluation_status=data.evaluation_status,
         evaluation_reason=data.evaluation_reason,
         reviewer=reviewer_name(user),
+        editor=reviewer_name(user),
         audit=_approval_audit(db, user.id, project_id, "TESTCASE"),
     )
     if not updated:
@@ -2101,7 +2105,8 @@ def update_test_case_script(
     require_project_access(user, project_id, db, projects=project_service)
     _require_test_case_in_project(project_id, test_case_id)
     updated = project_service.update_test_case_script(
-        test_case_id, payload.script, audit=_approval_audit(db, user.id, project_id, "TESTCASE"),
+        test_case_id, payload.script, editor=reviewer_name(user),
+        audit=_approval_audit(db, user.id, project_id, "TESTCASE"),
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Test case not found")
@@ -3200,7 +3205,10 @@ def save_playwright_script(
     if tc and (tc.is_frozen or tc.evaluation_status == "approved"):
         raise HTTPException(status_code=403, detail="Cannot modify script because it is frozen or approved")
 
-    updated = project_service.update_test_case_script(payload.test_case_id, payload.script)
+    updated = project_service.update_test_case_script(
+        payload.test_case_id, payload.script,
+        editor=reviewer_name(caller.user) if caller.user is not None else "Playwright Workspace",
+    )
     if not updated:
         raise HTTPException(status_code=404, detail="Test case not found")
     return {"status": "success"}
@@ -4142,7 +4150,9 @@ def update_bug_report(
     service: BugReportService = Depends(get_bug_report_service),
 ):
     patch = data.model_dump(exclude_unset=True)
-    return _run_bug_report_action(lambda: service.update(project_id, report_id, patch, actor=str(user.id)))
+    return _run_bug_report_action(lambda: service.update(
+        project_id, report_id, patch, actor=str(user.id), editor=reviewer_name(user),
+    ))
 
 
 @app.post("/api/v1/projects/{project_id}/bug-reports/{report_id}/submit", response_model=BugReport)
@@ -4153,7 +4163,9 @@ def submit_bug_report(
     service: BugReportService = Depends(get_bug_report_service),
 ):
     """File the report in Jira. A Jira failure returns the report with status submit_failed."""
-    return _run_bug_report_action(lambda: service.submit(project_id, report_id, actor=str(user.id)))
+    return _run_bug_report_action(lambda: service.submit(
+        project_id, report_id, actor=str(user.id), reviewer=reviewer_name(user),
+    ))
 
 
 @app.post("/api/v1/projects/{project_id}/bug-reports/{report_id}/dismiss", response_model=BugReport)

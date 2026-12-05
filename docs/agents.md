@@ -24,6 +24,12 @@ All agents:
 
 ---
 
+## AI Labels and Provenance
+
+Spec 0017. Content an agent writes with an LLM is stored with `ai_provenance`: the model that answered (after any 429 failover), its role, the prompt versions (`<prompt name>@<first 8 hex of sha256>`), and the time. Scenarios use the key `content`; test cases use `steps` (TestCaseAgent), `test_data` (TestDataAgent) and `script` (PlaywrightAgent, the script recorder and script repair); executions use `analysis` (ExecutionAnalysisAgent through the log analyser); bug reports use `draft` (BugReportingAgent). A rule based result has no provenance and no AI label. A person's edit keeps the label and adds `edited_by` and `edited_at`.
+
+---
+
 ## Personal Data in LLM Calls
 
 Agents never mask anything themselves. Every LLM call goes through `LLMService`, which runs `PromptGuard` from `backend/services/llm_guardrails.py` (spec 0016). Emails, phone numbers, card numbers, IBANs, public IP addresses and the project's vault username and password become placeholders such as `<EMAIL_1>` before the prompt leaves the server, and the answer gets the real values back. An agent therefore sees real values in its results, and a prompt may tell the model to copy a placeholder as written. The agent spans in LangSmith are masked one way: they keep the placeholders.

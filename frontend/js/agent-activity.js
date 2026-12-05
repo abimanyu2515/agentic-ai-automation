@@ -1,8 +1,8 @@
 // "What the agents are doing": the live feed of steps agents report while a
 // request runs. The page picks an activity id, sends it as X-Activity-Id with
 // the request, and polls that id until the request settles.
-import { API } from './api.js?v=36';
-import { escapeHTML } from './components.js?v=14';
+import { API } from './api.js?v=37';
+import { escapeHTML } from './components.js?v=15';
 
 const POLL_MS = 1000;
 const STATE_TEXT = { running: 'Running', done: 'Finished', failed: 'Stopped with an error', lost: 'Connection lost' };

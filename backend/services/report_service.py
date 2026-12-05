@@ -8,6 +8,7 @@ import html
 import urllib.parse
 
 from backend.models.execution_result import ExecutionResult
+from backend.services.ai_provenance import collect_provenance
 from backend.repository.project_repository import ProjectRepository
 from backend.config.report_config import ReportConfig
 from backend.services.visual_report_section import (
@@ -204,6 +205,13 @@ def map_timeline_event_to_step(event_data: dict, index: int, project_id: UUID, e
         "screenshot_url": screenshot_url,
         "screenshot_name": screenshot_filename
     }
+
+def ai_steps_text(provenance) -> str:
+    """The report line for step text the LLM rewrote (spec 0017), or "" when it did not."""
+    if provenance is None:
+        return ""
+    return f"Step text written by AI ({provenance.model}). Pass and fail come from the run."
+
 
 class ReportService:
     def __init__(self, repo: ProjectRepository = None):
@@ -450,7 +458,12 @@ Example transformations:
 
         # Apply AI-driven enhancement to make descriptions clear and business-focused
         # KEEPS ALL STEPS - only improves descriptions
-        mapped_steps = self.enrich_steps_with_llm(mapped_steps, test_case, execution_result.status.value)
+        with collect_provenance() as provenance:
+            enriched_steps = self.enrich_steps_with_llm(mapped_steps, test_case, execution_result.status.value)
+        # Spec 0017: say so when the LLM rewrote the step text. The original steps come back unchanged otherwise.
+        steps_provenance = provenance.result() if enriched_steps is not mapped_steps else None
+        mapped_steps = enriched_steps
+        ai_steps_note = ai_steps_text(steps_provenance)
 
         # Determine target web URL
         from backend.config.settings import get_settings
@@ -908,6 +921,7 @@ Example transformations:
         {banner_html}
         
         <h2>Step-by-Step Walkthrough</h2>
+        {f'<p style="font-size:12px;color:#64748b;margin:-8px 0 12px;">{html.escape(ai_steps_note)}</p>' if ai_steps_note else ''}
         <div class="steps-container">
             {steps_html_str}
         </div>
@@ -1026,6 +1040,8 @@ Example transformations:
             # Draw step-by-step walkthrough header
             page.insert_text(fitz.Point(30, 250), "Step-By-Step Execution Walkthrough", fontsize=12, color=(0.1, 0.2, 0.4), fontname="helvetica-bold")
             page.draw_line(fitz.Point(30, 258), fitz.Point(565, 258), color=(0.8, 0.8, 0.8), width=1)
+            if ai_steps_note:
+                page.insert_text(fitz.Point(300, 250), ai_steps_note[:70], fontsize=7, color=(0.4, 0.4, 0.45), fontname="helvetica")
 
             # Step cards loop
             y_cursor = 270

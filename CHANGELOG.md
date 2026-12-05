@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **AI transparency** (spec 0017): users can tell what an AI wrote, and which model and prompt wrote it.
+  - The chat is titled "AI Assistant" and always says "AI can make mistakes. Check important results."
+  - Scenarios, test cases, scripts, bug drafts, failure analysis and script repairs show an "AI" label with the model, prompt version and time on hover, and "edited by <name>" after a hand edit.
+  - Jira bugs say whether AI drafted them and whether a person reviewed them; Jira stories say AI generated the scenario. Reports say when AI rewrote the step text.
+  - Alembic migration `f2b7d4a9c613` adds `ai_provenance` to scenarios, test cases, executions and script heals.
 - **LLM guardrails** (spec 0016): personal data no longer leaves the server in LLM prompts or LangSmith traces.
   - Every `LLMService` call replaces emails, phone numbers, card numbers, IBANs, public IP addresses and the project's vault username and password with placeholders such as `<EMAIL_1>`, and puts the real values back in answers, structured results, chat text and chat tool calls.
   - LangSmith agent spans and per call traces hold placeholders only. A call that masked something logs and traces the counts per type, never the values.

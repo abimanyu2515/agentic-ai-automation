@@ -64,6 +64,7 @@ The platform is built on a **LangGraph state machine** where each agent owns a s
 - **Encrypted Vault** — Secure credential storage for target application logins
 - **RAG Support** — Optional RAGFlow / Chroma knowledge base for context-aware processing
 - **LangSmith Tracing** — Full observability of LLM calls, agent decisions, and execution paths
+- **AI Transparency** — AI-written scenarios, test cases, scripts, bug drafts and analyses are labelled with the model and prompt that wrote them, and the chat says it is an AI (spec 0017)
 - **Audit Logging** — Sign ins, user and role changes, approvals, script and locator healing decisions, and chat actions logged with user, action, and timestamp
 
 ---

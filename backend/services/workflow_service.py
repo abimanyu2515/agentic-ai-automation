@@ -22,6 +22,7 @@ from backend.agents.bug_reporting_agent import BugReportingAgent
 from backend.agents.self_healing_agent import SelfHealingAgent
 from backend.agents.accessibility_agent import AccessibilityAgent
 from backend.repository.project_repository import get_project_repository
+from backend.services.ai_provenance import collect_provenance, stamp
 from backend.services.knowledge_indexer import queue_defect_keys, queue_knowledge_source
 from backend.services.approval_service import (
     clear_approval, is_approved, keep_current_approval, require_approved, reset_approval,
@@ -391,6 +392,8 @@ class WorkflowService:
             if datasets_unchanged and script_matches_datasets
             else None
         )
+        if test_case.playwright_script is None:
+            stamp(test_case, "script", None)
         keep_current_approval(repo, test_case)
         repo.save_test_cases([test_case])
 
@@ -1016,19 +1019,21 @@ class WorkflowService:
 
         resolver = self._object_key_resolver(project_id, secrets=values_from_test_data(test_case))
         extra = {"object_resolver": resolver} if resolver is not None else {}
-        script = asyncio.run(
-            script_generator(
-                target_url,
-                list(test_case.steps),
-                test_case.title,
-                username=username,
-                password=password,
-                **extra,
+        with collect_provenance() as provenance:
+            script = asyncio.run(
+                script_generator(
+                    target_url,
+                    list(test_case.steps),
+                    test_case.title,
+                    username=username,
+                    password=password,
+                    **extra,
+                )
             )
-        )
         require_safe_to_save(script)
         test_case.automation_framework = automation_framework
         test_case.playwright_script = script
+        stamp(test_case, "script", provenance.result())
         # A new script has not been through grounded validation yet.
         test_case.script_validation_status = ScriptValidationStatus.UNVERIFIED
         test_case.script_validation_attempts = 0

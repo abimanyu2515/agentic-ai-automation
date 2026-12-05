@@ -39,6 +39,7 @@ from litellm.exceptions import RateLimitError
 from pydantic import BaseModel
 
 from backend.config.settings import LLM_ROLES, LLMConfig, LLMRoleConfig, get_settings
+from backend.services.ai_provenance import note_llm_call
 from backend.services.llm_guardrails import LLMInputRejected, PromptGuard
 from backend.services.token_usage_service import record_llm_call
 
@@ -514,6 +515,9 @@ class LLMService:
         prompt_tokens, completion_tokens, total_tokens = (
             _usage_counts(response) if response is not None else (0, 0, None)
         )
+        if status == "success":
+            # The model that actually answered, after any failover (spec 0017).
+            note_llm_call(self.role, config.model)
         record_llm_call(
             agent=self.agent,
             role=self.role,

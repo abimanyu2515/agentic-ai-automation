@@ -1,15 +1,15 @@
-import { API } from './api.js?v=36';
-import { ChatPanel } from './chat.js?v=17';
+import { API } from './api.js?v=37';
+import { ChatPanel } from './chat.js?v=18';
 import { OpenRows, ROW_VIEWS } from './chat-context.js?v=1';
-import { ObjectRepositoryView } from './object-repository.js?v=18';
-import { TokenUtilizationView } from './token-utilization.js?v=12';
-import { Components, escapeHTML, showToast } from './components.js?v=14';
+import { ObjectRepositoryView } from './object-repository.js?v=19';
+import { TokenUtilizationView } from './token-utilization.js?v=13';
+import { Components, aiLabel, escapeHTML, showToast } from './components.js?v=15';
 import { initSidebarToggle } from './sidebar-toggle.js?v=1';
-import { BugReportsView } from './bug-reports.js?v=10';
-import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=11';
-import { AgentActivityPanel } from './agent-activity.js?v=6';
-import { VisualScansPanel, renderVisualSection } from './visual.js?v=5';
-import { HealingRunsPanel, bindLiveHealingCard, healingProgressText, liveHealingCardHtml, savedHealingCardHtml } from './healing-runs.js?v=3';
+import { BugReportsView } from './bug-reports.js?v=11';
+import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=12';
+import { AgentActivityPanel } from './agent-activity.js?v=7';
+import { VisualScansPanel, renderVisualSection } from './visual.js?v=6';
+import { HealingRunsPanel, bindLiveHealingCard, healingProgressText, liveHealingCardHtml, savedHealingCardHtml } from './healing-runs.js?v=4';
 
 // Log analyser scores (0 to 1) shown as a percentage, or N/A when absent.
 function formatTriagePercent(value) {
@@ -3810,6 +3810,7 @@ class App {
               <span class="badge ${ex.failure_category === 'Product Bug' ? 'badge-rejected' : 'badge-review'}" style="font-size: 0.85rem; padding: 4px 10px;">
                 ${escapeHTML(ex.failure_category)}
               </span>
+              ${aiLabel(ex.ai_provenance?.analysis, { label: 'AI suggestion' })}
             </div>
             <div style="font-size: 0.85rem; margin-bottom: 8px;"><strong>Suggest Retry:</strong> ${ex.suggest_retry ? 'Yes' : 'No'}</div>
             <div style="font-size: 0.85rem; margin-bottom: 8px;"><strong>Retest Candidate:</strong> ${ex.retest_pending_candidate ? 'Yes' : 'No'}</div>
@@ -5245,7 +5246,10 @@ class App {
 
     // Populate modal with triage data
     document.getElementById('triage-execution-id').textContent = executionId;
-    document.getElementById('triage-failure-category').textContent = execution.failure_category || 'N/A';
+    // Spec 0017: say when the category and root cause are an AI suggestion.
+    const analysis = execution.ai_provenance?.analysis;
+    document.getElementById('triage-failure-category').textContent = (execution.failure_category || 'N/A')
+      + (analysis ? ` (AI suggestion, ${analysis.model && analysis.model !== 'unrecorded' ? analysis.model : 'model not recorded'})` : '');
     document.getElementById('triage-root-cause').textContent = execution.root_cause_summary || 'N/A';
     document.getElementById('triage-trace-analysis').textContent = execution.trace_analysis || 'N/A';
     document.getElementById('triage-screenshot-findings').textContent = execution.screenshot_findings || 'N/A';

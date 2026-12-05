@@ -10,6 +10,7 @@ from backend.models.test_case import TestCaseStatus, EvaluationStatus
 from backend.models.document import Document
 from backend.models.execution_result import ExecutionResult
 from backend.repository.project_repository import get_project_repository
+from backend.services.ai_provenance import mark_edited
 from backend.services.approval_service import approve, clear_approval, normalized_script, reset_approval
 logger = logging.getLogger(__name__)
 
@@ -143,14 +144,21 @@ class ProjectService:
         rejected: bool | None = None,
         *,
         reviewer: str | None = None,
+        editor: str | None = None,
         audit=None,
     ) -> Scenario | None:
         """`reviewer` names who approves and is required with `approved=True`.
-        `audit(action, changes)` records a decision (spec 0015, AC-7)."""
+        `audit(action, changes)` records a decision (spec 0015, AC-7). `editor`
+        names who changed the text, for its AI label (spec 0017)."""
         scenario = self.repo.get_scenario(scenario_id)
         if not scenario:
             return None
         old_status = self._scenario_status(scenario)
+        if any(
+            new is not None and new != old
+            for new, old in ((scenario_name, scenario.scenario_name), (description, scenario.description))
+        ):
+            mark_edited(scenario, "content", editor)
         if scenario_name is not None:
             scenario.scenario_name = scenario_name
         if description is not None:
@@ -234,6 +242,7 @@ class ProjectService:
         *,
         test_data: dict[str, str] | None = None,
         reviewer: str | None = None,
+        editor: str | None = None,
         audit=None,
     ) -> TestCase | None:
         """A person's edit or review decision. `reviewer` names who approves and is
@@ -249,6 +258,17 @@ class ProjectService:
                 (preconditions, tc.preconditions), (steps, tc.steps), (expected_result, tc.expected_result),
             )
         ) or (test_data is not None and test_data != tc.test_data)
+        # Spec 0017: an AI-written part changed by a person keeps its label, with the editor.
+        if any(
+            new is not None and _content_text(new) != _content_text(old)
+            for new, old in (
+                (title, tc.title), (preconditions, tc.preconditions), (steps, tc.steps),
+                (expected_result, tc.expected_result),
+            )
+        ):
+            mark_edited(tc, "steps", editor)
+        if test_data is not None and test_data != tc.test_data:
+            mark_edited(tc, "test_data", editor)
         if test_data is not None:
             tc.test_data = test_data
         if title is not None:
@@ -356,7 +376,9 @@ class ProjectService:
     def add_test_case_note(self, test_case_id: UUID, note: str) -> None:
         self.repo.add_test_case_note(test_case_id, note)
 
-    def update_test_case_script(self, test_case_id: UUID, script: str, *, audit=None) -> TestCase | None:
+    def update_test_case_script(
+        self, test_case_id: UUID, script: str, *, editor: str | None = None, audit=None,
+    ) -> TestCase | None:
         tc = self.repo.get_test_case(test_case_id)
         if not tc:
             print(f"[DEBUG] test case not found in database: {str(test_case_id)}")
@@ -372,6 +394,7 @@ class ProjectService:
         # Spec 0015, AC-8: a script changed by hand needs approval again.
         if normalized_script(stripped) != normalized_script(tc.playwright_script):
             reset_approval(tc)
+            mark_edited(tc, "script", editor)
         tc.playwright_script = stripped
         updated = self.repo.update_test_case(tc)
         if updated is not None:

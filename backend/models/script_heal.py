@@ -15,6 +15,8 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
 
+from backend.models.ai_provenance import AIProvenance
+
 SCRIPT_HEAL_STATUSES = ("applied", "suggested", "accepted", "rejected", "reverted")
 SCRIPT_HEAL_DECIDED_KEEP = 10
 
@@ -38,6 +40,8 @@ class ScriptHeal(BaseModel):
     created_at: datetime = Field(default_factory=_now)
     decided_by: UUID | None = None
     decided_at: datetime | None = None
+    # The AI labels of `new_script` and `old_script` (spec 0017).
+    ai_provenance: dict[str, AIProvenance] = Field(default_factory=dict)
 
 
 def trim_script_heals(heals: list[ScriptHeal]) -> list[ScriptHeal]:

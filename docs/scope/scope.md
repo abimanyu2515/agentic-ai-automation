@@ -234,8 +234,18 @@ Keep personal data out of what the LLM provider and LangSmith receive, without c
 - [ ] Verify it: `/check verify llm guardrails`
 - [x] Test it
 
+### 16. AI Transparency · done · from spec 0017
+Tell users when they talk to an AI and which content an AI wrote, and record which model and prompt wrote it.
+**Done when:** the chat says it is an AI, AI-written items show a label with model, prompt and editor, Jira bugs and stories and the report say what AI wrote, and the provenance is stored.
+- [x] Design it (spec): [0017](../specs/0017-ai-transparency/index.md)
+- Code: `backend/services/ai_provenance.py`, `backend/models/ai_provenance.py`, the generating agents and services, `backend/services/project_service.py`, `frontend/js/components.js`, `frontend/js/chat.js`
+- [x] Build it
+- [x] Verify it: `/check verify ai transparency`
+- [x] Test it
+
 ## Deferred
 
+- AI label in the Next.js workspace script editor, and a stored model for accessibility and visual results (from spec 0017)
 - Name and address detection in LLM prompts, and masking of screenshots sent for visual triage (from spec 0016)
 
 - A second person rule, so nobody approves their own work (from spec 0015)

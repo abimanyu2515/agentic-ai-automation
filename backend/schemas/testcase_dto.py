@@ -1,6 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 from pydantic import BaseModel, Field
+from backend.models.ai_provenance import AIProvenance
 from backend.models.common import Priority
 from backend.models.test_case import TestCaseStatus, EvaluationStatus, ScriptValidationStatus
 
@@ -33,6 +34,7 @@ class ScriptHealResponse(BaseModel):
     created_at: datetime
     decided_by: UUID | None = None
     decided_at: datetime | None = None
+    ai_provenance: dict[str, AIProvenance] = Field(default_factory=dict)
 
 
 class TestCaseResponse(BaseModel):
@@ -56,6 +58,7 @@ class TestCaseResponse(BaseModel):
     groundedness_score: float | None = None
     unsupported_claims: list[str] = Field(default_factory=list)
     generated_at: datetime
+    ai_provenance: dict[str, AIProvenance] = Field(default_factory=dict)
     reviewer: str | None = None
     approved_at: datetime | None = None
     jira_issue_key: str | None = None
