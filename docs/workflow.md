@@ -234,8 +234,8 @@ class WorkflowState(BaseModel):
    - This keeps "what's selected" answerable without scanning for mutated flags
 
 2. **AI evaluation and human approval are independent**
-   - `EvaluationStatus` (APPROVED/NEEDS_REVIEW/DUPLICATE) is EvaluationAgent's permanent record
-   - `human_approved_test_case_ids` is a separate list — human approval adds a second decision on top, never rewrites history
+   - EvaluationAgent only sets `NEEDS_REVIEW` or `REJECTED`. `APPROVED` is set by a person, with their name and the time (spec 0015)
+   - `human_approved_test_case_ids` lets an approved test case pass through one graph run. It never makes an unapproved one runnable
 
 3. **Execution results are a list, not a field**
    - One test case can be run multiple times (retries, re-runs after fixes)
@@ -291,6 +291,20 @@ HumanApprovalAgent checks mode
         Approved TCs → PlaywrightAgent
         Rejected TCs → excluded from script generation
 ```
+
+### Approval before every run
+
+A stored test case runs only when a person approved it, in every mode (spec 0015). The auto-approve mode does not approve stored test cases. The rule is `require_approved` in `backend/services/approval_service.py`:
+
+| Path | When it is checked |
+|---|---|
+| Single run | Before it is queued, and again when it starts |
+| Backend batch | Before it is queued (one unapproved case refuses the batch), and again before each case |
+| Chat run | When the action is proposed, and again on confirm |
+| Workspace run | Before it is queued, through `POST /api/v1/playwright/run-check`. The workspace runs the stored script |
+| Script generation and validation | Before the target site is opened |
+
+A hand edit of an approved test case's steps, preconditions, expected result, test data, or script sends it back to `needs_review`. A script that is generated or healed after the approval runs without a second review, but the safety check of spec 0014 still applies.
 
 ---
 

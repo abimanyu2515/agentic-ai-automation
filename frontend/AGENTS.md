@@ -34,6 +34,7 @@ The frontend is a vanilla HTML, CSS, and JavaScript single page application serv
 * The chat panel lives outside the view panels, so switching views never resets it. Its open state and active thread are `localStorage` hints only; always load the thread from the server.
 * Modules import each other with a `?v=N` cache busting query. Bump it when you change the imported file.
 * A view that starts agents has an `agent-activity-layout` wrapper in `index.html` with a `<view>-agent-activity` mount. Call `this.activityPanel(view).start(...)`, pass the returned `id` to the API call, and call `finish(succeeded)` in `finally`. Starting again for the same project and requirement joins the open run.
+* A control that needs a permission carries `data-requires="Module.action"`. If a table renders it after login, also list the permission in `PERMISSION_GATED_ACTIONS` in `app.js`.
 
 ## Gotchas
 

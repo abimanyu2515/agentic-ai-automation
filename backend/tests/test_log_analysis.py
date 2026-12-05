@@ -624,7 +624,8 @@ def test_batch_run_triages_failed_items_before_saving(monkeypatch):
     project_id = uuid4()
     project = SimpleNamespace(id=project_id, target_url="https://shop.example.com/", framework="playwright")
     cases = [
-        SimpleNamespace(id=uuid4(), title=title, playwright_script="script", scenario_id=uuid4(), status=None)
+        SimpleNamespace(id=uuid4(), title=title, playwright_script="script", scenario_id=uuid4(), status=None,
+                        evaluation_status="approved")
         for title in ("Checkout", "Login", "Search")
     ]
     saved = []
@@ -635,6 +636,9 @@ def test_batch_run_triages_failed_items_before_saving(monkeypatch):
 
         def get_test_cases_for_project(self, project_id):
             return cases
+
+        def get_test_case(self, test_case_id):
+            return next((item for item in cases if item.id == test_case_id), None)
 
         def update_test_case(self, test_case):
             pass

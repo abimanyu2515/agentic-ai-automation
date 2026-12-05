@@ -56,6 +56,8 @@ class TestCaseResponse(BaseModel):
     groundedness_score: float | None = None
     unsupported_claims: list[str] = Field(default_factory=list)
     generated_at: datetime
+    reviewer: str | None = None
+    approved_at: datetime | None = None
     jira_issue_key: str | None = None
     jira_issue_url: str | None = None
     jira_sync_status: str | None = None

@@ -11,6 +11,7 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/workflow_service.py` | Workflow operations and project and requirement ownership checks |
 | `backend/services/playwright_runner.py` | Playwright subprocess execution |
 | `backend/services/script_safety.py` | Runs the script safety rules in Node (spec 0014); raises when the check is unavailable, never passes the script |
+| `backend/services/approval_service.py` | The approval rule for runs (spec 0015), and the only code that sets or clears `reviewer` and `approved_at` |
 | `backend/services/script_environment.py` | The environment variables a script process may see |
 | `backend/services/batch_queue_manager.py` | Batch execution queue behavior |
 | `backend/services/recovery_manager.py` | Execution recovery behavior |
@@ -70,6 +71,7 @@ Services contain backend business behavior that supports API routes and workflow
 * The runner refuses an unsafe script with `blocked=True`, and the result gets the category `Blocked Script`. Pass `trusted_script=True` only for the platform's own scan templates. Call `require_safe_to_save` before saving a script from a new path.
 * `script-safety.js` holds a hash of `_JS_HELPER` from `object_repository_script.py`. Update both together; `test_script_safety.py` fails otherwise.
 * The Python runner's folder is per test case and the next run overwrites it. `artifact_manager.publish_screenshots` copies each run's screenshots to its own `public/artifacts/<execution id>/` folder and fills `ExecutionResult.screenshots`, which the HTML report reads. A result that takes the caller's execution id needs `relink_screenshots`.
+* Hand edits and review decisions go through `ProjectService.update_test_case`, `update_test_case_script`, or `update_scenario`, which reset approvals and write the audit entry. Code that loads a test case, works for minutes, and saves it calls `keep_current_approval` first, so it can't restore a withdrawn approval.
 * Never persist passwords or use a global application URL in place of the selected project's target URL.
 * The chat assistant is a service level loop, not a `WorkflowState` agent. Pass every dependency through its constructor so tests inject an LLM stub and an in memory store.
 * The chat model can only propose an action through a `propose_<type>` tool. Nothing runs until the user confirms, and confirm runs the saved `params`, never values the browser sends.

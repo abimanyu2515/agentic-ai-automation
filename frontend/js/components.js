@@ -167,6 +167,13 @@ export function formatBytes(bytes) {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
+// "by NAME on DATE" under an approval. Approvals from before spec 0015 may have no name.
+function approverLine(item) {
+  if (!item.reviewer) return '';
+  const date = item.approved_at ? ` on ${new Date(item.approved_at).toLocaleDateString()}` : '';
+  return `<div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">by ${escapeHTML(item.reviewer)}${date}</div>`;
+}
+
 export const Components = {
   Spinner(text = "Processing...") {
     return `
@@ -279,15 +286,10 @@ export const Components = {
 
       let statusBadge = "";
       if (sc.approved) {
-        let details = "";
-        if (sc.reviewer) {
-          const formattedDate = sc.approved_at ? new Date(sc.approved_at).toLocaleDateString() : "";
-          details = `<div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">by ${escapeHTML(sc.reviewer)} ${formattedDate ? 'on ' + formattedDate : ''}</div>`;
-        }
         statusBadge = `
           <div style="display: flex; flex-direction: column; align-items: flex-start;">
             <span class="badge badge-approved" style="display: inline-flex; align-items: center; gap: 4px;">✔ Approved</span>
-            ${details}
+            ${approverLine(sc)}
           </div>
         `;
       } else if (sc.rejected) {
@@ -433,10 +435,10 @@ export const Components = {
                 <!-- Action buttons (visible if NOT approved) -->
                 <div class="cell-actions" id="actions-view-${sc.id}" style="display: flex; gap: 8px;">
                   ${sc.approved ? '' : `
-                    <button data-requires="Scenarios.edit" class="btn btn-secondary btn-icon-success" title="Approve" onclick="window._scenarioActions.onApprove('${sc.id}')" style="padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px;">
+                    <button data-requires="Scenarios.approve" class="btn btn-secondary btn-icon-success" title="Approve" onclick="window._scenarioActions.onApprove('${sc.id}')" style="padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px;">
                       <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 14px; height: 14px;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" /></svg> Approve
                     </button>
-                    <button data-requires="Scenarios.edit" class="btn btn-secondary btn-icon-danger" title="Reject / Disapprove" onclick="window._scenarioActions.onReject('${sc.id}')" style="padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px;">
+                    <button data-requires="Scenarios.approve" class="btn btn-secondary btn-icon-danger" title="Reject / Disapprove" onclick="window._scenarioActions.onReject('${sc.id}')" style="padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px;">
                       <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 14px; height: 14px;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12" /></svg> Reject
                     </button>
                   `}
@@ -553,9 +555,9 @@ export const Components = {
             <div class="tc-status-text" id="tc-eval-status-txt-${tc.id}"><span class="badge ${badgeClass}">${escapeHTML(tc.evaluation_status)}</span></div>
             <select class="form-control" id="tc-eval-status-in-${tc.id}" style="display: none; padding: 4px 8px; font-size: 0.85rem;" onclick="event.stopPropagation();">
               <option value="pending" ${tc.evaluation_status === 'pending' ? 'selected' : ''}>Pending</option>
-              <option value="approved" ${tc.evaluation_status === 'approved' ? 'selected' : ''}>Approved</option>
+              <option value="approved" ${tc.evaluation_status === 'approved' ? 'selected' : 'data-requires="TestCases.approve"'}>Approved</option>
               <option value="needs_review" ${tc.evaluation_status === 'needs_review' ? 'selected' : ''}>Needs Review</option>
-              <option value="rejected" ${tc.evaluation_status === 'rejected' ? 'selected' : ''}>Rejected</option>
+              <option value="rejected" ${tc.evaluation_status === 'rejected' ? 'selected' : 'data-requires="TestCases.approve"'}>Rejected</option>
             </select>
           </td>
           <td>
@@ -579,6 +581,7 @@ export const Components = {
           <td>
             ${tc.evaluation_status === 'approved' ? `
               <span style="color: var(--color-success); font-weight: 600; font-size: 0.8rem;">✓ Approved</span>
+              ${approverLine(tc)}
             ` : tc.evaluation_status === 'rejected' ? `
               <span style="color: var(--color-danger); font-weight: 600; font-size: 0.8rem;">✖ Rejected</span>
             ` : `
@@ -711,10 +714,10 @@ export const Components = {
                 <!-- Action buttons (visible if NOT approved) -->
                 <div class="cell-actions" id="tc-actions-view-${tc.id}" style="display: flex; gap: 8px;">
                   ${tc.evaluation_status === 'approved' ? '' : `
-                    <button class="btn btn-secondary btn-icon-success" title="Approve" onclick="window._testCaseActions.onApprove('${tc.id}')" style="padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px;">
+                    <button data-requires="TestCases.approve" class="btn btn-secondary btn-icon-success" title="Approve" onclick="window._testCaseActions.onApprove('${tc.id}')" style="padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px;">
                       <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 14px; height: 14px;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" /></svg> Approve
                     </button>
-                    <button class="btn btn-secondary btn-icon-danger" title="Reject" onclick="window._testCaseActions.onReject('${tc.id}')" style="padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px;">
+                    <button data-requires="TestCases.approve" class="btn btn-secondary btn-icon-danger" title="Reject" onclick="window._testCaseActions.onReject('${tc.id}')" style="padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px;">
                       <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 14px; height: 14px;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12" /></svg> Reject
                     </button>
                   `}

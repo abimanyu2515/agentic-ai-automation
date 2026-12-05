@@ -54,7 +54,7 @@ The platform is built on a **LangGraph state machine** where each agent owns a s
 - **AI Scenario Generation** — Generate test scenarios from requirements with configurable count
 - **AI Test Case Generation** — Create detailed test cases with steps, preconditions, expected results
 - **Quality Evaluation** — Duplicate detection (Jaccard similarity), relevance scoring, confidence ranking
-- **Human Review Gates** — Approve/reject scenarios and test cases before automation
+- **Human Review Gates** — Approve/reject scenarios and test cases before automation. No test case runs until a person approved it
 - **Playwright Script Generation** — Auto-generate TypeScript Playwright scripts for approved test cases
 - **Test Execution** — Run Playwright tests with real-time streaming logs, screenshots, video, traces
 - **Execution Analysis** — Root cause analysis, flakiness detection, failure categorization
@@ -64,7 +64,7 @@ The platform is built on a **LangGraph state machine** where each agent owns a s
 - **Encrypted Vault** — Secure credential storage for target application logins
 - **RAG Support** — Optional RAGFlow / Chroma knowledge base for context-aware processing
 - **LangSmith Tracing** — Full observability of LLM calls, agent decisions, and execution paths
-- **Audit Logging** — All mutations logged with user, action, and timestamp
+- **Audit Logging** — Sign ins, user and role changes, approvals, script and locator healing decisions, and chat actions logged with user, action, and timestamp
 
 ---
 

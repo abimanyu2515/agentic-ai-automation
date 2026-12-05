@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Approval enforcement** (spec 0015): no test case runs until a person approved it. This covers single, batch, chat and workspace runs, which answer `409 APPROVAL_REQUIRED`.
+  - Approving and rejecting needs the `approve` permission. Tester does not have it by default.
+  - The approver's name and the time are stored and shown, and each decision writes an audit entry.
+  - A hand edit of an approved test case's steps, preconditions, expected result, test data, or script sends it back to review.
+  - The 20 test cases of a test data run wait for review instead of approving themselves.
+  - Test cases approved earlier stay approved and show no approver.
 - **Visual Regression Agent** (spec 0013, guide: `docs/features/visual-regression-agent.md`): screenshots the pages each test visits and compares them with approved baselines.
   - Off by default, turned on per project. Each run captures every visited page at 1280×800 after the test, on the Python runner and the workspace engine, reusing the accessibility URL recorder. Project mask selectors blank out dynamic or sensitive elements.
   - A page's first capture becomes its baseline. Later captures go through a deterministic pixel diff and come out `unchanged` or `changed`, with a diff image.

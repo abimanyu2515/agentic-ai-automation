@@ -5,7 +5,8 @@ from backend.database.db_models import RequirementDB, TestCaseDB
 from backend.models.requirement import Requirement
 from backend.models.scenario import Scenario
 from backend.models.state import WorkflowState
-from backend.models.test_case import TestCase
+from backend.models.test_case import EvaluationStatus, TestCase
+from backend.services.approval_service import approve
 import backend.services.workflow_service as workflow_service_module
 
 
@@ -77,7 +78,7 @@ class FakeRepository:
                 self.saved_test_cases[index] = test_case
 
 
-def test_generate_test_data_test_cases_creates_20_scripted_cases(monkeypatch):
+def test_generated_test_data_cases_wait_for_review_before_scripts(monkeypatch):
     requirement = Requirement(title="Registration", description="Register a user.")
     repository = FakeRepository(requirement)
     rows = [
@@ -90,6 +91,7 @@ def test_generate_test_data_test_cases_creates_20_scripted_cases(monkeypatch):
         for index in range(1, 21)
     ]
     report = {"sample_dataset": {"rows": rows}}
+    scripted = []
 
     class StubTestDataAgent:
         def run(self, state):
@@ -105,6 +107,7 @@ def test_generate_test_data_test_cases_creates_20_scripted_cases(monkeypatch):
 
         def run(self, state):
             assert len(self.repo.saved_test_cases) == 20
+            scripted.extend(case.id for case in state.generated_test_cases)
             for case in state.generated_test_cases:
                 case.playwright_script = "import { test, expect } from '@playwright/test';"
             return state
@@ -124,12 +127,34 @@ def test_generate_test_data_test_cases_creates_20_scripted_cases(monkeypatch):
     assert len(cases) == 20
     assert len(repository.saved_scenarios) == 20
     assert len(repository.saved_test_cases) == 20
-    assert all(case.playwright_script for case in cases)
-    assert all(case.evaluation_status.value == "approved" for case in cases)
+    # Spec 0015, AC-10: nobody approved them yet, so none has a script.
+    assert scripted == []
+    assert all(case.playwright_script is None for case in cases)
+    assert all(case.evaluation_status.value == "needs_review" for case in cases)
+    assert all(case.reviewer is None for case in cases)
     assert cases[0].title == "Test data TD-001: positive"
     assert cases[0].steps[0].endswith("Expected result: accepted.")
     assert cases[0].test_data == {"email": "user1@example.com"}
     assert cases[0].expected_result == "accepted"
+
+    # After a person approves one and rejects one, the next run scripts only the approved one.
+    approve(cases[0], "Priya")
+    cases[0].evaluation_status = EvaluationStatus.APPROVED
+    cases[1].evaluation_status = EvaluationStatus.REJECTED
+    _, again = workflow_service_module.WorkflowService().generate_test_data_test_cases(
+        requirement_id=requirement.id, project_id=requirement.id,
+    )
+    assert scripted == [cases[0].id]
+    assert [case.evaluation_status.value for case in again[:3]] == ["approved", "rejected", "needs_review"]
+    assert again[0].reviewer == "Priya"
+
+    # A changed row is a different test, so its approval and script are gone.
+    rows[0]["email"] = "changed@example.com"
+    _, changed = workflow_service_module.WorkflowService().generate_test_data_test_cases(
+        requirement_id=requirement.id, project_id=requirement.id,
+    )
+    assert changed[0].evaluation_status.value == "needs_review"
+    assert (changed[0].reviewer, changed[0].approved_at, changed[0].playwright_script) == (None, None, None)
 
 
 def test_generate_test_data_cases_skips_script_generation(monkeypatch):
@@ -219,6 +244,8 @@ def test_repeated_run_reuses_cases_and_generates_only_missing_scripts(monkeypatc
         requirement_id=requirement.id,
         generate_scripts=False,
     )
+    for case in initial_cases:
+        case.evaluation_status = EvaluationStatus.APPROVED
     for case in initial_cases[:8]:
         case.playwright_script = "already generated"
     repository.save_test_cases(initial_cases)
@@ -271,6 +298,7 @@ def test_generate_unique_test_data_then_script_for_selected_case(monkeypatch):
         expected_result="Password validation error is shown",
         playwright_script="old script",
         test_data={"password": "00000000"},
+        evaluation_status=EvaluationStatus.APPROVED,
     )
     other_scenario = Scenario(
         requirement_id=requirement.id,

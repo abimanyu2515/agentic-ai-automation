@@ -162,7 +162,7 @@ def test_generation_and_repair_checks_report_violations(monkeypatch):
 
 class _Repo:
     def __init__(self):
-        self.case = SimpleNamespace(playwright_script="old")
+        self.case = SimpleNamespace(id=uuid4(), playwright_script="old", evaluation_status="pending")
         self.saves = 0
 
     def get_test_case(self, test_case_id):

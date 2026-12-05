@@ -201,7 +201,7 @@ A gate agent used twice in the pipeline:
 | **Gate 1** (after scenarios) | `generated_scenarios` | Approved scenarios → TestCaseAgent. Rejected → END |
 | **Gate 2** (after evaluation) | `generated_test_cases` | Approved TCs → PlaywrightAgent. Rejected → END |
 
-In `human_review_enabled=false` mode, auto-approves everything above threshold. Otherwise, records pending approvals for human decision via API.
+In `human_review_enabled=false` mode, auto-approves everything above threshold. Otherwise, records pending approvals for human decision via API. It never sets the stored approval: only a person does, and a run needs it (spec 0015, see [workflow.md](workflow.md#approval-before-every-run)).
 
 **State reads**: `state.pending_approval_ids`
 **State writes**: `state.selected_scenario_ids`, `state.human_approved_test_case_ids`
