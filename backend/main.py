@@ -2835,6 +2835,11 @@ def get_execution_pdf(project_id: UUID, execution_id: UUID):
     raise HTTPException(status_code=404, detail="PDF report not found")
 
 
+# Names in a report come from tested sites and users, so its scripts stay off,
+# also when the address is opened directly (spec 0014, AC-9).
+REPORT_HEADERS = {"Content-Security-Policy": "script-src 'none'; object-src 'none'; base-uri 'self'"}
+
+
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/html")
 def get_execution_html(project_id: UUID, execution_id: UUID):
     repo = project_service.repo
@@ -2848,7 +2853,7 @@ def get_execution_html(project_id: UUID, execution_id: UUID):
         print(f"[API] engine: {engine}")
         if html_path and Path(html_path).exists():
             print(f"[API] Serving HTML from: {html_path}")
-            return FileResponse(html_path)
+            return FileResponse(html_path, headers=REPORT_HEADERS)
         else:
             print(f"[API] HTML path does not exist: {html_path}")
                 
@@ -2861,7 +2866,7 @@ def get_execution_html(project_id: UUID, execution_id: UUID):
             r_info = ReportService().compile_reports_with_engine_selection(project_id, result)
             html_path = r_info.get("html_path")
             if html_path and Path(html_path).exists():
-                return FileResponse(html_path)
+                return FileResponse(html_path, headers=REPORT_HEADERS)
         except Exception as compile_err:
             print(f"[On-the-fly HTML compile error]: {compile_err}")
             
@@ -2888,7 +2893,7 @@ def get_batch_html_report(
     except Exception as exc:
         logging.getLogger(__name__).exception("Batch HTML report failed: batch_id=%s", batch_id)
         raise HTTPException(status_code=500, detail="Batch report could not be built") from exc
-    return HTMLResponse(content=html_content)
+    return HTMLResponse(content=html_content, headers=REPORT_HEADERS)
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/junit")

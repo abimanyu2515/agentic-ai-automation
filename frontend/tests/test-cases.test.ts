@@ -1,8 +1,8 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { oldViewOf, routes } from '../lib/routes';
 import {
-  diffLines, generationState, healBadge, healDecisions, isAwaitingReview, ofApprovedScenarios, stepsFromText, validationProgress,
-  writeMissingScripts,
+  diffLines, generationState, healBadge, healDecisions, isAwaitingReview, ofApprovedScenarios, runSelectedState, stepsFromText,
+  validationProgress, withoutScript, writeMissingScripts,
 } from '../lib/test-cases';
 
 const scenarios = [{ id: 's1', approved: true }, { id: 's2', approved: true }, { id: 's3', approved: false }];
@@ -80,13 +80,48 @@ test('steps are one per line, without blank lines', () => {
   expect(stepsFromText(' Open the page \n\nSign in\n')).toEqual(['Open the page', 'Sign in']);
 });
 
-test('backend run and batch pages open the old observer until task 8', () => {
+test('backend run, batch, and report pages are in the new app (task 8)', () => {
   expect(routes.execution('p', 'e1')).toBe('/projects/p/executions/e1');
   expect(routes.batch('p', 'b1')).toBe('/projects/p/batches/b1');
-  expect(oldViewOf('executions/e1', true)).toBe('execution/e1');
-  expect(oldViewOf('batches/b1', true)).toBe('execution/BATCH-b1');
-  expect(oldViewOf('executions', true)).toBe('executions');
+  expect(routes.executionReport('p', 'e1')).toBe('/projects/p/executions/e1/report');
+  expect(routes.batchReport('p', 'b1')).toBe('/projects/p/batches/b1/report');
+  expect(routes.bugs('p', { report: 'r1' })).toBe('/projects/p/bugs?report=r1');
+  // No old view stands in for them any more.
+  expect(oldViewOf('executions/e1', true)).toBeNull();
+  expect(oldViewOf('batches/b1', true)).toBeNull();
   expect(oldViewOf('batches/b1/report', true)).toBeNull();
   expect(oldViewOf('test-cases', true)).toBe('testcases');
   expect(routes.workspace('p', { test_case_ids: ['a', 'b'], test_cycle_id: undefined })).toBe('/projects/p/workspace?test_case_ids=a%2Cb');
+});
+
+describe('the run buttons follow every route they call (spec 0014, AC-10)', () => {
+  const testCases = [{ id: 'a', playwright_script: 'x' }, { id: 'b', playwright_script: null }, { id: 'c', playwright_script: '' }];
+  const all = { canRun: true, canWrite: true, canOpenWorkspace: true };
+
+  test('only test cases without a script need one written', () => {
+    expect(withoutScript(['a', 'b', 'c', 'gone'], testCases)).toEqual(['b', 'c']);
+  });
+
+  test('without the run permission both buttons are hidden', () => {
+    expect(runSelectedState(['a'], testCases, { ...all, canRun: false })).toEqual({ showBackend: false, showWorkspace: false, blocked: null });
+  });
+
+  test('without the workspace page only Run Selected Batch is hidden', () => {
+    expect(runSelectedState(['a'], testCases, { ...all, canOpenWorkspace: false })).toEqual({ showBackend: true, showWorkspace: false, blocked: null });
+  });
+
+  test('a role that may not write scripts runs test cases that have one', () => {
+    expect(runSelectedState(['a'], testCases, { ...all, canWrite: false }).blocked).toBeNull();
+  });
+
+  test('a role that may not write scripts is told why a selection without them cannot run', () => {
+    expect(runSelectedState(['a', 'b'], testCases, { ...all, canWrite: false }).blocked)
+      .toBe('1 selected test case has no script, and writing scripts needs the Playwright.create permission.');
+    expect(runSelectedState(['b', 'c'], testCases, { ...all, canWrite: false }).blocked)
+      .toBe('2 selected test cases have no script, and writing scripts needs the Playwright.create permission.');
+  });
+
+  test('a role that may write scripts is never blocked by missing ones', () => {
+    expect(runSelectedState(['b', 'c'], testCases, all).blocked).toBeNull();
+  });
 });

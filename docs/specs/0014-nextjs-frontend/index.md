@@ -1,6 +1,6 @@
 # 0014. Move the frontend and the Playwright workspace into one Next.js app on port 3000
 
-**Date**: 2026-12-04 (updated 2026-12-05: golden dataset comparison, scenario `path_type`)
+**Date**: 2026-12-04 (updated 2026-12-05: golden dataset comparison, scenario `path_type`, buttons that call more than one route)
 **Status**: In Progress
 
 ## Summary
@@ -206,6 +206,11 @@ From the `permissions` list of `GET /api/v1/auth/me`. Superadmin passes every ch
 | Token utilization | `TokenUsage.view` |
 | LangSmith | Superadmin only, as today |
 | Action buttons | The permission of the FastAPI route they call (spec 0009 route map) |
+| Generate test data on one test case row | `Playwright.create` (its route, not `TestCases.edit`) |
+| Run Selected on Backend | `Executions.create`. Also `Playwright.create` when a selected test case has no script |
+| Run Selected Batch | As Run Selected on Backend, plus `Playwright.view` (it opens the workspace) |
+
+**Buttons that call more than one route** (added 2026-12-05). The button is shown when the role holds the permission of the route that does its main job (for the two run buttons, `Executions.create`). A page it opens counts as a route, so without that page's permission the button is hidden. When a step before the main job needs a permission the role lacks, and the current selection needs that step, the button is disabled and its text names what is missing, for example "3 selected test cases have no script, and writing scripts needs `Playwright.create`". A button never starts work that FastAPI then stops partway with a 403. The check reads the same `permissions` list as every other button, so FastAPI still decides.
 
 One intended change: the old menu checked modules named `Execution` and `Project`, which are not in the seed data, so only a Superadmin saw those two items. The new map uses the real names.
 
@@ -344,6 +349,7 @@ Next.js routes (all pass `proxy.ts` first):
 | Test Cases page | Show the Golden match column, and the file name and case count beside the upload button | `golden_dataset` in `GET /api/v1/projects/{id}`, `null` hides the column |
 | Test Cases page | Score and match details per row | `GET /testcases/golden-dataset-comparison`, keyed by test case ID. A test case missing from the map shows "No match" |
 | Test Cases page | Show upload, replace, remove | `Projects.edit` in the `permissions` of `/auth/me` |
+| Test Cases page | Run buttons shown, disabled, or hidden | `Executions.create`, `Playwright.create`, and `Playwright.view` in the `permissions` of `/auth/me`, and whether each selected test case has a script (an empty `playwright_script` in `GET /projects/{id}/testcases`, the same check `writeMissingScripts` in `frontend/lib/test-cases.ts` uses) |
 | Golden upload | Which parser | `golden_dataset_format`, from the checked file type |
 | Golden upload | Who and when | The signed in user's ID, and the server's UTC time |
 | Comparison | Golden test cases | The project's file on disk, parsed and cached by `golden_dataset_uploaded_at` |
@@ -427,8 +433,9 @@ Ordered for the project's Tracer Bullet approach (carry one working flow through
 5. [x] The first full thread: API client with shared refresh, login page, sign in dialog, shell (sidebar, project picker, release and cycle pickers, theme, user menu), permission map, backend banner, start page rules, then Projects and Requirements end to end with the agent activity panel, satisfies **AC-5**, **AC-6**, **AC-10**, **AC-12**, **AC-16**, **AC-19**
 6. [x] Scenarios, Test cases, and Test data, with generation jobs, scripts, healing badges, batches, and both review queues. Scenarios read `path_type` from the answer, satisfies **AC-11**, **AC-13**, **AC-16**, **AC-28**
 6a. [x] Golden dataset, one thin thread through every layer: the six project fields (model, Alembic migration, PostgreSQL mapping, `ProjectResponse`), `GoldenDatasetService` per project with the CSV parser and the cache, the `PUT`, `DELETE`, and comparison routes with audit rows, the "No match" fix in the old `components.js`, then the upload control and the Golden match column with its popover on the new Test Cases page. Add the routes to `docs/api.md` and the spec 0009 route map. Delete the root hotel PDF and the default path only after you have uploaded it to the hotel project, satisfies **AC-24**, **AC-25**, **AC-26**, **AC-27**
+6b. [x] Permission fixes on Test Cases: the row's **Generate test data** checks `Playwright.create`. The two run buttons follow *Buttons that call more than one route*: hidden without `Executions.create`, the workspace one also without `Playwright.view`, and disabled with the reason when the selection has test cases with no script and the role lacks `Playwright.create`. Add Vitest cases for the rule and one browser test with a custom role, satisfies **AC-10**
 7. [x] Workspace restyled with the new tokens: editor, test case picker, batch run, live view, timeline, evidence, in memory auto run, satisfies **AC-11**, **AC-15**, **AC-16**
-8. Executions: the combined list, observer pages for runs and batches, healing runs, triage, bugs, reports in the sandboxed frame with the security header, Rerun on the run pages, and report links built from settings, satisfies **AC-9**, **AC-11**, **AC-14**
+8. [x] Executions: the combined list, observer pages for runs and batches, healing runs, triage, bugs, reports in the sandboxed frame with the security header, Rerun on the run pages, and report links built from settings, satisfies **AC-9**, **AC-11**, **AC-14**
 9. Object repository, Documents, and Jira traceability, satisfies **AC-11**
 10. Both dashboards with Recharts, and the accessibility and visual regression panels and run sections, satisfies **AC-11**
 11. Token utilization, LangSmith, and all Settings tabs, satisfies **AC-11**

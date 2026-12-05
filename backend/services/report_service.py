@@ -39,6 +39,13 @@ def _attr_url(url: str) -> str:
     `urllib.parse.quote`d; this escapes the whole for the attribute."""
     return html.escape(url, quote=True)
 
+
+def run_page_url(execution_id) -> str:
+    """The app page of a run, for the "Open the run" link of both report engines.
+    The app finds the project and the kind of run from the ID (spec 0014, *Report links*)."""
+    from backend.config.settings import get_settings
+    return f"{get_settings().playwright.workspace_url.rstrip('/')}/execution/{execution_id}"
+
 def map_timeline_event_to_step(event_data: dict, index: int, project_id: UUID, execution_id: UUID, test_case=None) -> dict:
     """
     Parses a single raw timeline event from the Playwright runner and wraps it
@@ -561,6 +568,8 @@ Example transformations:
             f"Verification aborted at step {len(mapped_steps)}. Visual logs have been persisted for failure diagnostics."
         )
 
+        # Rerun is a button on the run page, so the report carries no script (AC-9).
+        open_run_url = run_page_url(execution_id_str)
         banner_html = ""
         is_error = execution_result.status.value in ("failed", "error")
         escaped_error_msg = ""
@@ -573,8 +582,7 @@ Example transformations:
             <div class="error-title">Test Execution Failed</div>
             <div class="error-msg">{escaped_error_msg}</div>
             <div style="margin-top: 16px; display: flex; gap: 12px; align-items: center;">
-                <button class="btn-rerun" onclick="rerunTestCase('{execution_result.test_case_id}')">Rerun Execution</button>
-                <a href="http://localhost:3000/execution/{execution_id_str}" target="_blank" class="btn-workspace">Open in Playwright Workspace</a>
+                <a href="{_attr_url(open_run_url)}" target="_blank" rel="noopener" class="btn-workspace">Open the run</a>
             </div>
         </div>
         """
@@ -583,8 +591,7 @@ Example transformations:
         <div class="success-banner">
             <div class="success-title">Test Execution Passed</div>
             <div style="margin-top: 16px; display: flex; gap: 12px; align-items: center;">
-                <button class="btn-rerun" onclick="rerunTestCase('{execution_result.test_case_id}')">Rerun Execution</button>
-                <a href="http://localhost:3000/execution/{execution_id_str}" target="_blank" class="btn-workspace">Open in Playwright Workspace</a>
+                <a href="{_attr_url(open_run_url)}" target="_blank" rel="noopener" class="btn-workspace">Open the run</a>
             </div>
         </div>
         """
@@ -720,24 +727,6 @@ Example transformations:
             font-size: 18px;
             font-weight: bold;
             color: #a7f3d0;
-        }}
-        .btn-rerun {{
-            background-color: #3b82f6;
-            color: #ffffff;
-            border: none;
-            padding: 10px 20px;
-            border-radius: 6px;
-            font-weight: bold;
-            font-size: 14px;
-            cursor: pointer;
-            transition: background-color 0.2s;
-        }}
-        .btn-rerun:hover {{
-            background-color: #2563eb;
-        }}
-        .btn-rerun:disabled {{
-            background-color: #4b5563;
-            cursor: not-allowed;
         }}
         .btn-workspace {{
             background-color: #1e293b;
@@ -931,34 +920,6 @@ Example transformations:
         {visual_html_section(visual_report)}
     </div>
 
-    <script>
-    async function rerunTestCase(testCaseId) {{
-        const btn = document.querySelector('.btn-rerun');
-        if (!btn) return;
-        btn.disabled = true;
-        btn.innerHTML = '🔄 Re-running...';
-        try {{
-            const port = window.location.port;
-            const backendUrl = port === '3000' ? 'http://localhost:8000' : '';
-            const projectId = '{project_id}';
-            const response = await fetch(`${{backendUrl}}/api/v1/projects/${{projectId}}/testcases/${{testCaseId}}/execute`, {{
-                method: 'POST'
-            }});
-            if (response.ok) {{
-                const data = await response.json();
-                alert('Test case execution started! Redirecting to live simulation...');
-                window.open(`http://localhost:3000/execution/${{data.execution_id}}`, '_blank');
-            }} else {{
-                alert('Failed to trigger execution. Please try again from the dashboard.');
-            }}
-        }} catch (err) {{
-            alert('Error: ' + err.message);
-        }} finally {{
-            btn.disabled = false;
-            btn.innerHTML = '🔄 Rerun Execution';
-        }}
-    }}
-    </script>
 </body>
 </html>
 """
@@ -1339,6 +1300,8 @@ Example transformations:
             # Spec 0013, AC-11: components/visual_section.html; None hides it.
             visual_report = get_visual_report_by_execution(project_id, execution_result.id)
             context.visual = visual_template_context(visual_report)
+            # Spec 0014, AC-9: components/header.html links to the run's page in the app.
+            context.run_page_url = run_page_url(execution_result.id)
             print(f"[ExecutionAnalyzer] Analysis complete")
         
             # Initialize Professional Report Generator

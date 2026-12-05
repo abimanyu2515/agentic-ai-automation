@@ -18,7 +18,7 @@ import { getProject } from '@/lib/api/projects';
 import { type TestCase, generateScript, listTestCases, runBackendBatch, validateScripts } from '@/lib/api/test-cases';
 import { keys } from '@/lib/query';
 import { routes } from '@/lib/routes';
-import { VALIDATION, validationProgress, writeMissingScripts } from '@/lib/test-cases';
+import { VALIDATION, runSelectedState, validationProgress, writeMissingScripts } from '@/lib/test-cases';
 import { useReleaseChoice } from '@/lib/use-project';
 import { testCaseArea } from './generate-test-cases';
 
@@ -132,8 +132,11 @@ export function RunSelected({ projectId, requirementId, selectedIds }: { project
   const router = useRouter();
   const client = useQueryClient();
   const canRun = useCan('Executions.create');
+  const canWrite = useCan('Playwright.create');
+  const canOpenWorkspace = useCan('Playwright.view');
   const { cycle } = useReleaseChoice(projectId);
   const project = useQuery({ queryKey: keys.project(projectId), queryFn: () => getProject(projectId) });
+  const testCases = useQuery({ queryKey: keys.testCases(projectId), queryFn: () => listTestCases(projectId) });
   const [written, setWritten] = useState<[number, number] | null>(null);
 
   const run = useMutation({
@@ -154,23 +157,29 @@ export function RunSelected({ projectId, requirementId, selectedIds }: { project
     onSettled: () => setWritten(null),
   });
 
-  if (!canRun) return null;
+  const { showBackend, showWorkspace, blocked } = runSelectedState(selectedIds, testCases.data ?? [], { canRun, canWrite, canOpenWorkspace });
+  if (!showBackend) return null;
   const start = (where: Where) => run.mutate({ ids: selectedIds, where });
   const isBusy = run.isPending;
+  const isOff = isBusy || !selectedIds.length || !!blocked;
+  const reasonId = `run-selected-reason-${requirementId}`;
   const label = (where: Where, text: string) =>
     isBusy && run.variables?.where === where ? (written?.[1] ? `Writing scripts ${written[0]}/${written[1]}` : 'Starting') : text;
 
   return (
     <>
+      {blocked && <p id={reasonId} className="basis-full text-right text-xs text-muted-foreground">{blocked}</p>}
+      {showWorkspace && (
+        <Button
+          variant="outline" size="sm" disabled={isOff} onClick={() => start('workspace')} aria-describedby={blocked ? reasonId : undefined}
+          title="Opens the selected test cases in the workspace, ready to run"
+        >
+          {isBusy && run.variables?.where === 'workspace' ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
+          {label('workspace', 'Run Selected Batch')}
+        </Button>
+      )}
       <Button
-        variant="outline" size="sm" disabled={isBusy || !selectedIds.length} onClick={() => start('workspace')}
-        title="Opens the selected test cases in the workspace, ready to run"
-      >
-        {isBusy && run.variables?.where === 'workspace' ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
-        {label('workspace', 'Run Selected Batch')}
-      </Button>
-      <Button
-        variant="outline" size="sm" disabled={isBusy || !selectedIds.length} onClick={() => start('backend')}
+        variant="outline" size="sm" disabled={isOff} onClick={() => start('backend')} aria-describedby={blocked ? reasonId : undefined}
         title={cycle ? `Counts toward the cycle ${cycle.name}` : 'Runs on the backend, in no test cycle'}
       >
         {isBusy && run.variables?.where === 'backend' ? <Spinner data-icon="inline-start" /> : <ServerIcon data-icon="inline-start" />}

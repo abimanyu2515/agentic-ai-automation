@@ -45,6 +45,34 @@ export function generationState(scenarios: Pick<Scenario, 'id' | 'approved'>[], 
   return approved.every(({ id }) => covered.has(id)) ? 'all-covered' : 'ready';
 }
 
+/** These test cases that have no script yet. */
+export const withoutScript = (ids: string[], testCases: Pick<TestCase, 'id' | 'playwright_script'>[]) =>
+  ids.filter((id) => testCases.find((testCase) => testCase.id === id && !testCase.playwright_script));
+
+export interface RunPermissions {
+  /** `Executions.create`: the run itself. */
+  canRun: boolean;
+  /** `Playwright.create`: writing the scripts the selection lacks. */
+  canWrite: boolean;
+  /** `Playwright.view`: the workspace page Run Selected Batch opens. */
+  canOpenWorkspace: boolean;
+}
+
+/**
+ * The two run buttons (spec 0014, *Buttons that call more than one route*): shown
+ * for the run permission, hidden without the page they open, and disabled with the
+ * reason when the selection needs scripts the role may not write.
+ */
+export function runSelectedState(
+  ids: string[], testCases: Pick<TestCase, 'id' | 'playwright_script'>[], { canRun, canWrite, canOpenWorkspace }: RunPermissions,
+) {
+  const missing = canRun && !canWrite ? withoutScript(ids, testCases).length : 0;
+  const blocked = missing
+    ? `${missing} selected test ${missing === 1 ? 'case has' : 'cases have'} no script, and writing scripts needs the Playwright.create permission.`
+    : null;
+  return { showBackend: canRun, showWorkspace: canRun && canOpenWorkspace, blocked };
+}
+
 /**
  * Write a script for each of these test cases that has none, five at a time,
  * and stop at the first failure. Reports (written, total) as it goes.
@@ -53,7 +81,7 @@ export async function writeMissingScripts(
   ids: string[], testCases: Pick<TestCase, 'id' | 'playwright_script'>[], write: (id: string) => Promise<unknown>,
   onProgress: (written: number, total: number) => void = () => {},
 ): Promise<number> {
-  const missing = ids.filter((id) => testCases.find((testCase) => testCase.id === id && !testCase.playwright_script));
+  const missing = withoutScript(ids, testCases);
   let written = 0;
   for (let start = 0; start < missing.length; start += 5) {
     onProgress(written, missing.length);

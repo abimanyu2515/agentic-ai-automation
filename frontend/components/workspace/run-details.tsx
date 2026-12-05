@@ -173,14 +173,9 @@ export function RunDetails({ projectId, executionId }: { projectId: string; exec
               {isRerunning ? 'Starting' : 'Rerun'}
             </Button>
           )}
-          <a
-            href={`/api/artifacts/${encodeURIComponent(executionId)}/report`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={cn(buttonVariants({ variant: 'outline' }))}
-          >
+          <Link href={routes.executionReport(projectId, executionId)} className={cn(buttonVariants({ variant: 'outline' }))}>
             <FileTextIcon data-icon="inline-start" />Report
-          </a>
+          </Link>
         </div>
       </div>
 

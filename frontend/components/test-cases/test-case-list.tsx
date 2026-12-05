@@ -261,6 +261,8 @@ interface DetailsProps {
 
 function TestCaseDetails({ projectId, testCase, requirement, isQueue, decisionButtons }: DetailsProps) {
   const canEdit = useCan('TestCases.edit');
+  // Its route checks Playwright.create, not TestCases.edit (spec 0014, *Permission map*).
+  const canWriteScripts = useCan('Playwright.create');
   const { id, preconditions, steps, test_data_sets: dataSets } = testCase;
 
   return (
@@ -310,7 +312,7 @@ function TestCaseDetails({ projectId, testCase, requirement, isQueue, decisionBu
       </Detail>
       <div className="flex flex-wrap justify-end gap-2">
         {!isQueue && decisionButtons}
-        {canEdit && requirement && <GenerateTestData projectId={projectId} requirementId={requirement.id} testCase={testCase} />}
+        {canWriteScripts && requirement && <GenerateTestData projectId={projectId} requirementId={requirement.id} testCase={testCase} />}
         <TestCaseActions projectId={projectId} testCase={testCase} />
       </div>
     </div>

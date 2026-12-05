@@ -12,6 +12,8 @@ export interface Project {
   is_safe_test_environment: boolean;
   /** The project's reference test cases, or null without a golden file (spec 0014, AC-24). */
   golden_dataset: GoldenDataset | null;
+  /** Backend runs analyse a failure and try to heal it (spec 0011). */
+  self_healing_enabled: boolean;
 }
 
 export interface GoldenDataset {

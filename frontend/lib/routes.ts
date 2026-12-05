@@ -38,7 +38,10 @@ export const routes = {
   execution: (projectId: string, executionId: string) => inProject(projectId, `executions/${encodeURIComponent(executionId)}`),
   /** A backend batch. The ID has no `BATCH-` in front. */
   batch: (projectId: string, batchId: string) => inProject(projectId, `batches/${encodeURIComponent(batchId)}`),
-  bugs: (projectId: string) => inProject(projectId, 'bugs'),
+  /** The report of a run or a batch, in a frame with scripts off (AC-9). */
+  executionReport: (projectId: string, executionId: string) => inProject(projectId, `executions/${encodeURIComponent(executionId)}/report`),
+  batchReport: (projectId: string, batchId: string) => inProject(projectId, `batches/${encodeURIComponent(batchId)}/report`),
+  bugs: (projectId: string, query?: { report?: string }) => withQuery(inProject(projectId, 'bugs'), query),
   reports: (projectId: string) => inProject(projectId, 'reports'),
   langsmith: (projectId: string) => inProject(projectId, 'langsmith'),
 };
@@ -86,11 +89,7 @@ export function oldViewOf(path: string, isProjectPage: boolean): string | null {
   const views = isProjectPage
     ? Object.entries(OLD_PROJECT_VIEWS)
     : [['dashboard', 'dashboard'], ['token-utilization', 'token-utilization'], ['settings', 'settings']];
-  // The run pages of task 8 open the old observer until they exist.
-  const [first, id, ...rest] = path.split('/');
-  if (isProjectPage && id && !rest.length && first === 'executions') return `execution/${encodeURIComponent(id)}`;
-  if (isProjectPage && id && !rest.length && first === 'batches') return `execution/BATCH-${encodeURIComponent(id)}`;
-  const page = isProjectPage ? path : first;
+  const page = isProjectPage ? path : path.split('/')[0];
   return views.find(([, address]) => address === page)?.[0] ?? null;
 }
 

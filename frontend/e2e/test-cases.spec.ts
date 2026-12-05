@@ -177,7 +177,8 @@ test('a row opens to its steps, data, script repair, and actions', async ({ page
   await page.getByRole('button', { name: 'Run with self healing' }).click();
   // The first visit of the run page compiles it.
   await expect(page).toHaveURL(at('executions/run-1'), { timeout: 60_000 });
-  await expect(page.getByRole('link', { name: /Open it in the old app/ })).toHaveAttribute('href', /#\/execution\/run-1$/);
+  // The backend run page is in this app now (task 8). This fake knows no such run.
+  await expect(page.getByText('Run not found')).toBeVisible();
 
   expect(writes.map(({ method, path, body }) => [method, path.split('/').slice(-2).join('/'), body])).toEqual([
     ['POST', 'h1/accept', null],
@@ -229,6 +230,31 @@ test('a role that may only look sees no action', async ({ page }) => {
   }
   await expect(main.getByRole('checkbox')).toHaveCount(0);
   await expect(main.getByRole('link', { name: /workspace|Review queue/ })).toHaveCount(0);
+});
+
+test('a role that may run but not write scripts is told why, and nothing starts', async ({ page }) => {
+  const { writes } = await fakeBackend(page, {
+    permissions: ['TestCases.view', 'TestCases.edit', 'Scenarios.view', 'Requirements.view', 'Executions.create'],
+  });
+  await page.goto(at('test-cases'));
+  const main = page.getByRole('main');
+  // No Playwright.view: the workspace button is hidden.
+  await expect(main.getByRole('button', { name: 'Run Selected Batch' })).toHaveCount(0);
+  const backend = main.getByRole('button', { name: 'Run Selected on Backend' });
+
+  await page.getByRole('checkbox', { name: 'Select Case t3' }).click();
+  await expect(backend).toBeEnabled();
+  await page.getByRole('checkbox', { name: 'Select Case t1' }).click();
+  await expect(backend).toBeDisabled();
+  await expect(backend).toHaveAccessibleDescription(
+    '1 selected test case has no script, and writing scripts needs the Playwright.create permission.',
+  );
+
+  // No Playwright.create: no test data on a row, even with TestCases.edit.
+  await page.getByRole('button', { name: 'Case t3', exact: true }).click();
+  await expect(page.getByText('Open t3')).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Generate test data' })).toHaveCount(0);
+  expect(writes).toEqual([]);
 });
 
 for (const theme of ['dark', 'light'] as const) {

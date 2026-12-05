@@ -16,6 +16,13 @@ export const keys = {
   testCases: (projectId: string) => ['test-cases', projectId],
   testCaseNotes: (projectId: string, testCaseId: string) => ['test-case-notes', projectId, testCaseId],
   goldenComparison: (projectId: string) => ['golden-comparison', projectId],
+  savedRuns: (projectId: string) => ['saved-runs', projectId],
+  liveRuns: (projectId: string) => ['live-runs', projectId],
+  runDetail: (projectId: string, executionId: string) => ['run-detail', projectId, executionId],
+  healingRuns: (projectId: string) => ['healing-runs', projectId],
+  healingRun: (projectId: string, executionId: string) => ['healing-run', projectId, executionId],
+  bugReports: (projectId: string, status: string) => ['bug-reports', projectId, status],
+  bugReport: (projectId: string, reportId: string) => ['bug-report', projectId, reportId],
 };
 
 declare module '@tanstack/react-query' {

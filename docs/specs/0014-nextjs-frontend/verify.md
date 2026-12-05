@@ -72,18 +72,18 @@ _The parity list for AC-11, plus the checks that are easy to miss. Do each parit
 
 ## Checks that are easy to miss
 
-- [ ] During the overlap, `GET http://localhost:8000/.env.local` → 404 → AC-4
+- [x] During the overlap, `GET http://localhost:8000/.env.local` → 404 → AC-4
 - [ ] Sign in on `localhost:8000`, then click a workspace link in the old UI → the workspace opens without a second login → AC-4
-- [ ] `GET http://localhost:3000/artifacts/<execution id>/report.html` → 404, also when signed in → AC-8
-- [ ] Open the app on `http://127.0.0.1:3000` → it moves to `localhost` → AC-5
+- [x] `GET http://localhost:3000/artifacts/<execution id>/report.html` → 404, also when signed in → AC-8
+- [x] Open the app on `http://127.0.0.1:3000` → it moves to `localhost` → AC-5
 - [ ] `/login?next=https://example.com` and `/login?next=//example.com` → stay inside the app after sign in → AC-5
-- [ ] Sign in, then search `localStorage` and `sessionStorage` for tokens → none → AC-5
+- [x] Sign in, then search `localStorage` and `sessionStorage` for tokens → none → AC-5
 - [ ] A run page left open for over 15 minutes → the stream, screenshots, and video still load → AC-6
 - [ ] Leave the workspace idle for over 15 minutes, then press Run → it starts, with one `/auth/refresh` call → AC-6
 - [ ] Cut the connection of a run stream → "Reconnecting", then live again. Expire both tokens first → the sign in dialog, not an endless retry → AC-6
 - [ ] Sign in as A in the old UI and as B in the new app → the old tab still acts as A, and its workspace link runs as B, as documented → AC-4
 - [ ] Before cutover, open a link with `auto_run=1` → it asks first, and nothing runs until you click → AC-4
-- [ ] A role with `Requirements.view` but no `Dashboard.view` → Requirements opens, and the dashboard says which permission is missing → AC-12
+- [x] A role with `Requirements.view` but no `Dashboard.view` → Requirements opens, and the dashboard says which permission is missing → AC-12
 - [ ] Use "Reset demo data" during a workspace run → its evidence folder is still there → AC-3
 - [ ] Rerun a backend run, a batch, and a workspace run → each starts a new run of the same kind → AC-9
 - [ ] Change a file under `frontend/lib/playwright/` in dev mode during a run → no second queue, and the run is still listed → AC-16
@@ -132,13 +132,16 @@ _Steps for the Scenarios and Test cases pages and their review queues. `e2e/scen
 - [ ] Select test cases without scripts and press **Run Selected Batch** → the missing scripts are written first (progress in the button), then the workspace opens with `test_case_ids` and the chosen cycle → AC-11, AC-15
 - [ ] **Run Selected on Backend** with a cycle chosen → the batch counts toward that cycle, and `/projects/<id>/batches/<batch id>` opens → AC-11
 - [ ] **Generate test data** on one test case → 20 data sets show in its row, in a table that scrolls inside itself → AC-11
-- [ ] A role with only the view permissions → no checkbox, decision, edit, delete, script, run, or comment control on either page → AC-10
+- [x] A role with only the view permissions → no checkbox, decision, edit, delete, script, run, or comment control on either page → AC-10
+- [ ] A custom role with `TestCases.edit` but no `Playwright.create` → no **Generate test data** on any row → AC-10
+- [ ] A custom role with `Executions.create` and `Playwright.view` but no `Playwright.create`: select test cases that all have scripts → both run buttons work. Add one without a script → both are disabled and name `Playwright.create`, and nothing was written or started → AC-10
+- [ ] The same role without `Playwright.view` → **Run Selected Batch** is hidden, **Run Selected on Backend** still shows → AC-10
 - [ ] Both pages and both queues at 1024 px in both themes, by keyboard alone → no sideways page scroll, focus visible, and a decided row hands the focus to the list → AC-21
 
 ### Commands
-- [ ] `pnpm --dir frontend test` → `tests/scenarios.test.ts` and `tests/test-cases.test.ts` pass → AC-23
-- [ ] `pnpm --dir frontend exec playwright test -c playwright.e2e.config.ts e2e/scenarios.spec.ts e2e/test-cases.spec.ts` with the app running → 16 pass, including axe at 1024 px in both themes → AC-10, AC-13, AC-16, AC-21
-- [ ] `pnpm --dir frontend build` → passes, and lists `/projects/[projectId]/test-cases` and `/test-cases/review` → AC-23
+- [x] `pnpm --dir frontend test` → `tests/scenarios.test.ts` and `tests/test-cases.test.ts` pass → AC-23
+- [x] `pnpm --dir frontend exec playwright test -c playwright.e2e.config.ts e2e/scenarios.spec.ts e2e/test-cases.spec.ts` with the app running → 16 pass, including axe at 1024 px in both themes → AC-10, AC-13, AC-16, AC-21
+- [x] `pnpm --dir frontend build` → passes, and lists `/projects/[projectId]/test-cases` and `/test-cases/review` → AC-23
 
 ### Value sourcing
 - [ ] Scenario review queue reads `approved` and `rejected` from `GET /projects/{id}/scenarios`: approve one in the old UI, reload the queue → it is gone → AC-13
@@ -149,7 +152,7 @@ _Steps for the Scenarios and Test cases pages and their review queues. `e2e/scen
 - [ ] The batch cycle comes from the chosen cycle, not a stored one: choose no cycle → the workspace address has no `test_cycle_id` → AC-15
 
 ### Acceptance criteria coverage
-- AC-10 · role with view only, both pages · AC-11 · every step above · AC-12 · requirement in the address · AC-13 · both queues and bulk partial failure · AC-15 · workspace batch link · AC-16 · generation goes on after leaving · AC-21 · 1024 px, keyboard, axe · AC-23 · unit tests and build · AC-28 · `path_type`
+- AC-10 · role with view only, both pages, and the three custom role steps for buttons that call more than one route · AC-11 · every step above · AC-12 · requirement in the address · AC-13 · both queues and bulk partial failure · AC-15 · workspace batch link · AC-16 · generation goes on after leaving · AC-21 · 1024 px, keyboard, axe · AC-23 · unit tests and build · AC-28 · `path_type`
 
 ## Test data page (task 6, added 2026-12-05)
 
@@ -162,13 +165,13 @@ _Steps for `/projects/<id>/test-data`, the old `#/testdatagent` view. `e2e/test-
 - [ ] Open Test cases for that requirement → the 20 new test cases are there and approved. Write their scripts and run them from there, as the page text says → AC-11
 - [ ] Start a run, open another page, come back → the button still says "Generating test data and cases", and the result shows when it ends → AC-16
 - [ ] A run that fails (stop FastAPI's LLM key, or a requirement the agent cannot read) → a "TestDataAgent failed" box with the server's reason, and no toast as well → AC-11
-- [ ] A role without `TestCases.create` → no run button. The **TestDataAgent** link on Test cases is hidden too → AC-10
+- [x] A role without `TestCases.create` → no run button. The **TestDataAgent** link on Test cases is hidden too → AC-10
 - [ ] The page at 1024 px in both themes, by keyboard alone → the table region takes focus and scrolls, no sideways page scroll → AC-21
 
 ### Commands
-- [ ] `pnpm --dir frontend test` → `tests/test-data.test.ts` passes → AC-23
-- [ ] `pnpm --dir frontend exec playwright test -c playwright.e2e.config.ts e2e/test-data.spec.ts` with the app running → 2 pass, including axe → AC-10, AC-16, AC-21
-- [ ] `pnpm --dir frontend build` → passes, and lists `/projects/[projectId]/test-data` → AC-23
+- [x] `pnpm --dir frontend test` → `tests/test-data.test.ts` passes → AC-23
+- [x] `pnpm --dir frontend exec playwright test -c playwright.e2e.config.ts e2e/test-data.spec.ts` with the app running → 2 pass, including axe → AC-10, AC-16, AC-21
+- [x] `pnpm --dir frontend build` → passes, and lists `/projects/[projectId]/test-data` → AC-23
 
 ### Value sourcing
 - [ ] Rows, header, and CSV come from `test_data_report.sample_dataset` of `POST .../generate-testdata-tests?generate_scripts=false`: an answer with 19 rows or 19 test case IDs shows the "Expected 20" error, not a short table → AC-11
@@ -183,7 +186,7 @@ _Steps for `/projects/<id>/test-data`, the old `#/testdatagent` view. `e2e/test-
 
 ### UI / manual
 - [ ] Signed in with `Projects.edit`, open Test Cases and upload a CSV with `ref_id,title,steps,expected_result` → the file name, case count, and date show beside the button, and the **Golden match** column appears → AC-24, AC-26
-- [ ] Sign in as a user without `Projects.edit` → no Upload, Replace, or Remove buttons → AC-24
+- [x] Sign in as a user without `Projects.edit` → no Upload, Replace, or Remove buttons → AC-24
 - [ ] Upload an 11 MB file (413), a `.txt` (415), a CSV renamed to `.pdf` (415), and a CSV with only its header (422, the message gives the expected layout) → each time the earlier file stays in use → AC-25
 - [ ] Hover or tab to a score badge → the golden ref ID and title, and the title, steps, and expected result scores. Green from 80, amber from 60, red below. A row with no match shows **No match** → AC-26
 - [ ] Delete `data/projects/<id>/golden_dataset/golden.csv` by hand and reload → a message above the table, and no column (never "No match" on every row) → AC-26
@@ -200,9 +203,9 @@ _Steps for `/projects/<id>/test-data`, the old `#/testdatagent` view. `e2e/test-
 - [ ] Comparison cases: from the file on disk, cached by `golden_dataset_uploaded_at`. Replace the file → the new cases are used at once
 
 ### Commands
-- [ ] `pytest -q backend/tests/test_golden_dataset.py` → passes → AC-24 to AC-27
+- [x] `pytest -q backend/tests/test_golden_dataset.py` → passes → AC-24 to AC-27
 - [ ] `alembic current` → `c8e4a2f6b913 (head)`, and `projects` has the six `golden_dataset_*` columns → AC-24
-- [ ] `pnpm --dir frontend test` and `pnpm --dir frontend build` → pass → AC-23
+- [x] `pnpm --dir frontend test` and `pnpm --dir frontend build` → pass → AC-23
 
 ### Acceptance criteria coverage
 - AC-24 · upload and permission steps, migration command · AC-25 · the four refused uploads · AC-26 · badge, popover, No match, unreadable file, old UI · AC-27 · edit, replace, and remove steps
@@ -212,14 +215,14 @@ _Steps for `/projects/<id>/test-data`, the old `#/testdatagent` view. `e2e/test-
 _Steps for `/projects/<id>/workspace` and `/projects/<id>/workspace/runs/<execution id>`, and the new **Generate test data and run** button on Test data. `e2e/workspace.spec.ts` and `e2e/test-data.spec.ts` lock most of them._
 
 ### UI / manual
-- [ ] Open the workspace with no test case → an empty editor, the **Test case** picker, four count cards (Runs, Queued, Running, Completed), and no demo script → AC-15
+- [x] Open the workspace with no test case → an empty editor, the **Test case** picker, four count cards (Runs, Queued, Running, Completed), and no demo script → AC-15
 - [ ] Choose a test case, edit, **Save changes** (a "Script saved" toast), **Freeze script** (a Frozen badge, Save turns off) → AC-11
 - [ ] Tick **Send test data with the run**, upload a `.csv`, press **Execute Script** → the run starts and appears under **Recent runs** with a Running badge and a colored left edge → AC-11
 - [ ] In **Recent runs**: pause, resume, and stop a run by their labeled icon buttons, and rerun a finished one → AC-11
 - [ ] Open a run → the Results, Browser, Timeline, and Evidence tabs. Move between them with the arrow keys, Home, and End → AC-11, AC-21
 - [ ] Open a run page while it is live → the Browser tab shows the newest screenshot at once, then live frames → AC-11, AC-16
 - [ ] Open an old run whose evidence folder is gone → its screenshots and video show "Evidence is not available for this run" → AC-3
-- [ ] A role without `Executions.create` → no Execute Script, Run selected batch, Rerun, pause, or stop. Without `TestCases.edit` → no Save or Freeze → AC-10
+- [x] A role without `Executions.create` → no Execute Script, Run selected batch, Rerun, pause, or stop. Without `TestCases.edit` → no Save or Freeze → AC-10
 - [ ] Test data with `TestCases.create`, `Executions.create`, and `Playwright.view` → **Generate test data and run** writes the cases and scripts in one call, opens the workspace with the 20 test cases, and asks "Run these test cases?". Cancel → nothing runs. Reload → it does not ask again → AC-11, AC-16
 - [ ] Press **Generate test data and run**, then open another page before it ends → a toast with **Open workspace** when it is ready, and the page you are on stays → AC-16
 - [ ] Both pages at 1024 px in both themes, by keyboard alone → no sideways page scroll, the runs table scrolls inside itself → AC-21
@@ -230,12 +233,50 @@ _Steps for `/projects/<id>/workspace` and `/projects/<id>/workspace/runs/<execut
 - [ ] Browser view before a live frame: from the run's newest saved screenshot (`artifacts.screenshots`)
 - [ ] Ask to run: from the in memory offer, or `auto_run=1` until cutover. Open the same `test_case_ids` link in a new tab → no question
 - [ ] Workspace cycle after **Generate test data and run**: the cycle chosen in the top bar, else no `test_cycle_id`
-- [ ] Hidden buttons: from the `permissions` of `/auth/me`
+- [x] Hidden buttons: from the `permissions` of `/auth/me`
 
 ### Commands
-- [ ] `pnpm --dir frontend test` → `tests/auto-run.test.ts` passes → AC-11
-- [ ] `pnpm --dir frontend exec playwright test -c playwright.e2e.config.ts e2e/workspace.spec.ts e2e/test-data.spec.ts` with both servers → 9 pass, including axe → AC-10, AC-11, AC-15, AC-21
-- [ ] `pnpm --dir frontend build` → passes → AC-23
+- [x] `pnpm --dir frontend test` → `tests/auto-run.test.ts` passes → AC-11
+- [x] `pnpm --dir frontend exec playwright test -c playwright.e2e.config.ts e2e/workspace.spec.ts e2e/test-data.spec.ts` with both servers → 9 pass, including axe → AC-10, AC-11, AC-15, AC-21
+- [x] `pnpm --dir frontend build` → passes → AC-23
 
 ### Acceptance criteria coverage
 - AC-3 · missing evidence text · AC-10 · hidden buttons · AC-11 · every UI step · AC-15 · empty workspace · AC-16 · generate and run goes on after leaving · AC-21 · tabs by keyboard, 1024 px, axe · AC-23 · tests and build
+
+## Executions, runs, reports, and bugs (task 8, added 2026-12-05)
+
+_Steps for `/projects/<id>/executions`, `/executions/<id>`, `/batches/<id>`, the two `/report` pages, `/bugs`, and `/reports`. `e2e/executions.spec.ts` and `backend/tests/test_report_pages.py` lock most of them._
+
+### UI / manual
+- [ ] Executions with a backend run, a batch, and a workspace run that is still going → one row each, newest first, each marked **Backend** or **Workspace**. **Open** goes to the backend run page or the workspace run page by kind. A batch run also has a **Batch** link → AC-14
+- [ ] A failed run → its failure category, a **flaky** badge from 50%, its Jira key, **Triage** (category, confidence, flaky score with flips, root cause, evidence as plain text) and **Report bug**, which drafts one and opens Bugs at it → AC-11
+- [ ] **Delete** one run and **Delete failed runs** ask first, then the rows go. A role without `Executions.delete` sees neither → AC-10, AC-11
+- [ ] Self healing runs: a running one polls every 5 seconds and shows first, never hidden by the five row limit. When it ends, its run appears in the history below → AC-11
+- [ ] Start **Run with self healing** on Test cases → the run page shows it live: progress with its stage, counts, application state, the healing card, and the agent steps. Leave and come back → it shows where the run is now → AC-14, AC-16
+- [ ] A finished backend run → the step strip, triage, the defect card, evidence, and **Rerun**, which starts a new run of the same test case. A healing run shows its saved healing card. An interrupted run with no result says so → AC-11
+- [ ] An old run whose screenshot or video file is gone → "Evidence is not available for this run" → AC-3
+- [ ] A backend batch → progress with "n of m test cases", time left, counts, its saved runs, **Batch report**, and **Rerun** with the same test cases. After a FastAPI restart → "This server is not following the batch live" and its saved runs → AC-11, AC-14
+- [ ] Give a test case the title `<script>document.title='x'</script>`, run it, open **Report** on its run page → the report shows in a frame, the title stays, and opening the frame's address directly runs nothing either → AC-9
+- [ ] A workspace run whose FastAPI report is missing → **Report** on the workspace run page shows the engine's own report. Neither one → "No report for this run" → AC-9
+- [ ] A run report has no Rerun button. Its **Open the run** link opens the run page of its kind in the app → AC-9
+- [ ] With `REPORT_ENGINE=professional` (the engine most installs run), run a test case once and open **Report** → the professional report has an **Open the run** link to `playwright.workspace_url` plus `/execution/<id>`, and it opens that run page → AC-9
+- [x] Bugs: the status filters, `?report=<id>` opens one report even outside the filter, edit and **Save draft**, **Submit to Jira** saves first and toasts the Jira key, **Dismiss** asks for an optional reason. A submitted report and a role without `Executions.edit` see read only fields and no buttons → AC-11
+- [ ] Reports: the user story, test case, and status filters and **Clear**, the four totals, the run picker with batches grouped, **View the HTML report** in the app, **Download PDF** and **Download JUnit XML** for a single run only → AC-11
+- [ ] All five pages at 1024 px in both themes, by keyboard alone → no sideways page scroll, wide tables scroll inside themselves → AC-21
+
+### Value sourcing
+- [ ] List rows: `GET /projects/{id}/executions` merged with `GET /api/status?projectId=`, one per ID. A run still in the queue shows the queue's status, a finished one FastAPI's
+- [ ] Kind: **Workspace** only when the ID is in `workspaceIds` (the queue knows it, or its evidence folder has `metadata.json`). Delete a workspace run's evidence folder → it shows as **Backend**
+- [ ] Cycle: the list shows the cycle chosen in the top bar, and **Show every run** shows all
+- [ ] Live run: the stream of `GET /testcases/{test_case_id}/execution-stream`, the test case taken from the saved healing run, never from the address
+- [ ] Batch rerun: the test case IDs of the batch's saved runs, and their cycle when they all share one, else none
+- [ ] Report: the FastAPI report first, then `/api/artifacts/{id}/report`. Its link: `playwright.workspace_url` plus `/execution/{id}`. Change `workspace_url` → a new report links there
+
+### Commands
+- [x] `pytest -q backend/tests/test_report_pages.py` → 6 pass: both HTML routes send `script-src 'none'`, and the legacy and professional run reports have no script and link from settings → AC-9
+- [x] `pnpm --dir frontend test` → `tests/executions.test.ts` passes (merge, kind, triage, stages, live events, healing card, report filters, batches) → AC-11, AC-14
+- [x] `pnpm --dir frontend exec playwright test -c playwright.e2e.config.ts e2e/executions.spec.ts` with the app running → 13 pass, including axe in both themes → AC-9, AC-11, AC-14, AC-16, AC-21
+- [x] `pnpm --dir frontend build` → passes → AC-23
+
+### Acceptance criteria coverage
+- AC-3 · missing evidence text · AC-9 · frame without scripts, security header, no rerun script, link from settings · AC-10 · hidden delete and edit · AC-11 · every UI step · AC-14 · one list by kind, run and batch pages · AC-16 · live pages pick up after leaving · AC-21 · 1024 px, keyboard, axe · AC-23 · tests and build

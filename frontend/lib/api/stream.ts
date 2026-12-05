@@ -24,9 +24,25 @@ function endsRun(message: RunMessage): boolean {
   return message.type === 'complete' || message.type === 'error' || isFinished(message.metadata?.status);
 }
 
-export function openRunStream(
-  executionId: string,
-  handlers: { onMessage: (message: RunMessage) => void; onState: (state: StreamState) => void },
+export interface StreamHandlers<M> {
+  onMessage: (message: M) => void;
+  onState: (state: StreamState) => void;
+}
+
+/** The live events of a workspace run. */
+export function openRunStream(executionId: string, handlers: StreamHandlers<RunMessage>): { close: () => void } {
+  return openEventStream(`/api/stream?id=${encodeURIComponent(executionId)}`, endsRun, handlers);
+}
+
+/**
+ * Any stream of JSON events, with the reconnect rules above. `isEnd` names the
+ * last event, after which it does not reconnect. A reconnect may send the events
+ * again from the start, so `onState('live')` is the moment to forget the old ones.
+ */
+export function openEventStream<M>(
+  url: string,
+  isEnd: (message: M) => boolean,
+  handlers: StreamHandlers<M>,
 ): { close: () => void } {
   let source: EventSource | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -63,21 +79,21 @@ export function openRunStream(
 
   const open = () => {
     let openedAt: number | null = null;
-    const current = new EventSource(`/api/stream?id=${encodeURIComponent(executionId)}`);
+    const current = new EventSource(url);
     source = current;
     current.onopen = () => {
       openedAt = Date.now();
       handlers.onState('live');
     };
     current.onmessage = (event) => {
-      let message: RunMessage;
+      let message: M;
       try {
         message = JSON.parse(event.data);
       } catch {
         return;
       }
       handlers.onMessage(message);
-      if (!closed && endsRun(message)) finish('ended');
+      if (!closed && isEnd(message)) finish('ended');
     };
     current.onerror = () => {
       current.close(); // turns off the browser's own reconnect

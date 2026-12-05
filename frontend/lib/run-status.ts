@@ -16,6 +16,8 @@ const LOOKS: Record<string, StatusLook> = {
   running: { label: 'Running', badge: 'default', edge: 'primary' },
   paused: { label: 'Paused', badge: 'warning', edge: 'warning' },
   completed: { label: 'Passed', badge: 'success', edge: 'success' },
+  // The same, as FastAPI saves it.
+  passed: { label: 'Passed', badge: 'success', edge: 'success' },
   failed: { label: 'Failed', badge: 'destructive', edge: 'destructive' },
   stopped: { label: 'Stopped', badge: 'secondary', edge: null },
   // A batch case that could not start, or had no script.

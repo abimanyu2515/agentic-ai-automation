@@ -17,10 +17,11 @@ const AiMark = () => <span aria-hidden className="text-primary">✦</span>;
 /** The live steps of the agents in one area of a project. Nothing until something ran. */
 export function AgentActivity({ projectId, area }: { projectId: string; area: string }) {
   const activity = useActivity(projectId, area);
-  return activity && <Panel key={activity.id} activity={activity} />;
+  return activity && <ActivityPanel key={activity.id} activity={activity} />;
 }
 
-function Panel({ activity: { state, tasks, steps } }: { activity: Activity }) {
+/** The steps of one activity, also from a run stream that sends them itself. */
+export function ActivityPanel({ activity: { state, tasks, steps } }: { activity: Activity }) {
   // Closes when the work is done, and stays open on a failure, until you choose.
   const [chosen, setChosen] = useState<boolean | null>(null);
   const isOpen = chosen ?? state !== 'done';
