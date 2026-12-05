@@ -2,16 +2,12 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { EllipsisIcon, FileTextIcon, ListTodoIcon, RefreshCwIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { AgentActivity } from '@/components/agent-activity';
 import { LoadError, PageHeader, PageLoading } from '@/components/page';
 import { useCan } from '@/components/shell/providers';
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -19,12 +15,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { withActivity } from '@/lib/activity';
-import { type Requirement, generateBacklog, listRequirements, syncToJira } from '@/lib/api/requirements';
+import { type Requirement, generateBacklog, listRequirements } from '@/lib/api/requirements';
 import { keys } from '@/lib/query';
 import { routes } from '@/lib/routes';
 import { useReleaseChoice } from '@/lib/use-project';
 import { cn } from '@/lib/utils';
 import { ImportCard } from './import-card';
+import { SyncToJiraDialog } from './sync-to-jira-dialog';
 
 export function RequirementsPage({ projectId }: { projectId: string }) {
   const canCreate = useCan('Requirements.create');
@@ -125,7 +122,6 @@ function RequirementsTable({ projectId, requirements }: { projectId: string; req
 }
 
 function RowMenu({ projectId, requirement }: { projectId: string; requirement: Requirement }) {
-  const client = useQueryClient();
   const canCreate = useCan('Requirements.create');
   const canEdit = useCan('Requirements.edit');
   const [isAsking, setIsAsking] = useState(false);
@@ -135,14 +131,6 @@ function RowMenu({ projectId, requirement }: { projectId: string; requirement: R
       withActivity({ projectId, area: 'requirements', task: `Generating the backlog of ${requirement.title}` },
         (id) => generateBacklog(projectId, requirement.id, id)),
     onSuccess: (items) => toast.success(`Backlog ready for ${items.length} ${items.length === 1 ? 'scenario' : 'scenarios'}`),
-  });
-  const sync = useMutation({
-    mutationFn: () => syncToJira(projectId, requirement.id),
-    onSuccess: () => {
-      // FastAPI answers the same way when Jira is not set up, so this does not promise more.
-      toast.info(`Jira sync of ${requirement.title} finished`);
-      void client.invalidateQueries({ queryKey: keys.requirements(projectId) });
-    },
   });
   if (!canCreate && !canEdit) return null;
 
@@ -158,32 +146,12 @@ function RowMenu({ projectId, requirement }: { projectId: string; requirement: R
               <DropdownMenuItem disabled={backlog.isPending} onClick={() => backlog.mutate()}><ListTodoIcon />Generate backlog</DropdownMenuItem>
             )}
             {canEdit && (
-              <DropdownMenuItem disabled={sync.isPending} onClick={() => setIsAsking(true)}><RefreshCwIcon />Sync to Jira</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setIsAsking(true)}><RefreshCwIcon />Sync to Jira</DropdownMenuItem>
             )}
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      <AlertDialog open={isAsking} onOpenChange={setIsAsking}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Sync to Jira?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Each approved scenario of {requirement.title} gets a Jira story. One that has a story already keeps it.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                setIsAsking(false);
-                sync.mutate();
-              }}
-            >
-              Sync to Jira
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <SyncToJiraDialog projectId={projectId} requirement={requirement} open={isAsking} onOpenChange={setIsAsking} />
     </>
   );
 }

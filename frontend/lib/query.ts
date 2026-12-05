@@ -11,6 +11,10 @@ export const keys = {
   releases: (projectId: string) => ['releases', projectId],
   cycles: (projectId: string, releaseId: string | null) => ['cycles', projectId, releaseId],
   requirements: (projectId: string) => ['requirements', projectId],
+  scenarios: (projectId: string) => ['scenarios', projectId],
+  scenarioNotes: (projectId: string, scenarioId: string) => ['scenario-notes', projectId, scenarioId],
+  testCases: (projectId: string) => ['test-cases', projectId],
+  testCaseNotes: (projectId: string, testCaseId: string) => ['test-case-notes', projectId, testCaseId],
 };
 
 declare module '@tanstack/react-query' {

@@ -23,7 +23,10 @@ export const routes = {
   dashboard: (projectId: string) => inProject(projectId, 'dashboard'),
   requirements: (projectId: string) => inProject(projectId, 'requirements'),
   scenarios: (projectId: string, query?: { requirement?: string }) => withQuery(inProject(projectId, 'scenarios'), query),
-  testCases: (projectId: string) => inProject(projectId, 'test-cases'),
+  scenarioReview: (projectId: string, query?: { requirement?: string }) => withQuery(inProject(projectId, 'scenarios/review'), query),
+  testCases: (projectId: string, query?: { requirement?: string }) => withQuery(inProject(projectId, 'test-cases'), query),
+  testCaseReview: (projectId: string, query?: { requirement?: string }) => withQuery(inProject(projectId, 'test-cases/review'), query),
+  testData: (projectId: string, query?: { requirement?: string }) => withQuery(inProject(projectId, 'test-data'), query),
   objectRepository: (projectId: string) => inProject(projectId, 'object-repository'),
   documents: (projectId: string) => inProject(projectId, 'documents'),
   jiraTraceability: (projectId: string) => inProject(projectId, 'jira-traceability'),
@@ -31,6 +34,10 @@ export const routes = {
   workspaceRun: (projectId: string, executionId: string) =>
     inProject(projectId, `workspace/runs/${encodeURIComponent(executionId)}`),
   executions: (projectId: string) => inProject(projectId, 'executions'),
+  /** A backend run, live or finished. */
+  execution: (projectId: string, executionId: string) => inProject(projectId, `executions/${encodeURIComponent(executionId)}`),
+  /** A backend batch. The ID has no `BATCH-` in front. */
+  batch: (projectId: string, batchId: string) => inProject(projectId, `batches/${encodeURIComponent(batchId)}`),
   bugs: (projectId: string) => inProject(projectId, 'bugs'),
   reports: (projectId: string) => inProject(projectId, 'reports'),
   langsmith: (projectId: string) => inProject(projectId, 'langsmith'),
@@ -79,7 +86,11 @@ export function oldViewOf(path: string, isProjectPage: boolean): string | null {
   const views = isProjectPage
     ? Object.entries(OLD_PROJECT_VIEWS)
     : [['dashboard', 'dashboard'], ['token-utilization', 'token-utilization'], ['settings', 'settings']];
-  const page = isProjectPage ? path : path.split('/')[0];
+  // The run pages of task 8 open the old observer until they exist.
+  const [first, id, ...rest] = path.split('/');
+  if (isProjectPage && id && !rest.length && first === 'executions') return `execution/${encodeURIComponent(id)}`;
+  if (isProjectPage && id && !rest.length && first === 'batches') return `execution/BATCH-${encodeURIComponent(id)}`;
+  const page = isProjectPage ? path : first;
   return views.find(([, address]) => address === page)?.[0] ?? null;
 }
 

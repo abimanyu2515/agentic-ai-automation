@@ -516,6 +516,7 @@ def resolve_scenario_response(s) -> ScenarioResponse:
         scenario_name=s.scenario_name,
         description=s.description,
         priority=s.priority,
+        path_type=s.path_type,
         confidence=s.confidence,
         approved=s.approved,
         rejected=s.rejected,

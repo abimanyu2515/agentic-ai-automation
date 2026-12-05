@@ -8,6 +8,8 @@ export interface Project {
   framework: string;
   created_at: string;
   target_url: string | null;
+  /** Script checks may submit forms on the site only when this is on. */
+  is_safe_test_environment: boolean;
 }
 
 export interface NewProject {

@@ -86,6 +86,37 @@ The goal is one frontend, so Options 1 and 4 miss it. Between 2 and 3, the shape
 - *`authorize` as a GET*. It changes nothing, so it needs no origin check and no entry in the write route audit.
 - *The old view names stay in chat context*. Renaming them would change the chat service and saved threads for no gain.
 
+## Golden dataset comparison (update 2026-12-05)
+
+### Context
+
+The parity list named "golden dataset comparison" on Test Cases, but it never worked. The old UI calls `GET /projects/{id}/testcases/golden-dataset-comparison`, a route that has never existed in FastAPI (not even in the first commit). The error is swallowed, and every row with no match showed a random number from 85 to 99% (`components.js`, line 527). `GoldenDatasetService` existed but nothing called it. It read one fixed file, `Sample-TestCases_HotelApplication.pdf` in the repo root, for every project, which is the kind of demo application fallback `AGENTS.md` rules out. So there was no behavior to copy, only an intent: compare generated test cases with a known good set.
+
+### Options considered
+
+**Drop it from the parity list.** Least work, and removes a fake number. Con: you need the comparison to judge generated test cases, so dropping it loses a real quality signal.
+
+**Pick one of the project's Documents as the golden file.** Reuses the upload code. Con: the file would be indexed into RAGFlow and quoted by chat as if it were product knowledge, and a document delete would silently remove the golden file.
+
+**Own upload per project, stored beside the knowledge files but outside the index (chosen).** One file per project, managed from the Test Cases page. Con: a small new storage path and six project fields, so one migration in a spec that had none.
+
+For formats, PDF only keeps today's guessing parser, and CSV or XLSX only would force converting existing PDFs. PDF and CSV keeps old files working and gives an exact path. For matching, an LLM judge would rate rewording better, but costs tokens on every page load and gives different scores each time. Exact ref ID only would match almost nothing, since generated IDs look like `US01-TC01`. Storing scores on each test case would go stale when the golden file changes.
+
+### Rationale
+
+- *Own upload, not a Document*: the golden file is a measuring stick, not knowledge. Keeping it out of RAG keeps chat answers clean and its lifecycle separate.
+- *Fields on `Project`, not a new entity*: there is one golden file per project, and the project record already carries per project settings (visual and accessibility). A new entity pays off only if versions or several files are ever needed.
+- *`Projects.edit` for upload*: your choice. It makes the reference a project setting that testers cannot move to improve their own scores.
+- *Keep today's matching and the old route path*: both already exist, are cheap and repeatable, and the old route path makes the old column work with no change but the "No match" fix, so the parity row can be checked in both apps.
+- *On request with a cache keyed by upload time*: scores always match the current test cases, and the cache is invalidated by a value that changes on every upload, so it cannot go stale. Per process memory is enough, because FastAPI runs as one process here.
+- *Reject a file with zero cases*: saving it would show "No match" on every row and look like bad generation, not a bad file.
+- *CSV steps split on line breaks, else ` | `*: your choice, so both spreadsheet cells and hand typed lines work.
+- *Delete the hotel PDF*: it stays available as the hotel project's own upload, but no code path can fall back to it.
+
+### `path_type` in scenario answers
+
+Not a decision, a recorded change. `Scenario.path_type` was always stored and used by the agents, but `ScenarioResponse` left it out, so neither UI could tell positive cases from negative ones without guessing from the name. It is now in the answer and in `docs/api.md`. It is a free string, not an enum, because test data rows reuse it for their own types (`positive`, `boundary`, `invalid`).
+
 ## Evidence
 
 ### Size of the old UI (2026-12-04)

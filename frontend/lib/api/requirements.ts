@@ -8,6 +8,7 @@ export interface Requirement {
   priority: string;
   business_domain: string;
   requirement_id: string | null;
+  requirement_title: string | null;
   jira_issue_key: string | null;
   jira_issue_url: string | null;
   release_id: string | null;

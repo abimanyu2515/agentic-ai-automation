@@ -25,9 +25,11 @@ _The parity list for AC-11, plus the checks that are easy to miss. Do each parit
 **Scenarios**
 - [ ] Requirement search and picker, count, generate with the replace or add choice, agent activity panel
 - [ ] Approve, reject, edit, duplicate, delete, notes, Jira sync, bulk approve and reject
+- [ ] Positive and negative cases are told apart by `path_type`, including test data types such as `positive` and `boundary` (AC-28)
 
 **Test cases**
-- [ ] Generate and evaluate, edit, delete, notes, approve, reject, bulk actions, golden dataset comparison
+- [ ] Generate and evaluate, edit, delete, notes, approve, reject, bulk actions
+- [ ] Golden dataset: upload a PDF and a CSV, replace, remove, the Golden match column and its popover, "No match" rows (never a made up number, in both apps), and no upload button without `Projects.edit` (AC-24 to AC-27). The old column never worked before 2026-12-05, so compare both apps after task 6a, not against the old behavior
 - [ ] Framework picker, one script, scripts for all approved cases, validation status, test data for one case
 - [ ] Run with self healing, healing badges, script diff, accept, reject, revert
 - [ ] Run Selected Batch (workspace) and Run Selected on Backend
@@ -108,3 +110,71 @@ _Run each path once for real, with both servers started and a project whose targ
 - [ ] The project of an execution is not taken from the browser: ask for another project's execution from your own project's page → 403 → AC-7
 - [ ] Chat sends the old view names: open Test cases and check that the request has `testcases` → AC-17
 - [ ] Report links use `playwright.workspace_url`: change it, build a report, and its link changes → AC-9
+
+## Scenarios and test cases (task 6, updated 2026-12-05)
+
+_Steps for the Scenarios and Test cases pages and their review queues. `e2e/scenarios.spec.ts` and `e2e/test-cases.spec.ts` lock most of them with a made up FastAPI. Do the manual ones with both servers and a real project._
+
+### UI / manual
+- [ ] Open Scenarios, choose a requirement → the address gets `?requirement=`, reload keeps it, and a link to a requirement of another release still opens → AC-12
+- [ ] Generate scenarios on a requirement that has some → it asks Add or Replace. Leave the page while it runs and come back → the button still says Generating, and the new scenarios show when it ends → AC-11, AC-16
+- [ ] Open the scenario review queue → only scenarios that are neither approved nor rejected, from every requirement, each with its requirement named → AC-13
+- [ ] Bulk approve in a queue where one item fails (a role without access to it) → the others are saved and leave, the failed one stays selected with its reason → AC-13
+- [ ] Reject an approved scenario → it asks first, because its test cases are deleted → AC-11
+- [ ] Open Test cases → only test cases of approved scenarios of the chosen requirement show. A requirement whose approved scenarios all have an approved test case → Generate is off and says why → AC-11
+- [ ] Generate and evaluate test cases, then leave and come back → still running, and the activity panel shows the agents' steps → AC-16
+- [ ] Open the test case review queue → test cases with `pending` or `needs_review` whose scenario is approved, across requirements, with requirement and scenario named → AC-13
+- [ ] Edit a test case: empty steps are refused, blank lines are dropped, and a score of 95 is saved as 0.95 → AC-11
+- [ ] Generate a script with each framework choice → the job is followed until it ends, and the row shows the validation badge → AC-11
+- [ ] On a project that is not a safe test environment → the script check button is off and says why. Turn the setting on, run the check → it asks first, then counts finished scripts and lists each status, attempts, and diagnostic → AC-11
+- [ ] A test case with a suggested script repair → "Script suggestion" badge, the diff marks removed and added lines in text (not only color), Accept works, and Revert asks first → AC-11
+- [ ] **Run with self healing** → opens `/projects/<id>/executions/<execution id>`, which offers the old observer until task 8 → AC-11, AC-14
+- [ ] Select test cases without scripts and press **Run Selected Batch** → the missing scripts are written first (progress in the button), then the workspace opens with `test_case_ids` and the chosen cycle → AC-11, AC-15
+- [ ] **Run Selected on Backend** with a cycle chosen → the batch counts toward that cycle, and `/projects/<id>/batches/<batch id>` opens → AC-11
+- [ ] **Generate test data** on one test case → 20 data sets show in its row, in a table that scrolls inside itself → AC-11
+- [ ] A role with only the view permissions → no checkbox, decision, edit, delete, script, run, or comment control on either page → AC-10
+- [ ] Both pages and both queues at 1024 px in both themes, by keyboard alone → no sideways page scroll, focus visible, and a decided row hands the focus to the list → AC-21
+
+### Commands
+- [ ] `pnpm --dir frontend test` → `tests/scenarios.test.ts` and `tests/test-cases.test.ts` pass → AC-23
+- [ ] `pnpm --dir frontend exec playwright test -c playwright.e2e.config.ts e2e/scenarios.spec.ts e2e/test-cases.spec.ts` with the app running → 16 pass, including axe at 1024 px in both themes → AC-10, AC-13, AC-16, AC-21
+- [ ] `pnpm --dir frontend build` → passes, and lists `/projects/[projectId]/test-cases` and `/test-cases/review` → AC-23
+
+### Value sourcing
+- [ ] Scenario review queue reads `approved` and `rejected` from `GET /projects/{id}/scenarios`: approve one in the old UI, reload the queue → it is gone → AC-13
+- [ ] Test case review queue reads `evaluation_status` and the parent scenario: un-approve the scenario of a waiting test case → the test case leaves the queue → AC-13
+- [ ] Review actions save through the `PUT` routes, one request per item: watch the network panel during a bulk approve of three → three `PUT` requests with `{evaluation_status: "approved"}` → AC-13
+- [ ] Positive or negative comes from `path_type`: a scenario with `boundary` and one with an empty value both show Negative, `positive` shows Positive → AC-28
+- [ ] The safe environment switch comes from `is_safe_test_environment` in `GET /projects/{id}`: change it in settings, reload Test cases → the script check follows → AC-11
+- [ ] The batch cycle comes from the chosen cycle, not a stored one: choose no cycle → the workspace address has no `test_cycle_id` → AC-15
+
+### Acceptance criteria coverage
+- AC-10 · role with view only, both pages · AC-11 · every step above · AC-12 · requirement in the address · AC-13 · both queues and bulk partial failure · AC-15 · workspace batch link · AC-16 · generation goes on after leaving · AC-21 · 1024 px, keyboard, axe · AC-23 · unit tests and build · AC-28 · `path_type`
+
+## Test data page (task 6, added 2026-12-05)
+
+_Steps for `/projects/<id>/test-data`, the old `#/testdatagent` view. `e2e/test-data.spec.ts` locks most of them with a made up FastAPI. Do the manual ones with both servers and a real project._
+
+### UI / manual
+- [ ] Open the old `http://localhost:8000/#/testdatagent` link with a last project → it lands on `/projects/<id>/test-data` → AC-11
+- [ ] Choose a requirement, press **Run TestDataAgent** → the activity panel shows the agent's steps, then a card with "Generated and saved 20 test data rows and approved test cases", the positive, negative, and boundary counts, the assumptions, and a table of 20 rows that scrolls inside itself → AC-11
+- [ ] **Download generated CSV** → a file `test-data-<requirement id>.csv` with the same rows → AC-11
+- [ ] Open Test cases for that requirement → the 20 new test cases are there and approved. Write their scripts and run them from there, as the page text says → AC-11
+- [ ] Start a run, open another page, come back → the button still says "Generating test data and cases", and the result shows when it ends → AC-16
+- [ ] A run that fails (stop FastAPI's LLM key, or a requirement the agent cannot read) → a "TestDataAgent failed" box with the server's reason, and no toast as well → AC-11
+- [ ] A role without `TestCases.create` → no run button. The **TestDataAgent** link on Test cases is hidden too → AC-10
+- [ ] The page at 1024 px in both themes, by keyboard alone → the table region takes focus and scrolls, no sideways page scroll → AC-21
+
+### Commands
+- [ ] `pnpm --dir frontend test` → `tests/test-data.test.ts` passes → AC-23
+- [ ] `pnpm --dir frontend exec playwright test -c playwright.e2e.config.ts e2e/test-data.spec.ts` with the app running → 2 pass, including axe → AC-10, AC-16, AC-21
+- [ ] `pnpm --dir frontend build` → passes, and lists `/projects/[projectId]/test-data` → AC-23
+
+### Value sourcing
+- [ ] Rows, header, and CSV come from `test_data_report.sample_dataset` of `POST .../generate-testdata-tests?generate_scripts=false`: an answer with 19 rows or 19 test case IDs shows the "Expected 20" error, not a short table → AC-11
+- [ ] Columns come from `header`, else the keys of the first row: an answer without `header` still shows every column → AC-11
+- [ ] Counts come from `coverage_summary`: an answer without it shows 0 for each, never a guess → AC-11
+- [ ] Each result belongs to its requirement: run for one requirement, switch to another → no result card there → AC-11
+
+### Acceptance criteria coverage
+- AC-10 · run button and link hidden without `TestCases.create` · AC-11 · every UI step · AC-16 · run goes on after leaving · AC-21 · 1024 px, keyboard, axe · AC-23 · unit test and build

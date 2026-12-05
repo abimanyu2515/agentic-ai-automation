@@ -335,6 +335,7 @@ Returns all scenarios for the project across all requirements.
     "scenario_name": "string",
     "description": "string",
     "priority": "string",
+    "path_type": "happy_path|negative|edge_case, or the type of a test data row",
     "confidence": 0.95,
     "approved": false,
     "rejected": false,

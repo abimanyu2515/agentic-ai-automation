@@ -249,7 +249,7 @@ def full(world, monkeypatch):
         project_id = getattr(world, f"{side}_project")
         requirement_id = getattr(world, f"{side}_requirement")
         scenario = Scenario(
-            requirement_id=requirement_id, scenario_name=f"{side} scenario", description="d", path_type="happy_path"
+            requirement_id=requirement_id, scenario_name=f"{side} scenario", description="d", path_type="negative"
         )
         repo.save_scenarios([scenario])
         case = TestCase(scenario_id=scenario.id, title=f"{side} case", steps=["a"], expected_result="b")
@@ -308,6 +308,8 @@ def test_a_project_manager_on_the_project_can_do_the_whole_flow(client, full, si
     assert renamed.status_code == 200
     duplicate = client.post(f"{base}/scenarios/duplicate/{full.a_scenario}", headers=manager)
     assert duplicate.status_code == 200 and duplicate.json()["id"] != str(full.a_scenario)
+    # The scenario page shows the stored type, so a copy must keep it (spec 0014).
+    assert duplicate.json()["path_type"] == renamed.json()["path_type"] == "negative"
     assert client.post(f"{base}/testcases/{full.a_case}/execute", headers=manager).status_code == 200
     assert client.post(f"{base}/batches/execute", json=[str(full.a_case)], headers=manager).status_code == 200
     release = client.post(f"{base}/releases", json={"name": "R2"}, headers=manager)

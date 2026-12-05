@@ -1,11 +1,13 @@
 # 0014. Move the frontend and the Playwright workspace into one Next.js app on port 3000
 
-**Date**: 2026-12-04
+**Date**: 2026-12-04 (updated 2026-12-05: golden dataset comparison, scenario `path_type`)
 **Status**: In Progress
 
 ## Summary
 
 The whole user interface moves from plain HTML and JavaScript, served by FastAPI on port 8000, to one Next.js app on port 3000. The Playwright execution workspace moves out of `backend/playwrightt` and becomes part of that same app. FastAPI keeps login, the database, the agents, and every other backend job. The old interface keeps working on port 8000 while the new one is built view by view, and it is removed in one last step once every view matches.
+
+The golden dataset comparison on Test Cases never worked in the old UI (its route never existed, and rows with no match showed a random number). This spec now defines it properly: each project uploads its own reference file (PDF or CSV), and FastAPI scores every test case against it.
 
 ## Requirements
 
@@ -48,6 +50,13 @@ The whole user interface moves from plain HTML and JavaScript, served by FastAPI
 *Cutover*
 - **AC-22**: After cutover FastAPI serves no UI. `http://localhost:8000/` redirects to the app, old hash links such as `/#/executions` land on the matching new page, and every other path outside `/api`, `/docs`, `/redoc`, and `/openapi.json` returns 404. The old frontend files are deleted.
 - **AC-23**: `pnpm --dir frontend build` fails on any TypeScript error. The pytest, Vitest, and Playwright browser suites pass.
+
+*Golden dataset and scenario data (added 2026-12-05)*
+- **AC-24**: Each project has at most one golden dataset file (its reference test cases), a PDF or a CSV of at most 10 MB. A user with `Projects.edit` and access to the project uploads, replaces, or removes it from the Test Cases page. Other users do not see those controls. No project ever reads a file that is not its own, and there is no default file.
+- **AC-25**: An upload that is too big gets 413, a file that is not a real PDF or UTF-8 CSV gets 415, and a file that yields zero test cases gets 422 with the expected layout in the message. In all three cases nothing is saved and the earlier golden file stays in use.
+- **AC-26**: When the project has a golden file, the Test Cases table shows a **Golden match** column: the overall score as a badge (green from 80%, amber from 60%, red below), or **No match**. Hover or keyboard focus shows the matched golden ref ID and title, and the title, steps, and expected result scores. Without a golden file the column is not shown. If the project's golden file is missing or unreadable, the page says so above the table and hides the column. A score is never made up: a row with no match shows **No match**, in both apps.
+- **AC-27**: Scores follow the edits. After a test case is edited, or the golden file is replaced or removed, the next load of the page shows the new result.
+- **AC-28**: Every scenario answer from FastAPI includes `path_type` (`happy_path`, `negative`, `edge_case`, or the type of a test data row, such as `positive` or `boundary`). The Scenarios pages read it to tell positive cases from negative ones, the same way FastAPI does (`PlaywrightAgent._case_outcome`): positive when it matches `/happy|positive/i`, negative for anything else, including an empty or unknown value.
 
 ## Decision
 
@@ -110,7 +119,24 @@ frontend-legacy/              the old HTML, CSS, and JS, until cutover
 
 ### Data model
 
-No database table changes. What moves is files on disk:
+One database change, for the golden dataset (AC-24). Everything else that moves is files on disk (the next table).
+
+**Golden dataset fields on `Project`** (all nullable, all `null` when the project has no golden file):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `golden_dataset_filename` | string, max 255 | The name the user uploaded, for display only |
+| `golden_dataset_format` | `pdf` or `csv` | Which parser reads it, and the file extension on disk |
+| `golden_dataset_size` | integer, bytes | For display |
+| `golden_dataset_case_count` | integer, at least 1 | Golden test cases found when it was uploaded |
+| `golden_dataset_uploaded_at` | UTC datetime | Also the cache key (see *Golden dataset*) |
+| `golden_dataset_uploaded_by` | user UUID | Who uploaded it |
+
+- The file itself lives at `<rag.storage_root>/<project id>/golden_dataset/golden.<format>` (by default `data/projects/...`, which git already ignores, and no static mount serves). The path is built from the project ID and format, never stored, and never taken from the request.
+- JSON store: the new fields are optional on the `Project` model, so old records load as "no golden file". PostgreSQL: one Alembic migration adds six nullable columns to `projects`, plus the mapping in `db_models.py` and `postgres_project_repository.py`. No backfill.
+- Soft deleting a project keeps the file. Removing the golden file deletes it from disk and clears all six fields.
+
+**Files on disk that move:**
 
 | Data | From | To |
 |---|---|---|
@@ -170,6 +196,8 @@ From the `permissions` list of `GET /api/v1/auth/me`. Superadmin passes every ch
 | Projects | any signed in user |
 | Dashboard, Requirements, Scenarios, Test cases, Object repository, Reports, Settings | `<Module>.view` |
 | Scenario review, Test case review | `Scenarios.edit`, `TestCases.edit` |
+| Golden match column | `TestCases.view` |
+| Upload, replace, remove golden file | `Projects.edit` |
 | Test data | `TestCases.view`, and `TestCases.create` to run |
 | Jira traceability | `TestCases.view` |
 | Documents | `Knowledge.view` |
@@ -189,6 +217,35 @@ New in FastAPI:
 |---|---|---|---|---|---|
 | `/api/v1/auth/authorize` | GET | `module`, `action`, and exactly one of `project_id` or `execution_id` | `{project_id}` | login cookie or Bearer | 401, 403, 404, 422 |
 | `/` (after cutover) | GET | none | 307 to `playwright.workspace_url` | none | none |
+| `/api/v1/projects/{id}/golden-dataset` | PUT | multipart `file` (`.pdf` or `.csv`) | the golden dataset summary (below) | login, `Projects.edit`, project access | 401, 403, 404, 413, 415, 422 |
+| `/api/v1/projects/{id}/golden-dataset` | DELETE | none | 204, also when there is no golden file, so a repeat is safe | login, `Projects.edit`, project access | 401, 403, 404 (unknown project) |
+| `/api/v1/projects/{id}/testcases/golden-dataset-comparison` | GET | optional `requirement_id` | map of test case ID to result (below), `{}` without a golden file | login, `TestCases.view`, project access | 401, 403, 404, 409 (golden file missing or unreadable) |
+
+Changed in FastAPI:
+
+| Endpoint | Change |
+|---|---|
+| Every route that answers a `ScenarioResponse`: `POST .../generate-scenarios`, `POST .../generate-backlog`, `GET /projects/{id}/scenarios`, `PUT /projects/{id}/scenarios/{id}`, `POST /projects/{id}/scenarios/duplicate/{id}` | Adds `path_type: string` (AC-28). Already in `backend/schemas/scenario_dto.py`, `resolve_scenario_response`, and `docs/api.md` |
+| `GET /api/v1/projects/{id}` and the project list | `ProjectResponse` adds `golden_dataset`, the golden dataset summary, or `null` |
+
+**Golden dataset summary** (the `PUT` answer and `ProjectResponse.golden_dataset`): `{filename, format, size, case_count, uploaded_at, uploaded_by}`. `uploaded_by` is a user ID for the audit trail. The page shows only the filename, case count, and upload date.
+
+### Golden dataset
+
+- **Comparison route path**: the old UI already calls `/testcases/golden-dataset-comparison` and expects a map keyed by test case ID, so the route takes that exact path and shape, and the old column starts working too. Register it next to the script heal routes (around `main.py` line 1881), well before `GET /testcases/{test_case_id}` (around line 3035). A test asserts that a GET of the comparison path returns the comparison map, never a test case lookup error. Unlike `GET /testcases`, it checks login (it is not one of the 33 open read routes).
+- **Which test cases**: the same set `GET /projects/{id}/testcases` returns (`project_service.get_test_cases_for_project`), whatever their status. With `requirement_id`, keep those whose scenario's `requirement_id` matches. Each is passed to the matcher as `{test_case_ref_id, title, steps, expected_result}`, and the map key is `str(test_case.id)`.
+- **Result per test case**: `{match_found, similarity_percentage, title_similarity, steps_similarity, expected_result_similarity, golden_test_case: {ref_id, title}}` when matched, `{match_found: false, similarity_percentage: 0}` when not. Percentages have one decimal.
+- **Matching** keeps today's `GoldenDatasetService.compare_test_case` scoring: an exact ref ID match first, else the golden case with the best title (30%) and steps (70%) similarity above 0.4. The score is title 20%, steps 60%, expected result 20%, by `difflib.SequenceMatcher`. Three rules are pinned down: ref IDs are trimmed and uppercased on both sides before the exact match. When two golden cases share a ref ID, the first in the file wins. The fuzzy match also runs for a test case with no ref ID (today's `if ref_id` guard goes).
+- **Golden file missing or unreadable**: when the project fields say there is a golden file but the file is gone or no longer parses, the route logs it and answers 409 `Golden file could not be read, upload it again`. The page shows that message above the table and hides the column. It never shows "No match" on every row for this case.
+- **Service shape**: `GoldenDatasetService` stops being a singleton with a default file. It gets `parse(path, format)`, `compare(test_case, golden_cases)`, and a per project cache `{project_id: (uploaded_at, cases)}` behind a lock. A cached entry whose `uploaded_at` differs from the project's is parsed again. Upload and remove drop the entry. Test cases are read fresh on every call, so edits show at once (AC-27).
+- **PDF**: today's parser, unchanged (`TC-<number>` blocks; title from "To verify", "To check", or "Test"; numbered steps, at most 10; expected result from keywords).
+- **CSV**: UTF-8, a byte order mark is allowed, and `\r\n` or `\n` line ends. Comma separated only. A header row is required with `ref_id`, `title`, `steps`, `expected_result` (any case, any order, extra columns ignored). A missing or repeated required header is a 422 that names the four columns. In `steps`, a cell with line breaks is split on them, else on ` | `. A leading `1.` or `1)` is stripped from each step. A row with neither title nor steps is skipped. An empty `ref_id` becomes `ROW-<n>`, where `n` counts data rows from 1.
+- **Upload checks**, in order: read the body in chunks and stop at 10 MB plus one byte (413). The extension, in any case, must be `.pdf` or `.csv`; a missing extension, or content that does not fit it (a PDF starts with `%PDF`, a CSV decodes as UTF-8), is 415. A PDF that PyPDF2 cannot open, or that is encrypted, is 422 `Could not read this PDF`. More than 200 PDF pages or 5,000 CSV rows is 422. Zero test cases found is 422 with the expected layout. The route is a plain `def`, so FastAPI runs the parse in its thread pool.
+- **Upload and remove order**: one lock per project around `PUT` and `DELETE`, so two changes to the same project run one after the other. Write to a temp file with a unique name (`golden.<uuid>.new`) and parse it. Then copy the current file, if any, to `golden.bak`, move the new file into place with `os.replace`, and save the six project fields through the repository. If that save fails, move `golden.bak` back, delete the new file, and answer 500. On success, delete `golden.bak` and any golden file of the other format, drop the cache entry, and write an audit row (`GOLDEN_DATASET_UPLOAD` or `GOLDEN_DATASET_DELETE`, entity `PROJECT`, with filename and case count). Remove clears the fields first, then deletes the file.
+- **Who sees what**: anyone with `TestCases.view` sees the golden ref IDs and titles in the popover, and the file name in the project answer. That is accepted: the golden file describes the same product the test cases do.
+- **Refresh on the page**: after `PUT` or `DELETE`, the page refreshes the project query and the comparison query of that project.
+- **The hotel sample**: `Sample-TestCases_HotelApplication.pdf` in the repo root is deleted, together with the service's default path. You upload it once as the hotel project's golden file before that commit (see *Follow-up*).
+- **Old UI**: the only change there is in `components.js`. A row with no match shows "No match" in muted text, the random 85 to 99% goes (AC-26), and the column is hidden when the comparison map is empty (no golden file).
 
 `/auth/authorize` calls the existing `authorize_project`, so the rules live in one place. For `execution_id` it finds the project with a new repository method, `get_execution_project_id(execution_id)`, on the JSON and PostgreSQL stores. It changes nothing and writes no audit row. A refusal is logged as in spec 0009.
 
@@ -283,6 +340,14 @@ Next.js routes (all pass `proxy.ts` first):
 | Chat | `view` and item in the context | *Chat view map* below |
 | Chat links | Address to open | The server's `link_view` and `link_id`, through *Chat view map* |
 | Design tokens | Colors, type, radius, spacing | Sample images in `design/`, confirmed by the engineer in task 4. The other theme is derived from them |
+| Scenarios pages | Positive or negative case | `path_type` in each scenario answer, read by `isPositive` in `frontend/lib/scenarios.ts` |
+| Test Cases page | Show the Golden match column, and the file name and case count beside the upload button | `golden_dataset` in `GET /api/v1/projects/{id}`, `null` hides the column |
+| Test Cases page | Score and match details per row | `GET /testcases/golden-dataset-comparison`, keyed by test case ID. A test case missing from the map shows "No match" |
+| Test Cases page | Show upload, replace, remove | `Projects.edit` in the `permissions` of `/auth/me` |
+| Golden upload | Which parser | `golden_dataset_format`, from the checked file type |
+| Golden upload | Who and when | The signed in user's ID, and the server's UTC time |
+| Comparison | Golden test cases | The project's file on disk, parsed and cached by `golden_dataset_uploaded_at` |
+| Comparison | Generated test case text | `title`, `steps`, `expected_result`, `test_case_ref_id` of each test case of the project, filtered by `requirement_id` when given |
 
 ### Chat view map
 
@@ -341,6 +406,15 @@ The server sends six `link_view` values back. `requirements`, `executions`, and 
 - Long request: a stub FastAPI route that answers after 60 seconds succeeds through port 3000. A 15 MB upload arrives whole. Stream events sent one second apart arrive one second apart, verifies **AC-18**
 - Backend restart: stop FastAPI with a form open, see the banner, start it again, and the banner clears with the form intact, verifies **AC-19**
 - Baselines: after the copy, an unchanged page passes its visual check with no new approval. After "Reset demo data" the baseline files still exist, verifies **AC-3**
+- Golden upload: a CSV with three rows gives `case_count` 3 and the column appears. A Tester without `Projects.edit` sees no upload button and gets 403 from `PUT`. Another project's comparison shows `{}`, verifies **AC-24**, **AC-26**
+- Bad golden files: an 11 MB file gets 413, a `.pdf` that is really text gets 415, a CSV with only a header gets 422, and after each the earlier file still scores rows, verifies **AC-25**
+- No made up scores: a test case with no golden match shows "No match" in both apps, never a number, verifies **AC-26**
+- Fresh scores: edit a test case's steps, or replace the golden file, then reload, and the score changes, verifies **AC-27**
+- CSV steps: a cell with line breaks and a cell with ` | ` both split into the same steps, with `1.` stripped, verifies **AC-24**
+- Scenario types: a `negative`, a `boundary`, and an empty `path_type` are all shown as negative, a `positive` one as positive, verifies **AC-28**
+- Golden races and losses: two uploads to one project at once leave one complete file whose fields match it. A failed field save leaves the old file in use. Deleting the file by hand makes the page show "Golden file could not be read", not "No match" rows. `DELETE` twice answers 204 both times, verifies **AC-24**, **AC-25**, **AC-26**
+- Golden matching rules: ` tc-001 ` matches `TC-001`, a duplicate golden ref ID picks the first, and a test case without a ref ID still gets a fuzzy match. The comparison path is never read as a test case ID, verifies **AC-26**
+- Golden file checks: `GOLDEN.PDF` is accepted, a file without an extension and an encrypted PDF are refused, a CSV missing `steps` names the four columns, verifies **AC-25**
 
 ## Build plan
 
@@ -351,7 +425,8 @@ Ordered for the project's Tracer Bullet approach (carry one working flow through
 3. Set up the proxy and the build: rewrites, time limit, body limit, compression off, type errors on, queue on `globalThis`, `backendUrl()` everywhere, stream heartbeat and reconnect. Add Vitest and move the browser tests to `frontend/e2e` with their own config. Test long requests, uploads, and streams, satisfies **AC-18**, **AC-23**
 4. [x] Design tokens: read the images in `design/`, propose tokens for both themes on one sample page (buttons, form, table, card, dialog, badges, chart), and **stop for the engineer's approval** before building any view, satisfies **AC-20**, **AC-21**
 5. [x] The first full thread: API client with shared refresh, login page, sign in dialog, shell (sidebar, project picker, release and cycle pickers, theme, user menu), permission map, backend banner, start page rules, then Projects and Requirements end to end with the agent activity panel, satisfies **AC-5**, **AC-6**, **AC-10**, **AC-12**, **AC-16**, **AC-19**
-6. Scenarios, Test cases, and Test data, with generation jobs, scripts, healing badges, batches, and both review queues, satisfies **AC-11**, **AC-13**, **AC-16**
+6. [x] Scenarios, Test cases, and Test data, with generation jobs, scripts, healing badges, batches, and both review queues. Scenarios read `path_type` from the answer, satisfies **AC-11**, **AC-13**, **AC-16**, **AC-28**
+6a. Golden dataset, one thin thread through every layer: the six project fields (model, Alembic migration, PostgreSQL mapping, `ProjectResponse`), `GoldenDatasetService` per project with the CSV parser and the cache, the `PUT`, `DELETE`, and comparison routes with audit rows, the "No match" fix in the old `components.js`, then the upload control and the Golden match column with its popover on the new Test Cases page. Add the routes to `docs/api.md` and the spec 0009 route map. Delete the root hotel PDF and the default path only after you have uploaded it to the hotel project, satisfies **AC-24**, **AC-25**, **AC-26**, **AC-27**
 7. Workspace restyled with the new tokens: editor, test case picker, batch run, live view, timeline, evidence, in memory auto run, satisfies **AC-11**, **AC-15**, **AC-16**
 8. Executions: the combined list, observer pages for runs and batches, healing runs, triage, bugs, reports in the sandboxed frame with the security header, Rerun on the run pages, and report links built from settings, satisfies **AC-9**, **AC-11**, **AC-14**
 9. Object repository, Documents, and Jira traceability, satisfies **AC-11**
@@ -371,7 +446,7 @@ Ordered for the project's Tracer Bullet approach (carry one working flow through
 3. Task 13: use the new app for daily work, while the old one is still there as a fallback.
 4. Task 14: cutover.
 
-**Rollback**: tasks 1, 2, and 14 are one commit each, so each can be reverted alone. The old `backend/playwrightt/artifacts` folder stays on disk, so reverting task 1 finds its files again. Baselines approved after task 1 would need copying back. No database change has to be undone.
+**Rollback**: tasks 1, 2, and 14 are one commit each, so each can be reverted alone. The old `backend/playwrightt/artifacts` folder stays on disk, so reverting task 1 finds its files again. Baselines approved after task 1 would need copying back. The only database change is task 6a's six nullable project columns. Reverting its code leaves them unused, and `alembic downgrade` drops them if you want them gone.
 
 **Risks**:
 - **A missed path breaks one run type without an error.** The path list in rationale.md, one path module, and running every path in task 1 cover this.
@@ -395,6 +470,12 @@ Ordered for the project's Tracer Bullet approach (carry one working flow through
 - Every API call takes one more hop, through Next.js. On one machine the delay is small.
 - Login is now per browser, not per tab, so two users need two browser profiles.
 - A new FastAPI response field needs a matching change in the TypeScript types by hand.
+- The golden dataset adds a database migration and file storage to a spec that had none.
+- Golden scores come from text similarity, not meaning. A reworded but correct step scores low, and PDF parsing still guesses titles and expected results (and writes placeholder text when it finds none, which is scored as if it were real). CSV is the reliable format.
+- Steps are compared by position, so one extra step early in a test case lowers the steps score of every step after it.
+- The parsed golden cases are cached in memory per process, keyed by `uploaded_at`. That is right for the single FastAPI process used here. With several workers, each one keeps its own copy, and the key relies on `uploaded_at` reading back the same from the JSON store and PostgreSQL.
+- The comparison is computed on every page load. Fuzzy matching is about test cases times golden cases, which is fine for hundreds, and is the first thing to measure if the page gets slow.
+- The golden file follows project settings permission (`Projects.edit`), so a Tester who can edit test cases cannot change the reference they are scored against. That is on purpose, but it is one more thing to ask an admin for.
 
 **Neutral**:
 - Both servers must run for the app to be useful.
@@ -409,3 +490,5 @@ Ordered for the project's Tracer Bullet approach (carry one working flow through
 - [ ] Spec 0009, AC-9 describes the two Next.js routes that add the secret. Note there that this spec removes them
 - [ ] Merge the backend run page and the workspace run page into one, once both use the new components
 - [ ] Check whether the root `package.json` and its lock files are still needed after cutover
+- [ ] You upload `Sample-TestCases_HotelApplication.pdf` as the golden file of the hotel project once task 6a's routes work, before the commit that deletes it from the repo root
+- [ ] `PyPDF2` stays in `requirements.txt`, because `project_service.py` uses it too. Its successor, `pypdf`, could replace both later

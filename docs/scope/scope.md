@@ -228,7 +228,7 @@ Move the whole user interface from the HTML and JavaScript served on port 8000 t
 - [ ] Build it: `/develop Next.js frontend and workspace`
   - [x] Move the folders, guard the run routes, and set up the proxy and tests (tasks 1 to 3), covering AC-1 to AC-4, AC-7, AC-8, AC-15, AC-18, and AC-23
   - [x] Approve the design tokens, then build login, the shell, Projects, and Requirements end to end (tasks 4 and 5), covering AC-5, AC-6, AC-10, AC-12, AC-16, and AC-19 to AC-21
-  - [ ] Scenarios, test cases, review queues, workspace, executions, bugs, and reports (tasks 6 to 8), covering AC-9, AC-11, AC-13 to AC-16
+  - [ ] Scenarios, test cases, review queues, golden dataset, workspace, executions, bugs, and reports (tasks 6, 6a, 7, and 8), covering AC-9, AC-11, AC-13 to AC-16, and AC-24 to AC-28
   - [ ] Object repository, documents, Jira traceability, dashboards, token utilization, LangSmith, settings, and chat (tasks 9 to 12), covering AC-11 and AC-17
   - [ ] Parity and access pass, then cutover (tasks 13 and 14), covering AC-1, AC-11, AC-21 to AC-23
 - [ ] Verify it: `/check verify Next.js frontend and workspace`
