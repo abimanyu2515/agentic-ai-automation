@@ -118,3 +118,90 @@ def test_an_assigned_tester_can_open_the_project(world):
                           headers={"Authorization": f"Bearer {token}"})
 
     assert response.status_code == 200, response.text
+
+
+def test_assigning_when_the_project_row_already_exists_adds_no_second_row(world):
+    """The PostgreSQL case: the projects row is already there."""
+    from sqlalchemy import func, select
+
+    from backend.database.db_models import ProjectDB
+    from backend.services.project_membership import ensure_project_row
+
+    db, project = world["db"], world["project"]
+    ensure_project_row(db, project)
+    db.commit()
+
+    response = _assign(TestClient(app), world, world["user"]("Tester"), "Tester")
+
+    assert response.status_code == 200, response.text
+    assert db.execute(select(func.count()).select_from(ProjectDB.__table__)
+                      .where(ProjectDB.__table__.c.id == project.id)).scalar() == 1
+
+
+def test_a_placeholder_inserted_meanwhile_by_another_request_is_not_an_error(world):
+    """Two assignments to a fresh project at once: both may try to insert."""
+    from sqlalchemy import func, select
+
+    from backend.database.db_models import ProjectDB
+    from backend.services.project_membership import _insert_placeholder
+
+    db, project = world["db"], world["project"]
+    _insert_placeholder(db, project)
+
+    _insert_placeholder(db, project)
+    db.commit()
+
+    assert db.execute(select(func.count()).select_from(ProjectDB.__table__)
+                      .where(ProjectDB.__table__.c.id == project.id)).scalar() == 1
+
+
+# The projects table of an install made before the bug, self healing,
+# accessibility and visual columns were added. create_all never adds them.
+OLD_PROJECTS_DDL = """
+CREATE TABLE projects (
+    id CHAR(32) NOT NULL PRIMARY KEY,
+    owner_id CHAR(32), created_by CHAR(32),
+    name VARCHAR(200) NOT NULL, description TEXT NOT NULL,
+    line_of_business VARCHAR(100) NOT NULL, framework VARCHAR(100) NOT NULL,
+    jira_project_key VARCHAR(100), target_url VARCHAR(500),
+    target_username VARCHAR(255), target_password_enc VARCHAR(500),
+    is_safe_test_environment BOOLEAN NOT NULL DEFAULT false, rag_dataset_id VARCHAR(100),
+    created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+    is_deleted BOOLEAN NOT NULL, deleted_at DATETIME, deleted_by CHAR(32)
+)
+"""
+
+
+def test_assigning_works_on_an_older_sqlite_schema(tmp_path):
+    from types import SimpleNamespace
+
+    from sqlalchemy import text
+
+    import backend.database.db_models  # noqa: F401
+    from backend.database.db import Base
+    from backend.database.db_models import ProjectUserDB, RoleDB, UserDB
+    from backend.services.project_membership import assign_user
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+
+    @event.listens_for(engine, "connect")
+    def _foreign_keys_on(dbapi_connection, _record):
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+    with engine.begin() as conn:
+        conn.execute(text(OLD_PROJECTS_DDL))
+    Base.metadata.create_all(engine, tables=[Base.metadata.tables[n] for n in ("users", "roles", "project_users")])
+    db = sessionmaker(bind=engine)()
+    role = RoleDB(id=uuid4(), name="Tester")
+    member = UserDB(id=uuid4(), email=f"{uuid4().hex}@example.com", full_name="T", role="Tester",
+                    password_hash="unused", is_active=True)
+    db.add_all([role, member])
+    db.commit()
+    project = SimpleNamespace(id=uuid4(), name="Alpha", framework="playwright")
+
+    action, _ = assign_user(db, project, member.id, role.id)
+
+    assert action == "CREATE"
+    assert db.query(ProjectUserDB).filter(ProjectUserDB.user_id == member.id).one().project_id == project.id
+    db.close()
+    engine.dispose()
