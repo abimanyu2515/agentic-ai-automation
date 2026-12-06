@@ -1,0 +1,61 @@
+# Data flow
+
+Where data enters the system, where it is stored, and which outside services receive it. The services and their code are listed in [providers.md](providers.md); how long each store keeps data is in [retention.md](retention.md). `backend/tests/test_compliance_docs.py` fails when an outside service in `providers.md` is not named here. The shape of the diagram is checked by a person.
+
+## Diagram
+
+```mermaid
+flowchart LR
+    users["Users<br>(QA engineers, leads, admins)"]
+    jira_in["Jira stories and issues"]
+    uploads["Uploaded requirements<br>and knowledge files"]
+
+    subgraph server["Organisation's server"]
+        api["FastAPI backend<br>and single page app"]
+        guard["LLM guardrails<br>(spec 0016: mask before sending)"]
+        workspace["Next.js workspace<br>and Playwright runner"]
+        store[("JSON store or PostgreSQL<br>vault (encrypted)<br>artifacts and screenshots")]
+    end
+
+    subgraph outside["Outside services"]
+        llm["LLM providers<br>OpenAI, Anthropic, Groq,<br>Google Gemini, NVIDIA NIM"]
+        ollama["Ollama<br>(local or self hosted)"]
+        langsmith["LangSmith<br>(when tracing is on)"]
+        ragflow["RAGFlow"]
+        jira_out["Jira"]
+        smtp["SMTP email"]
+        target["Project target applications"]
+    end
+
+    users -- "requirements, chat, edits, approvals" --> api
+    jira_in -- "stories, issues" --> api
+    uploads --> api
+    api <--> store
+    api -- "every prompt" --> guard
+    guard -- "masked prompts, screenshots" --> llm
+    guard -- "masked prompts, screenshots" --> ollama
+    guard -- "masked traces" --> langsmith
+    api -- "knowledge files, search queries" --> ragflow
+    api -- "bug reports, stories, comments, attachments" --> jira_out
+    api -- "weekly healing digest" --> smtp
+    api <-- "run requests, status, credentials for a run" --> workspace
+    workspace -- "browser traffic, vault credentials, test data" --> target
+```
+
+## Data categories per hop
+
+"Masked" means spec 0016 replaces email addresses, phone numbers, card numbers, IBANs, public IP addresses, and the project's vault username and password with placeholders before the data leaves the server. Person names, postal addresses, and other free text are not masked. Test domain emails, emails on allowed domains, private IP addresses, and the project's own target host stay readable, and a deployment can turn masking off; the exact list is in [providers.md](providers.md).
+
+| From → to | Data categories | Personal data possible | Masked |
+|---|---|---|---|
+| Users → backend | Account details (name, email, role), requirements, chat messages, edits, approvals | Yes: user accounts; any personal data users type into requirements or chat | Not applicable (stays on the server) |
+| Jira → backend | Stories, issues, comments, reporter and assignee names | Yes | Not applicable |
+| Backend → store | Everything above, plus generated scenarios, test cases, scripts, results, screenshots, token usage, audit log, AI provenance | Yes | No; credentials are encrypted in the vault |
+| Backend → LLM providers (OpenAI, Anthropic, Groq, Google Gemini, NVIDIA NIM) | Prompts from requirements, stories, scenarios, test cases, page text, test data, error logs, chat; screenshots for visual triage | Yes, in free text and screenshots | Yes for text while masking is on (with the exceptions above); screenshots are not masked |
+| Backend → Ollama | Same as the other LLM providers | Yes | Yes for text |
+| Backend → LangSmith | Masked prompts and answers, agent span inputs and outputs, model names, token counts | Names and free text only | Yes |
+| Backend → RAGFlow | Uploaded knowledge files and requirement text as uploaded; search queries | Yes, whatever the files contain | No |
+| Backend → Jira | Bug reports and stories written by agents, comments, screenshots as attachments, reviewer name, assignee email | Yes | No |
+| Backend → SMTP email | Recipient email addresses, project and test case names, healing summaries | Yes: recipient addresses | No |
+| Backend ↔ workspace | Run requests, execution status, settings, credentials for one run (loopback only) | Yes: test account credentials | No; never leaves the server |
+| Workspace → project target applications | Browser traffic, vault credentials typed into login forms, test data in scripts | Yes: test account credentials and test data | No |

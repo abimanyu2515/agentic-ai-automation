@@ -1,0 +1,60 @@
+# System description
+
+## What the system does
+
+Agentic AI Automation turns software requirements into tested software. A team imports requirements (typed in, uploaded, or read from Jira), and a workflow of agents built with LangGraph writes test scenarios, test cases, test data, and Playwright scripts with a large language model. The scripts run in a browser against the team's own application, and further agents analyse failures, draft bug reports, check accessibility and visual changes, and propose repairs for broken locators and scripts. A chat assistant answers questions about the project.
+
+The system tests software. It makes no decision about a person: not about employment, education, credit, access to services, law enforcement, or anything else listed in Annex III of the EU AI Act. See [risk-classification.md](risk-classification.md).
+
+## Who uses it
+
+- **QA engineers and testers** of the organisation run the workflow, review what the agents write, and run tests.
+- **Leads and project owners** approve test cases and manage projects, members, and credentials.
+- **Administrators** manage users, roles, and settings.
+
+Users are the organisation's own staff, signed in with an account (spec 0009). People whose data may appear in the system without being users: people named in requirements or Jira stories, and test accounts of the application under test.
+
+## Where people stay in control
+
+- **Approval before every run (spec 0015).** A test case runs only after a person with the approve permission approved it. Every run path checks this when it queues and again when it starts. Editing an approved case sends it back to review. The approver's name and time are stored and each decision writes an audit entry.
+- **Approval gates in the workflow.** `human_approval_agent_1` and `human_approval_agent_2` apply the decisions a person recorded on scenarios and on test cases; the graph does not pass rejected items on.
+- **Reviewed drafts.** Bug report drafts, script repairs, and Jira issues are drafts a person accepts or rejects.
+- **AI labels (spec 0017).** The chat says it is an AI. Every AI written item is labelled and records the model and prompt version that produced it, and who edited it.
+
+## Guardrails
+
+- **Script containment (spec 0014).** Generated scripts run without the server's environment and secrets, and can reach only what they need.
+- **LLM guardrails (spec 0016).** Every LLM call passes through one guard that masks personal data and vault values before the prompt leaves the server (on by default; test domains, allowed domains, and the project's own host stay readable, see [providers.md](providers.md)), removes invisible characters that can hide instructions, and refuses an oversized prompt. LangSmith traces receive the masked text only.
+- **Credentials** live encrypted in the vault and reach a run only through environment variables.
+
+Where data goes and which outside services receive it: [data-flow.md](data-flow.md) and [providers.md](providers.md).
+
+## Agents
+
+One row per node of the workflow graph in `backend/graph/workflow.py`. `backend/tests/test_compliance_docs.py` fails when a node is added or removed without changing this table.
+
+| Node | What it does | Uses an LLM |
+|---|---|---|
+| `supervisor_agent` | Routes the workflow and checks preconditions before each stage | No |
+| `requirement_analyst_agent` | Parses and enriches imported requirements | Yes, optional |
+| `feature_inventory_agent` | Finds existing features related to a requirement in the knowledge base | No |
+| `backlog_creation_agent` | Writes epics, features, and user stories from requirements | Yes |
+| `qa_story_analyzer_agent` | Extracts risks, test strategy, and scope from user stories | Yes |
+| `jira_sync_agent` | Creates and updates Jira stories and issues from workflow results | No |
+| `retrieval_requirements` | Searches the project knowledge base before requirement analysis | Yes, to grade results |
+| `retrieval_scenarios` | Searches the project knowledge base before scenario writing | Yes, to grade results |
+| `retrieval_test_cases` | Searches the project knowledge base before test case writing | Yes, to grade results |
+| `retrieval_analysis` | Searches the project knowledge base before failure analysis | Yes, to grade results |
+| `scenario_agent` | Writes test scenarios from a requirement | Yes |
+| `human_approval_agent_1` | Applies the review decisions a person recorded on scenarios | No |
+| `test_case_agent` | Writes test cases from approved scenarios | Yes |
+| `evaluation_agent` | Scores test cases for relevance and completeness and flags duplicates | Yes |
+| `human_approval_agent_2` | Applies the approval decisions a person recorded on test cases | No |
+| `playwright_agent` | Writes Playwright scripts for approved test cases | Yes |
+| `execution_agent` | Runs approved scripts in a browser against the project's target application | No |
+| `execution_analysis_agent` | Classifies each failure as product bug, test error, or environment issue | Yes |
+| `bug_reporting_agent` | Drafts a bug report for each product bug, for a person to review | Yes |
+| `accessibility_agent` | Stores the accessibility scan of each run and explains findings | Yes, optional |
+| `visual_regression_agent` | Compares run screenshots with baselines and triages the largest changes | Yes, optional (screenshots) |
+| `self_healing_agent` | Repairs failed locators and scripts and reruns them, for a person to accept | Yes |
+| `report_agent` | Summarises the run | Yes, optional |

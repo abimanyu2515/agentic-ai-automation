@@ -24,6 +24,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 11 | Self healing locators | Locator reliability | in-progress |
 | 11 | AI accessibility testing agent | Quality checks | in-progress |
 | 12 | Batch run identity | Quality checks | in-progress |
+| 17 | Compliance documents | Quality checks | in-progress |
 
 ## Existing product
 
@@ -243,8 +244,22 @@ Tell users when they talk to an AI and which content an AI wrote, and record whi
 - [x] Verify it: `/check verify ai transparency`
 - [x] Test it
 
+### 17. Compliance Documents · in-progress · from spec 0018
+Write down what the system is, its risk class, where data goes, which outside services get it, and how long it is kept, so a reviewer can check it against the EU AI Act. Step 5 after specs 0014 to 0017.
+**Done when:** `docs/compliance/` holds a risk classification signed off by a person, a system description, a data flow, a provider list and a retention table with its gaps listed, and a test fails when the provider list or retention values drift from the code and settings.
+- [x] Design it (spec): [0018](../specs/0018-compliance-documents/index.md)
+- [x] Build it: `/develop compliance documents`
+  - [x] Table parser, providers.md, and the LLM provider check (AC-5, AC-9, AC-12, AC-13)
+  - [x] Network import and fetch scans, internal and target app rows, stray debug script removed (AC-5, AC-7, AC-8)
+  - [x] retention.md with Gaps, defect cache constant, and the retention check (AC-6, AC-10)
+  - [x] system-description.md with the agents check, data-flow.md, risk-classification.md, README (AC-1 to AC-4, AC-11)
+- [x] Verify it: `/check verify compliance documents`
+- [x] Test it: `/test compliance documents`
+
 ## Deferred
 
+- Retention limits for executions, run artifacts and screenshots, token usage, and uploaded knowledge files (from spec 0018 gaps)
+- Region and DPA columns in the provider list (from spec 0018)
 - AI label in the Next.js workspace script editor, and a stored model for accessibility and visual results (from spec 0017)
 - Name and address detection in LLM prompts, and masking of screenshots sent for visual triage (from spec 0016)
 

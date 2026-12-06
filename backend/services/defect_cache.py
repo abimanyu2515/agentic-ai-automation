@@ -13,6 +13,9 @@ from datetime import datetime, timezone, timedelta
 
 logger = logging.getLogger("backend.services.defect_cache")
 
+# How long cached Jira defect details live in memory (docs/compliance/retention.md).
+DEFECT_CACHE_TTL_SECONDS = 300
+
 
 @dataclass
 class DefectInfo:
@@ -48,7 +51,7 @@ class DefectCache:
     Entries are removed when accessed and found to be expired.
     """
     
-    def __init__(self, default_ttl_seconds: int = 300):
+    def __init__(self, default_ttl_seconds: int = DEFECT_CACHE_TTL_SECONDS):
         """
         Initialize cache with 5-minute default TTL.
         
