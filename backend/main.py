@@ -176,6 +176,7 @@ from backend.models.document import Document
 from backend.models.execution_result import ExecutionResult, ExecutionStatus
 import backend.services.report_service
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from backend.dependencies.auth_dependencies import (
     authorize_project, check_permission, get_db, own_permissions, get_current_user, has_permission, install_access_log_filter,
@@ -186,6 +187,7 @@ from backend.dependencies.auth_dependencies import (
 from backend.services.auth_service import REFRESH, hash_password, verify_password, create_access_token, create_refresh_token, decode_token, signing_key
 from backend.services.artifact_manager import find_published_screenshot, find_run_artifact
 from backend.services.audit_service import log_audit
+from backend.services.project_membership import ensure_project_row
 from backend.services.agent_activity import AgentActivityMiddleware, agent_activity_store, record_activity
 from backend.services.llm_context import LLMContextMiddleware
 from backend.services.token_usage_service import get_token_usage_service
@@ -3800,29 +3802,35 @@ def assign_user_to_project(
     db: Session = Depends(get_db),
     authorized: bool = Depends(has_permission("Users", "edit"))
 ):
-    require_project_access(
+    project = require_project_access(
         user, project_id, db, projects=project_service, request=request, module="Users", action="edit",
     )
     user_uuid = UUID(payload.user_id)
     role_uuid = UUID(payload.role_id)
-    
-    exists = db.query(ProjectUserDB).filter(
-        ProjectUserDB.project_id == project_id,
-        ProjectUserDB.user_id == user_uuid
-    ).first()
-    
-    if exists:
-        old_role_id = exists.role_id
-        exists.role_id = role_uuid
-        action_name = "UPDATE"
-        field_changes = {"role_id": {"old": str(old_role_id), "new": str(role_uuid)}}
-    else:
-        mapping = ProjectUserDB(project_id=project_id, user_id=user_uuid, role_id=role_uuid)
-        db.add(mapping)
-        action_name = "CREATE"
-        field_changes = {"user_id": str(user_uuid), "role_id": str(role_uuid)}
-        
-    db.commit()
+
+    try:
+        # A JSON store project has no SQL row for the membership's foreign key.
+        ensure_project_row(db, project)
+        exists = db.query(ProjectUserDB).filter(
+            ProjectUserDB.project_id == project_id,
+            ProjectUserDB.user_id == user_uuid
+        ).first()
+
+        if exists:
+            old_role_id = exists.role_id
+            exists.role_id = role_uuid
+            action_name = "UPDATE"
+            field_changes = {"role_id": {"old": str(old_role_id), "new": str(role_uuid)}}
+        else:
+            mapping = ProjectUserDB(project_id=project_id, user_id=user_uuid, role_id=role_uuid)
+            db.add(mapping)
+            action_name = "CREATE"
+            field_changes = {"user_id": str(user_uuid), "role_id": str(role_uuid)}
+
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise
     log_audit(db, user.id, project_id, action_name, "USER", field_changes)
     return {"status": "success"}
 
