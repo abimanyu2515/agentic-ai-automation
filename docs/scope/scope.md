@@ -216,7 +216,39 @@ Screenshot the pages each test visits, compare them with approved baselines, let
 - [ ] Verify it: `/check verify visual regression agent`
 - [x] Test it: `/test visual regression agent`
 
+### 14. Approval Enforcement · in-progress · from spec 0014
+Make human approval a condition for every run of a test case, and record who approved.
+**Done when:** single, batch, chat and workspace runs refuse an unapproved test case, approving needs the approve permission and stores the approver with an audit entry, and a hand edit of an approved test case needs a new approval.
+- [x] Design it (spec): [0015](../specs/0015-approval-enforcement/index.md)
+- Code: `backend/services/approval_service.py`, `backend/services/project_service.py`, `backend/services/execution_service.py`, `backend/services/workflow_service.py`, `backend/services/chat_actions.py`, `backend/main.py`, `backend/playwrightt/lib/backend-auth.ts`, `backend/playwrightt/app/`, `frontend/js/app.js`, `frontend/js/components.js`
+- [x] Build it
+- [ ] Verify it: `/check verify approval enforcement`
+- [x] Test it
+
+### 15. LLM Guardrails · in-progress · from spec 0016
+Keep personal data out of what the LLM provider and LangSmith receive, without changing what users see.
+**Done when:** every LLM call masks personal data and vault values before sending, answers come back with the real values, LangSmith only holds placeholders, and the input checks refuse oversized prompts and strip hidden characters.
+- [x] Design it (spec): [0016](../specs/0016-llm-guardrails/index.md)
+- Code: `backend/services/llm_guardrails.py`, `backend/services/llm.py`, `backend/graph/workflow.py`, `backend/agents/knowledge_retrieval_agent.py`, `backend/services/langsmith_tracer.py`, `backend/config/settings.py`
+- [x] Build it
+- [ ] Verify it: `/check verify llm guardrails`
+- [x] Test it
+
+### 16. AI Transparency · done · from spec 0017
+Tell users when they talk to an AI and which content an AI wrote, and record which model and prompt wrote it.
+**Done when:** the chat says it is an AI, AI-written items show a label with model, prompt and editor, Jira bugs and stories and the report say what AI wrote, and the provenance is stored.
+- [x] Design it (spec): [0017](../specs/0017-ai-transparency/index.md)
+- Code: `backend/services/ai_provenance.py`, `backend/models/ai_provenance.py`, the generating agents and services, `backend/services/project_service.py`, `frontend/js/components.js`, `frontend/js/chat.js`
+- [x] Build it
+- [x] Verify it: `/check verify ai transparency`
+- [x] Test it
+
 ## Deferred
+
+- AI label in the Next.js workspace script editor, and a stored model for accessibility and visual results (from spec 0017)
+- Name and address detection in LLM prompts, and masking of screenshots sent for visual triage (from spec 0016)
+
+- A second person rule, so nobody approves their own work (from spec 0015)
 
 - Accessibility keyboard and focus walk, Phase 2 (from spec 0011)
 - Visual regression tablet and mobile viewports, bug drafts from rejected changes, and baseline retention (from spec 0013)

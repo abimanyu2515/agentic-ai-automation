@@ -16,6 +16,8 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
 
+from backend.models.ai_provenance import AIProvenance
+
 
 class ExecutionStatus(str, Enum):
     PASSED = "passed"
@@ -52,6 +54,8 @@ class ExecutionResult(BaseModel):
     failing_step: str | None = None
     evidence: list[str] | None = None
     confidence: float | None = None
+    # Which model and prompt wrote each AI-written field (spec 0017).
+    ai_provenance: dict[str, AIProvenance] = Field(default_factory=dict)
     flaky_score: float | None = None
     frontend_error_detected: bool | None = None
     frontend_error_details: str | None = None

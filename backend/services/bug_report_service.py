@@ -42,6 +42,8 @@ from backend.models.bug_report import (
 from backend.models.execution_result import ExecutionResult, ExecutionStatus
 from backend.services import run_history
 from backend.services.agent_activity import record_activity
+from backend.models.ai_provenance import AIProvenance
+from backend.services.ai_provenance import UNRECORDED_MODEL, collect_provenance, mark_edited, provenance_field
 from backend.services.accessibility_service import (
     BLOCK_SEVERITIES,
     DEFAULT_BLOCK_SEVERITY,
@@ -333,6 +335,11 @@ class BugReportService:
             error_signature=finding.signature,
             occurrences=[occurrence],
             created_by=actor,
+            # The explanation is the LLM's when ai_source is "llm"; no model is stored for it (spec 0017).
+            ai_provenance=(
+                {"draft": AIProvenance(model=UNRECORDED_MODEL, role="analysis")}
+                if getattr(finding, "ai_source", None) == "llm" else {}
+            ),
             **self._accessibility_content(finding, page, test_case, patterns),
         )
         self.bug_repo.save(report)
@@ -416,7 +423,10 @@ class BugReportService:
             return self._add_occurrence(open_report, result, occurrence)
 
         patterns = secret_patterns(project_id, test_case, self._vault)
-        content = self._generate(result, test_case, retrieved_context, patterns)
+        with collect_provenance() as provenance:
+            content, from_llm = self._generate(result, test_case, retrieved_context, patterns)
+        # Only an LLM-written draft is labelled AI; the rule fallback is not (spec 0017).
+        ai_provenance = provenance_field("draft", provenance.result()) if from_llm else {}
         scenario_id = getattr(test_case, "scenario_id", None)
         scenario = self._safe(lambda: self.project_repo.get_scenario(scenario_id)) if scenario_id else None
 
@@ -437,6 +447,7 @@ class BugReportService:
             error_signature=signature,
             occurrences=[occurrence],
             created_by=actor,
+            ai_provenance=ai_provenance,
             **content,
         )
         self.bug_repo.save(report)
@@ -469,7 +480,8 @@ class BugReportService:
         logger.info("Bug report reused: report_id=%s execution_id=%s", report.id, result.id)
         return report
 
-    def _generate(self, result, test_case, retrieved_context, patterns) -> dict:
+    def _generate(self, result, test_case, retrieved_context, patterns) -> tuple[dict, bool]:
+        """The draft content, and whether the LLM wrote it."""
         steps = list(getattr(test_case, "steps", None) or [])
         try:
             from backend.agents.knowledge_context import with_project_knowledge
@@ -507,11 +519,13 @@ class BugReportService:
                 f"Wrote the bug report text: {len(content['steps_to_reproduce'])} step(s) to reproduce · LLM {seconds:.1f} s",
                 ai=True,
             )
+            from_llm = True
         except Exception as exc:
             logger.warning("Bug report LLM draft failed, using the fallback: %s", exc)
             record_activity("Bug Reporter", "The LLM draft failed · using the run's own failure details")
             content = self._fallback(result, test_case, steps)
-        return self._normalize(content, patterns)
+            from_llm = False
+        return self._normalize(content, patterns), from_llm
 
     @staticmethod
     def _fallback(result, test_case, steps) -> dict:
@@ -572,7 +586,10 @@ class BugReportService:
 
     # ---------------------------------------------------------------- edits
 
-    def update(self, project_id: UUID, report_id: UUID, patch: dict, actor: str) -> BugReport:
+    def update(
+        self, project_id: UUID, report_id: UUID, patch: dict, actor: str, editor: str | None = None,
+    ) -> BugReport:
+        """`actor` is the audit ID; `editor` is the name the AI label shows (spec 0017)."""
         report = self._require(project_id, report_id)
         if report.status not in EDITABLE_STATUSES:
             raise BugReportError(f"A {report.status.value} bug report cannot be edited")
@@ -583,8 +600,12 @@ class BugReportService:
         patterns = secret_patterns(project_id, test_case, self._vault)
         merged = {field: getattr(report, field) for field in EDITABLE_FIELDS}
         merged.update({k: v for k, v in patch.items() if k in EDITABLE_FIELDS and v is not None})
+        changed = False
         for field, value in self._normalize(merged, patterns).items():
+            changed = changed or getattr(report, field) != value
             setattr(report, field, value)
+        if changed:
+            mark_edited(report, "draft", editor or actor)
         report.touch()
         self.bug_repo.save(report)
         logger.info("Bug report edited: report_id=%s by=%s", report.id, actor)
@@ -613,8 +634,14 @@ class BugReportService:
 
     # ---------------------------------------------------------------- submission
 
-    def submit(self, project_id: UUID, report_id: UUID, actor: str) -> BugReport:
-        """File the report in Jira. Jira failures are stored on the report, not raised."""
+    def submit(
+        self, project_id: UUID, report_id: UUID, actor: str, reviewer: str | None = None,
+    ) -> BugReport:
+        """File the report in Jira. Jira failures are stored on the report, not raised.
+
+        `actor` is stored as `submitted_by` for the audit trail; `reviewer` is the
+        person's name the Jira text shows (spec 0017).
+        """
         report = self._require(project_id, report_id)
         if report.status not in EDITABLE_STATUSES:
             raise BugReportError(f"A {report.status.value} bug report cannot be submitted")
@@ -634,7 +661,7 @@ class BugReportService:
             else:
                 issue = self.jira_service.create_issue(
                     summary=report.title,
-                    description=self._description(report),
+                    description=self._description(report, reviewer),
                     issue_type="Bug",
                     project_key=project_key,
                     labels=self._labels(report),
@@ -722,7 +749,7 @@ class BugReportService:
         return labels
 
     @staticmethod
-    def _description(report: BugReport) -> str:
+    def _description(report: BugReport, reviewer: str | None = None) -> str:
         lines = [report.summary or "", "", "*Steps to reproduce*"]
         lines += [f"# {step}" for step in report.steps_to_reproduce] or ["N/A"]
         lines += ["", "*Expected result*", report.expected_result or "N/A"]
@@ -751,8 +778,22 @@ class BugReportService:
             lines.append(f"Accessibility report: {report.accessibility_report_id}")
         if report.is_accessibility:
             lines.append("An automated scan does not certify WCAG conformance.")
+        lines.append(BugReportService._ai_notice(report, reviewer))
         lines.append("Reported by the QA platform Bug Reporting Agent.")
         return "\n".join(lines)
+
+    @staticmethod
+    def _ai_notice(report: BugReport, reviewer: str | None = None) -> str:
+        """Who wrote this bug and who checked it, for the Jira reader (spec 0017)."""
+        draft = (report.ai_provenance or {}).get("draft")
+        if draft is None:
+            return "Written from the run's failure data by the QA platform, not by AI."
+        text = "Drafted by AI" + (f" ({draft.model})" if draft.model != UNRECORDED_MODEL else "") + "."
+        if draft.edited_by:
+            text += f" Edited by {draft.edited_by}."
+        if report.submitted_by in ("auto", "system"):
+            return text + " Filed automatically, not reviewed by a person."
+        return text + f" Reviewed and filed by {reviewer or 'a person'}."
 
     @staticmethod
     def _duplicate_comment(report: BugReport) -> str:

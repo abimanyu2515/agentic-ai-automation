@@ -148,6 +148,8 @@ def test_generate_test_cases_keeps_approved_and_frozen_cases():
     project, req, scenarios, old = _scenarios_with_cases(
         ws,
         {"evaluation_status": EvaluationStatus.APPROVED, "playwright_script": "// reviewed script"},
+        # Spec 0015, AC-9: sent back to review by a hand edit; its script is not thrown away.
+        {"evaluation_status": EvaluationStatus.NEEDS_REVIEW, "playwright_script": "// edited script"},
         {"evaluation_status": EvaluationStatus.NEEDS_REVIEW, "is_frozen": True},
         {"evaluation_status": EvaluationStatus.NEEDS_REVIEW},
         {"evaluation_status": EvaluationStatus.REJECTED},
@@ -158,11 +160,11 @@ def test_generate_test_cases_keeps_approved_and_frozen_cases():
     with mock.patch("backend.graph.workflow.build_graph", return_value=graph):
         created = ws.generate_test_cases(project.id, req.id)
 
-    assert graph.scenario_ids == [s.id for s in scenarios[2:]]
-    assert [case.scenario_id for case in created] == [s.id for s in scenarios[2:]]
-    assert ws.repo.get_test_cases(scenarios[0].id) == [old[0]]
-    assert ws.repo.get_test_cases(scenarios[1].id) == [old[1]]
-    for scenario, case in zip(scenarios[2:], created):
+    assert graph.scenario_ids == [s.id for s in scenarios[3:]]
+    assert [case.scenario_id for case in created] == [s.id for s in scenarios[3:]]
+    for index in range(3):
+        assert ws.repo.get_test_cases(scenarios[index].id) == [old[index]]
+    for scenario, case in zip(scenarios[3:], created):
         assert ws.repo.get_test_cases(scenario.id) == [case]
 
 

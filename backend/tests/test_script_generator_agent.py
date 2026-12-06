@@ -636,3 +636,27 @@ def test_a_selector_matched_to_two_keys_stays_raw():
     script = keys.apply("await page.locator('#menu').click();\nawait page.locator('#login').click();")
 
     assert script == "await page.locator('#menu').click();\nawait (await orx(page, 'home.login')).click();"
+
+
+def test_live_script_records_its_prompt_versions():
+    """Spec 0017, AC-2: the live verified script names the prompts that wrote it."""
+    from backend.services.ai_provenance import collect_provenance, note_llm_call, prompt_version
+
+    class _AnsweringLLM(_ScriptedLLM):
+        def generate(self, **kwargs):
+            note_llm_call("generation", "fake-model")
+            return super().generate(**kwargs)
+
+    llm = _AnsweringLLM(
+        [_decision("click", "#login"), _decision("done")],
+        "import { test } from '@playwright/test';",
+    )
+    with collect_provenance() as record:
+        _run(llm, ["Click login"])
+
+    assert record.result().prompts == [
+        f"script_generator_agent/step@{prompt_version(agent._STEP_RULES)}",
+        f"script_generator_agent/system@{prompt_version(agent._SYSTEM_PROMPT)}",
+    ]
+    # The step prompt still carries the rules the LLM follows.
+    assert agent._STEP_RULES in llm.prompts[0]

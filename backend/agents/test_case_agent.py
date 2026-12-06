@@ -62,6 +62,7 @@ from backend.agents.base import BaseAgent
 from backend.models.scenario import Scenario
 from backend.models.state import WorkflowState
 from backend.models.test_case import TestCase
+from backend.services.ai_provenance import collect_provenance, provenance_field
 from backend.services.llm_context import run_in_context
 from backend.services.llm import LLMService, LLMServiceError
 from backend.utils.prompts import load_prompt
@@ -211,24 +212,25 @@ class TestCaseAgent(BaseAgent):
                 )
 
         def generate_batch(scenario_batch: list[Scenario]) -> list[TestCase]:
-            prompt = load_prompt(
-                "test_case_prompt.txt",
-                title=state.requirement.title,
-                description=state.requirement.description,
-                scenarios=_format_scenarios_block(scenario_batch),
-                count=str(len(scenario_batch)),
-            )
-            prompt = with_project_knowledge(prompt, state.retrieved_context)
+            with collect_provenance() as provenance:
+                prompt = load_prompt(
+                    "test_case_prompt.txt",
+                    title=state.requirement.title,
+                    description=state.requirement.description,
+                    scenarios=_format_scenarios_block(scenario_batch),
+                    count=str(len(scenario_batch)),
+                )
+                prompt = with_project_knowledge(prompt, state.retrieved_context)
 
-            started = time.perf_counter()
-            batch = self.llm_service.structured_generate(
-                user=prompt,
-                response_model=TestCaseListResponse,
-                timeout=_LLM_REQUEST_TIMEOUT_SECONDS,
-                max_retries=2,
-            )
+                started = time.perf_counter()
+                batch = self.llm_service.structured_generate(
+                    user=prompt,
+                    response_model=TestCaseListResponse,
+                    timeout=_LLM_REQUEST_TIMEOUT_SECONDS,
+                    max_retries=2,
+                )
 
-            seconds = time.perf_counter() - started
+                seconds = time.perf_counter() - started
 
             expected_numbers = list(range(1, len(scenario_batch) + 1))
             returned_numbers = [item.scenario_number for item in batch.test_cases]
@@ -238,6 +240,7 @@ class TestCaseAgent(BaseAgent):
                     f"expected exactly {expected_numbers}"
                 )
 
+            ai_provenance = provenance_field("steps", provenance.result())
             generated_batch = []
             for item in batch.test_cases:
                 scenario = scenario_batch[item.scenario_number - 1]
@@ -250,6 +253,7 @@ class TestCaseAgent(BaseAgent):
                         expected_result=item.expected_result,
                         priority=scenario.priority,
                         test_data=item.test_data,
+                        ai_provenance=dict(ai_provenance),
                     )
                 )
             report_batch(generated_batch, seconds)

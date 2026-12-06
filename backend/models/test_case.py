@@ -26,6 +26,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
 
+from backend.models.ai_provenance import AIProvenance
 from backend.models.common import Priority
 
 
@@ -63,6 +64,8 @@ class TestCase(BaseModel):
     priority: Priority = Priority.MEDIUM
     status: TestCaseStatus = TestCaseStatus.PENDING
     confidence: float = Field(ge=0.0, le=1.0, default=0.0)
+    # Which model and prompt wrote each AI-written field (spec 0017).
+    ai_provenance: dict[str, AIProvenance] = Field(default_factory=dict)
     evaluation_status: EvaluationStatus = EvaluationStatus.PENDING
     evaluation_reason: str | None = None
     playwright_script: str | None = None

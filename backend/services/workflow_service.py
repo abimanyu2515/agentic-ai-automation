@@ -22,15 +22,27 @@ from backend.agents.bug_reporting_agent import BugReportingAgent
 from backend.agents.self_healing_agent import SelfHealingAgent
 from backend.agents.accessibility_agent import AccessibilityAgent
 from backend.repository.project_repository import get_project_repository
+from backend.services.ai_provenance import collect_provenance, stamp
 from backend.services.knowledge_indexer import queue_defect_keys, queue_knowledge_source
+from backend.services.approval_service import (
+    clear_approval, is_approved, keep_current_approval, require_approved, reset_approval,
+)
 from backend.services.agent_activity import activity_sink, record_activity, script_size
 from backend.services.llm_context import llm_operation
+from backend.services.script_safety import (
+    ScriptSafetyUnavailable,
+    UnsafeScriptError,
+    require_safe_to_save,
+    safety_issues,
+)
 from backend.services.playwright_script_validation import (
     validate_playwright_script,
     validate_step_order,
 )
 
 logger = logging.getLogger(__name__)
+
+NOT_APPROVED_FOR_SCRIPT = "Playwright script generation rejected: Test case is not approved"
 
 # A locator call whose argument is a comment or TODO note instead of a selector.
 _PLACEHOLDER_LOCATOR = re.compile(
@@ -185,10 +197,11 @@ class WorkflowService:
             raise ValueError("Cannot generate test cases: no approved scenarios exist for this requirement")
 
         # Approved test cases are final: their scenarios are never sent to the LLM again.
-        open_scenarios = [s for s in approved_scenarios if not self._has_approved_test_case(s.id)]
+        open_scenarios = [s for s in approved_scenarios if not self._has_kept_test_case(s.id)]
         if not open_scenarios:
             raise ValueError(
-                "Nothing to generate: every approved scenario already has an approved test case. "
+                "Nothing to generate: every approved scenario already has an approved test case, "
+                "or one with a script that waits for review. "
                 "Reject or delete a test case to generate it again."
             )
 
@@ -210,7 +223,7 @@ class WorkflowService:
         replaced_scenario_ids = set()
         for scenario in open_scenarios:
             # Generation can take minutes, so a case may have been approved meanwhile. Keep it.
-            if self._has_approved_test_case(scenario.id):
+            if self._has_kept_test_case(scenario.id):
                 continue
             replaced_scenario_ids.add(scenario.id)
             replaced += self.repo.get_test_cases(scenario.id)
@@ -225,9 +238,13 @@ class WorkflowService:
         self._queue_test_cases(project_id, new_cases)
         return new_cases
 
-    def _has_approved_test_case(self, scenario_id: UUID) -> bool:
+    def _has_kept_test_case(self, scenario_id: UUID) -> bool:
+        """True when generating again would lose approved work. A case sent back to
+        review by a hand edit keeps its script, so it counts too (spec 0015, AC-9)."""
         return any(
-            case.is_frozen or case.evaluation_status == EvaluationStatus.APPROVED
+            case.is_frozen
+            or is_approved(case)
+            or (case.evaluation_status == EvaluationStatus.NEEDS_REVIEW and bool(case.playwright_script))
             for case in self.repo.get_test_cases(scenario_id)
         )
 
@@ -375,6 +392,9 @@ class WorkflowService:
             if datasets_unchanged and script_matches_datasets
             else None
         )
+        if test_case.playwright_script is None:
+            stamp(test_case, "script", None)
+        keep_current_approval(repo, test_case)
         repo.save_test_cases([test_case])
 
         return state.test_data_report or {}, test_case
@@ -412,6 +432,9 @@ class WorkflowService:
                 raise ValueError(
                     f"Test case {test_case_id} does not belong to requirement {requirement_id}"
                 )
+            # Spec 0015, AC-5: generation opens the target site, so it needs an approval.
+            if not is_approved(test_case):
+                raise ValueError(NOT_APPROVED_FOR_SCRIPT)
             fingerprints = {
                 tuple(sorted(dataset.items()))
                 for dataset in test_case.test_data_sets
@@ -423,6 +446,7 @@ class WorkflowService:
 
             dom_context = self._read_only_page_evidence(project, test_case)
             template_recorder = self._live_template_recorder(project)
+            previous_script = test_case.playwright_script
             repair_feedback = None
             for attempt in (1, 2):
                 state = WorkflowState(
@@ -471,12 +495,18 @@ class WorkflowService:
                     + "; ".join(issues[:8])
                     + ". Keep locators from the live page evidence on the pages it lists."
                 )
+            try:
+                require_safe_to_save(test_case.playwright_script)
+            except UnsafeScriptError:
+                test_case.playwright_script = previous_script
+                raise
             # A new script has not been through grounded validation yet.
             test_case.script_validation_status = ScriptValidationStatus.UNVERIFIED
             test_case.script_validation_attempts = 0
             test_case.script_validation_completed_at = None
             test_case.script_validation_diagnostic = None
             self._flag_unknown_keys(project_id, test_case)
+            keep_current_approval(repo, test_case)
             repo.save_test_cases([test_case])
             self._report_saved_script(test_case)
             return test_case
@@ -661,13 +691,17 @@ class WorkflowService:
     def _script_issues(script: str, dom_context: dict | None) -> list[str]:
         """Defects worth one regeneration: placeholders, method names used as
         selectors, selector-string actions, forced failures, fixed sleeps,
-        compile errors, and no assertion.
+        compile errors, no assertion, and safety violations.
 
         "Locator not observed" findings are not used here. Inspection never logs
         in, so the evidence covers only pre-login pages; repairing against it
         replaced valid checkout locators with TODO placeholders.
         """
-        issues = []
+        # Spec 0014, AC-7: first, so a full list never pushes them out of the feedback.
+        try:
+            issues = safety_issues(script)
+        except ScriptSafetyUnavailable:
+            issues = []
         placeholders = _PLACEHOLDER_LOCATOR.findall(script)
         if placeholders:
             issues.append(
@@ -717,7 +751,8 @@ class WorkflowService:
         requirement_id: UUID,
         generate_scripts: bool,
     ) -> tuple[dict, list[TestCase]]:
-        """Generate one approved test case per TestDataAgent row, optionally scripted."""
+        """Generate one test case per TestDataAgent row. New and changed cases wait for
+        review; scripts are written only for approved ones (spec 0015, AC-10)."""
         repo = self.repo
         project = repo.get_project(project_id)
         if not project:
@@ -788,6 +823,7 @@ class WorkflowService:
                 row_scenarios.append(scenario)
                 old_test_data = case.test_data
                 old_expected_result = case.expected_result
+                old_steps = case.steps
                 case.title = scenario.scenario_name
                 case.steps = [scenario.description]
                 case.test_data = {
@@ -796,14 +832,13 @@ class WorkflowService:
                     if key not in {"test_data_id", "expected_result", "test_type"}
                 }
                 case.expected_result = row["expected_result"]
-                if (
-                    case.playwright_script
-                    and (
-                        old_test_data != case.test_data
-                        or old_expected_result != case.expected_result
-                    )
-                ):
+                if old_test_data != case.test_data or old_expected_result != case.expected_result:
                     case.playwright_script = None
+                    case.evaluation_status = EvaluationStatus.NEEDS_REVIEW
+                elif old_steps != case.steps:
+                    reset_approval(case)
+                if not is_approved(case):
+                    clear_approval(case)
                 generated_cases.append(case)
                 continue
 
@@ -858,28 +893,25 @@ class WorkflowService:
                 if key not in {"test_data_id", "expected_result", "test_type"}
             }
             case.expected_result = row["expected_result"]
-            case.evaluation_status = EvaluationStatus.APPROVED
-            case.confidence = 1.0
-            case.evaluation_reason = (
-                "Generated from TestDataAgent output for the user-requested automatic run."
-            )
+            # An unchanged case that a person already approved or rejected keeps that decision.
+            if case.evaluation_status in (EvaluationStatus.PENDING, EvaluationStatus.NEEDS_REVIEW):
+                case.evaluation_status = EvaluationStatus.NEEDS_REVIEW
+                case.evaluation_reason = "Generated from TestDataAgent output. Review it before it runs."
 
-        case_state.human_approved_test_case_ids = [
-            case.id for case in case_state.generated_test_cases
-        ]
         if new_scenarios:
             repo.save_scenarios(new_scenarios)
         repo.save_test_cases(case_state.generated_test_cases)
         record_activity(
             "Test Data Generator",
-            f"Saved {len(generated_cases)} approved test case(s), one per row: {len(new_scenarios)} new, "
-            f"{len(generated_cases) - len(new_scenarios)} updated",
+            f"Saved {len(generated_cases)} test case(s), one per row: {len(new_scenarios)} new, "
+            f"{len(generated_cases) - len(new_scenarios)} updated · "
+            f"{sum(not is_approved(case) for case in generated_cases)} waiting for review",
         )
 
         if generate_scripts:
             cases_missing_scripts = [
                 case for case in case_state.generated_test_cases
-                if not case.playwright_script
+                if is_approved(case) and not case.playwright_script
             ]
             if cases_missing_scripts:
                 script_state = WorkflowState(
@@ -887,9 +919,6 @@ class WorkflowService:
                     requirement=requirement,
                     generated_scenarios=row_scenarios,
                     generated_test_cases=cases_missing_scripts,
-                    human_approved_test_case_ids=[
-                        case.id for case in cases_missing_scripts
-                    ],
                 )
                 script_state = PlaywrightAgent(
                     repo=repo,
@@ -903,11 +932,14 @@ class WorkflowService:
                     cases_by_id.get(case.id, case)
                     for case in case_state.generated_test_cases
                 ]
-            if any(not case.playwright_script for case in case_state.generated_test_cases):
-                raise ValueError("PlaywrightAgent did not generate scripts for every test-data case")
-            for case in case_state.generated_test_cases:
+            approved_cases = [case for case in case_state.generated_test_cases if is_approved(case)]
+            if any(not case.playwright_script for case in approved_cases):
+                raise ValueError("PlaywrightAgent did not generate scripts for every approved test-data case")
+            for case in approved_cases:
+                require_safe_to_save(case.playwright_script)
                 self._flag_unknown_keys(project_id, case)
-            repo.save_test_cases(case_state.generated_test_cases)
+            if approved_cases:
+                repo.save_test_cases(approved_cases)
 
         self._queue_test_cases(project_id, case_state.generated_test_cases)
         return test_data_state.test_data_report, case_state.generated_test_cases
@@ -927,8 +959,8 @@ class WorkflowService:
             raise ValueError(f"Requirement {scenario.requirement_id} not found for Scenario {scenario.id}")
 
         # Human approval gate: PlaywrightAgent must reject requests for unapproved test cases.
-        if test_case.evaluation_status != "approved":
-            raise ValueError("Playwright script generation rejected: Test case is not approved")
+        if not is_approved(test_case):
+            raise ValueError(NOT_APPROVED_FOR_SCRIPT)
 
         project = self.repo.get_project(project_id)
         if (
@@ -955,7 +987,9 @@ class WorkflowService:
         )
         state = PlaywrightAgent(repo=self.repo).run(state)
         updated_tc = state.generated_test_cases[0]
+        require_safe_to_save(updated_tc.playwright_script)
         self._flag_unknown_keys(project_id, updated_tc)
+        keep_current_approval(self.repo, updated_tc)
         self.repo.save_test_cases([updated_tc])
         self._report_saved_script(updated_tc)
         return updated_tc
@@ -985,24 +1019,28 @@ class WorkflowService:
 
         resolver = self._object_key_resolver(project_id, secrets=values_from_test_data(test_case))
         extra = {"object_resolver": resolver} if resolver is not None else {}
-        script = asyncio.run(
-            script_generator(
-                target_url,
-                list(test_case.steps),
-                test_case.title,
-                username=username,
-                password=password,
-                **extra,
+        with collect_provenance() as provenance:
+            script = asyncio.run(
+                script_generator(
+                    target_url,
+                    list(test_case.steps),
+                    test_case.title,
+                    username=username,
+                    password=password,
+                    **extra,
+                )
             )
-        )
+        require_safe_to_save(script)
         test_case.automation_framework = automation_framework
         test_case.playwright_script = script
+        stamp(test_case, "script", provenance.result())
         # A new script has not been through grounded validation yet.
         test_case.script_validation_status = ScriptValidationStatus.UNVERIFIED
         test_case.script_validation_attempts = 0
         test_case.script_validation_completed_at = None
         test_case.script_validation_diagnostic = None
         self._flag_unknown_keys(project_id, test_case)
+        keep_current_approval(self.repo, test_case)
         self.repo.save_test_cases([test_case])
         self._report_saved_script(test_case)
         return test_case
@@ -1073,10 +1111,13 @@ def persist_graph_execution(
         test_case.status = final_case.status
     stored_case = repo.get_test_case(test_case.id)
     if stored_case is not None:
+        # Only the run status is this run's to change. The caller's copy would undo
+        # edits and approval decisions made while it ran (spec 0015, AC-3).
+        stored_case.status = test_case.status
         test_case.playwright_script = stored_case.playwright_script
         test_case.script_validation_status = stored_case.script_validation_status
         test_case.script_validation_diagnostic = stored_case.script_validation_diagnostic
-    repo.update_test_case(test_case)
+    repo.update_test_case(stored_case or test_case)
     for earlier in final_state.execution_results:
         if earlier is not result:
             repo.save_execution_result(project_id, earlier)
@@ -1206,15 +1247,13 @@ def _run_execution(
         enter_stage("running_test")
         log_event("Running", "Running Playwright TypeScript tests", "npx playwright test --reporter=json --trace=on")
 
-        human_approved = []
-        if test_case.evaluation_status != "approved":
-            human_approved.append(test_case.id)
+        # Spec 0015, AC-3: the approval may have been withdrawn after the run was queued.
+        require_approved([test_case])
 
         state = WorkflowState(
             project_id=project_id,
             requirement=requirement,
             generated_test_cases=[test_case],
-            human_approved_test_case_ids=human_approved
         )
         
         import re

@@ -29,6 +29,7 @@ from backend.models.common import Priority
 from backend.models.test_case import EvaluationStatus
 from backend.schemas.scenario_dto import ScenarioUpdate
 from backend.schemas.testcase_dto import TestCaseUpdate
+from backend.services.approval_service import ApprovalRequiredError, require_approved, reviewer_name_for_id
 from backend.services.knowledge_indexer import queue_defect_keys, queue_knowledge_source, queue_test_case_removals
 
 from backend.models.chat import utc_now
@@ -287,7 +288,7 @@ ACTION_CATALOG: dict[str, ActionSpec] = {
         ActionSpec(
             "review_scenario",
             "Propose approving or rejecting one scenario. Rejecting deletes the scenario's test cases.",
-            ReviewScenarioParams, "Scenarios", "edit", ("scenarios", "testcases"),
+            ReviewScenarioParams, "Scenarios", "approve", ("scenarios", "testcases"),
         ),
         ActionSpec(
             "duplicate_scenario", "Propose duplicating a scenario.", DeleteScenarioParams,
@@ -303,7 +304,7 @@ ACTION_CATALOG: dict[str, ActionSpec] = {
         ),
         ActionSpec(
             "review_test_case", "Propose approving or rejecting one test case.", ReviewTestCaseParams,
-            "TestCases", "edit", ("testcases",),
+            "TestCases", "approve", ("testcases",),
         ),
         ActionSpec(
             "generate_test_data",
@@ -423,6 +424,8 @@ class ChatActionExecutor:
         execution_events: dict | None = None,
         scenario_sync: Callable[[UUID, bool], None] | None = None,
         bug_report_service=None,
+        reviewer_name: Callable[[UUID | None], str] = reviewer_name_for_id,
+        approval_audit: Callable[..., None] | None = None,
     ):
         self._repo = project_repository
         # A service or a zero argument callable returning one, so the app can
@@ -442,6 +445,9 @@ class ChatActionExecutor:
         self._scenario_sync = scenario_sync or _sync_scenario_to_jira
         # BugReportService, or a zero argument callable returning one. Tests pass a fake.
         self._bug_report_service = bug_report_service
+        # Spec 0015, AC-7: the approver's name, and the audit entry of a decision.
+        self._reviewer_name = reviewer_name
+        self._approval_audit = approval_audit
 
     @property
     def repo(self):
@@ -505,6 +511,11 @@ class ChatActionExecutor:
         from backend.services.workflow_service import active_execution_events
 
         return active_execution_events
+
+    def _approval_audit_for(self, user_id, project_id, module: str):
+        if self._approval_audit is None:
+            return None
+        return lambda action, changes: self._approval_audit(user_id, project_id, action, module, changes)
 
     def audit(self, event: str, *, user_id, project_id, action: dict) -> None:
         """AC-22: one entry per confirm, cancel, and final result."""
@@ -698,8 +709,17 @@ class ChatActionExecutor:
         job = self.script_jobs.start(project.id, UUID(params["test_case_id"]), params.get("framework") or "Playwright")
         return {"job_ref": {"kind": "script_job", "id": str(job.id)}}
 
+    @staticmethod
+    def _require_approved(cases) -> None:
+        """Spec 0015, AC-2: say so on the proposal, not after the user clicks Run."""
+        try:
+            require_approved(cases)
+        except ApprovalRequiredError as exc:
+            raise ActionInvalid(f"{exc}. A person with the approve permission must approve it first") from None
+
     def _resolve_run_test_case(self, project, params: RunTestCaseParams) -> dict:
         case, _ = self._test_case(project, params.test_case_id)
+        self._require_approved([case])
         return {"params": params.model_dump(mode="json"), "targets": [self._target("test_case", case)], "danger": "change"}
 
     def _run_run_test_case(self, project, action: dict, user_id) -> dict:
@@ -717,6 +737,7 @@ class ChatActionExecutor:
             raise ActionInvalid("test_case_ids must be unique")
         if any(not case.playwright_script for case in cases):
             raise ActionInvalid("every selected test case must have a script")
+        self._require_approved(cases)
         return {
             "params": params.model_dump(mode="json"),
             "targets": [self._target("test_case", case) for case in cases],
@@ -828,7 +849,9 @@ class ChatActionExecutor:
     def _run_update_scenario(self, project, action: dict, user_id) -> dict:
         params = action["params"]
         scenario_id = UUID(params["scenario_id"])
-        updated = self.project_service.update_scenario(scenario_id, **params["changes"])
+        updated = self.project_service.update_scenario(
+            scenario_id, **params["changes"], editor=self._reviewer_name(user_id),
+        )
         if updated is None:
             raise ActionInvalid(CHANGED_MESSAGE)
         return {"summary": f"Updated {len(params['changes'])} fields on '{updated.scenario_name}'", "link_view": "scenarios", "link_id": str(updated.requirement_id)}
@@ -847,6 +870,8 @@ class ChatActionExecutor:
         removed = [] if approved else self.repo.get_test_cases(scenario.id)
         updated = self.project_service.update_scenario(
             scenario_id=scenario.id, **({"approved": True} if approved else {"rejected": True}),
+            reviewer=self._reviewer_name(user_id),
+            audit=self._approval_audit_for(user_id, project.id, "SCENARIO"),
         )
         if updated is None:
             raise ActionInvalid(CHANGED_MESSAGE)
@@ -903,7 +928,11 @@ class ChatActionExecutor:
         data = changes.pop("data", None)
         if data is not None:
             changes["test_data"] = data
-        updated = self.repo.update_test_case(case.model_copy(update=changes))
+        # The service resets an approval when the approved content changes (spec 0015, AC-8).
+        updated = self.project_service.update_test_case(
+            test_case_id=case.id, **changes, editor=self._reviewer_name(user_id),
+            audit=self._approval_audit_for(user_id, project.id, "TESTCASE"),
+        )
         if updated is None:
             raise ActionInvalid(CHANGED_MESSAGE)
         queue_knowledge_source(project.id, "test_case", updated.id)
@@ -919,6 +948,8 @@ class ChatActionExecutor:
         # Same call as the approve and reject buttons on the Test Cases screen.
         updated = self.project_service.update_test_case(
             test_case_id=case.id, evaluation_status=EvaluationStatus(params["decision"]),
+            reviewer=self._reviewer_name(user_id),
+            audit=self._approval_audit_for(user_id, project.id, "TESTCASE"),
         )
         if updated is None:
             raise ActionInvalid(CHANGED_MESSAGE)
@@ -1080,7 +1111,9 @@ class ChatActionExecutor:
 
         report_id = UUID(action["params"]["bug_report_id"])
         try:
-            report = self.bug_reports.submit(project.id, report_id, actor=str(user_id))
+            report = self.bug_reports.submit(
+                project.id, report_id, actor=str(user_id), reviewer=self._reviewer_name(user_id),
+            )
         except (LookupError, BugReportError) as exc:
             raise ActionInvalid(str(exc)) from None
         if report.status == BugReportStatus.SUBMIT_FAILED:

@@ -1,6 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 from pydantic import BaseModel, Field
+from backend.models.ai_provenance import AIProvenance
 from backend.models.common import Priority
 
 
@@ -23,6 +24,7 @@ class ScenarioResponse(BaseModel):
     approved: bool
     rejected: bool
     generated_at: datetime
+    ai_provenance: dict[str, AIProvenance] = Field(default_factory=dict)
     reviewer: str | None = None
     approved_at: datetime | None = None
     jira_issue_key: str | None = None

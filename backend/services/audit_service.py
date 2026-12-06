@@ -1,6 +1,6 @@
 from sqlalchemy.orm import Session
 from datetime import datetime, timezone
-from backend.database.db_models import AuditLogDB
+from backend.database.db_models import AuditLogDB, ProjectDB
 from uuid import UUID
 
 def log_audit(
@@ -17,6 +17,10 @@ def log_audit(
     Modules: PROJECT, REQUIREMENT, SCENARIO, TESTCASE, PLAYWRIGHT, EXECUTION, REPORT, USER, ROLE, PERMISSION
     """
     try:
+        if project_id is not None and db.get(ProjectDB, project_id) is None:
+            # The JSON store keeps no project row, and the foreign key would lose the entry.
+            field_changes = {**(field_changes or {}), "project_id": str(project_id)}
+            project_id = None
         log_entry = AuditLogDB(
             user_id=user_id,
             project_id=project_id,

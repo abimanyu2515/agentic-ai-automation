@@ -76,6 +76,7 @@ from backend.models.execution_report import ExecutionReport, TestCaseReportEntry
 from backend.models.state import WorkflowState
 from backend.models.test_case import EvaluationStatus, TestCase, TestCaseStatus
 from backend.services.agent_activity import record_activity
+from backend.services.ai_provenance import note_prompt
 
 # Spec 0011, AC-11: shown for a latest result that passed on a heal rerun.
 PASSED_AFTER_HEAL = "Passed after heal"
@@ -155,10 +156,12 @@ Generate a concise, keyword-focused executive summary that:
 """
             
             started = time.perf_counter()
+            system = "You are an expert QA reporting analyst. You create concise, business-focused executive summaries that highlight key insights and actionable recommendations. You use keywords from the requirements and focus on business value, not technical details."
+            note_prompt("report_agent/executive_summary", system)
             result = llm.structured_generate(
                 user=user_prompt,
                 response_model=ExecutiveSummary,
-                system="You are an expert QA reporting analyst. You create concise, business-focused executive summaries that highlight key insights and actionable recommendations. You use keywords from the requirements and focus on business value, not technical details."
+                system=system,
             )
             
             seconds = time.perf_counter() - started

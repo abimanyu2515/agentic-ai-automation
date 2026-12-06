@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 
 from pydantic import BaseModel, Field, model_validator
 
+from backend.models.ai_provenance import AIProvenance
 from backend.models.common import Priority
 
 
@@ -28,6 +29,8 @@ class Scenario(BaseModel):
     description: str = Field(min_length=1)
     priority: Priority = Priority.MEDIUM
     confidence: float = Field(ge=0.0, le=1.0, default=0.0)
+    # Which model and prompt wrote each AI-written field (spec 0017).
+    ai_provenance: dict[str, AIProvenance] = Field(default_factory=dict)
     approved: bool = False
     rejected: bool = False
     generated_at: datetime = Field(

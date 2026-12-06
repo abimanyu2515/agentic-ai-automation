@@ -576,3 +576,61 @@ def test_project_settings_save_bug_auto_submit(api, repo):
     assert saved.bug_auto_submit is True and saved.bug_auto_submit_min_confidence == 0.7
 
     assert api.client.put(url, json={**body, "bug_auto_submit_min_confidence": 1.5}).status_code == 422
+
+
+# ---------------------------------------------------------------- AI transparency (spec 0017)
+
+
+class _NotingLLM(StubLLMService):
+    def structured_generate(self, *, user, response_model, **kwargs):
+        from backend.services.ai_provenance import note_llm_call
+
+        note_llm_call("analysis", "gpt-4o")
+        return super().structured_generate(user=user, response_model=response_model, **kwargs)
+
+
+def _noting_service(repo, jira=None):
+    return _service(repo, jira=jira, llm=_NotingLLM(
+        responses={_BugReportDraft: DRAFT, _DuplicateSearch: _DuplicateSearch(search_terms=["manager PIN"])},
+    ))
+
+
+# covers: AC-2, AC-6 (spec 0017)
+def test_an_llm_draft_is_labelled_and_jira_hears_who_reviewed_it(repo, world):
+    jira = FakeJira()
+    service = _noting_service(repo, jira=jira)
+    report = service.draft_from_execution(world.project.id, _result(world.case))
+    assert report.ai_provenance["draft"].model == "gpt-4o"
+
+    sam, priya = str(uuid4()), str(uuid4())
+    service.update(world.project.id, report.id, {"title": "Refund skips the manager PIN"}, actor=sam, editor="Sam")
+    service.submit(world.project.id, report.id, actor=priya, reviewer="Priya")
+    description = jira.created[0]["description"]
+    assert "Drafted by AI (gpt-4o). Edited by Sam. Reviewed and filed by Priya." in description
+    # Names reach Jira; user IDs stay in the audit fields.
+    assert sam not in description and priya not in description
+    assert service.bug_repo.get(report.id).submitted_by == priya
+
+
+# covers: AC-3, AC-6 (spec 0017)
+def test_the_rule_fallback_is_not_labelled_ai(repo, world):
+    jira = FakeJira()
+    service = _service(repo, llm=OfflineAnalysisLLM(), jira=jira)
+    report = service.draft_from_execution(world.project.id, _result(world.case))
+    assert report.ai_provenance == {}
+
+    service.submit(world.project.id, report.id, actor="Priya")
+    assert "not by AI" in jira.created[0]["description"]
+
+
+# covers: AC-6 (spec 0017)
+def test_an_auto_filed_bug_says_no_person_reviewed_it():
+    from backend.models.ai_provenance import AIProvenance
+
+    report = BugReport(
+        project_id=uuid4(), execution_id=uuid4(), title="t", submitted_by="auto",
+        ai_provenance={"draft": AIProvenance(model="gpt-4o")},
+    )
+    assert BugReportService._ai_notice(report) == (
+        "Drafted by AI (gpt-4o). Filed automatically, not reviewed by a person."
+    )

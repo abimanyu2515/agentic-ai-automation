@@ -27,7 +27,8 @@ A test case resolves to its project through scenario, requirement, project. A br
 | `POST /projects/{id}/requirements/{rid}/generate-backlog` | `Requirements.create` |
 | `POST /projects/{id}/requirements/{rid}/sync-jira` | `Requirements.edit` |
 | `POST /projects/{id}/requirements/{rid}/generate-scenarios` | `Scenarios.create` |
-| `PUT /projects/{id}/scenarios/{sid}` | `Scenarios.edit` |
+| `PUT /projects/{id}/scenarios/{sid}` | `Scenarios.edit`, plus `Scenarios.approve` to approve or reject |
+| `PUT /projects/{id}/testcases/{tid}` | `TestCases.edit`, plus `TestCases.approve` to approve or reject |
 | `DELETE /projects/{id}/scenarios/{sid}` | `Scenarios.delete` |
 | `POST /projects/{id}/scenarios/duplicate/{sid}` | `Scenarios.create` |
 | `POST /scenarios/{sid}/notes` | `Scenarios.edit` |
@@ -59,6 +60,20 @@ Spec 0012: the batch start takes an optional `?test_cycle_id=<uuid>`. Every run 
 
 The live observer (`#/execution/BATCH-<batch_id>`) shows no report button for that event.
 
+**Approval before every run (spec 0015)**: a test case runs only when its `evaluation_status` is `approved`. A frozen script is not an approval. `POST /projects/{id}/testcases/{tid}/execute` and `POST /projects/{id}/batches/execute` answer `409` before anything is queued. One unapproved test case refuses the whole batch:
+
+```json
+{
+  "code": "APPROVAL_REQUIRED",
+  "detail": "Approval required before running: 'Login works'",
+  "test_cases": [{"id": "uuid", "title": "Login works"}]
+}
+```
+
+The approval is read again when a single run starts and before each case of a batch. A case whose approval was withdrawn meanwhile doesn't run. In a batch it ends as `skipped` with the reason.
+
+**Workspace runs**: `POST /api/v1/playwright/run-check` takes `{"project_id", "test_case_id", "script"}`. It returns `{"script": "..."}`, the stored script, and the workspace runs that one. It answers `404` when the test case is not in the project, the `409` above when it is not approved, and `409` when the script differs from the stored one. The workspace asks for every test case before it queues a run, and does not run the script when it gets no answer. A script with no test case attached runs as a draft.
+
 **Machine routes** prove the caller with a shared secret in the `X-Webhook-Secret` header, compared in constant time:
 
 | Route | Secret |
@@ -66,13 +81,14 @@ The live observer (`#/execution/BATCH-<batch_id>`) shows no report button for th
 | `POST /projects/{id}/executions/webhook` | `WORKSPACE_WEBHOOK_SECRET` |
 | `GET /projects/{id}/credentials` | `WORKSPACE_WEBHOOK_SECRET` |
 | `PUT /playwright/freeze`, `PUT /playwright/script` | `WORKSPACE_WEBHOOK_SECRET`, or a signed in user |
+| `POST /playwright/run-check` | `WORKSPACE_WEBHOOK_SECRET` |
 | `POST /webhooks/jira` | `JIRA_WEBHOOK_SECRET`, from the header or the `secret` query parameter |
 
 A missing or wrong secret returns `401`. An empty secret variable returns `503` `Webhook secret not configured: <VAR>` (the routes stay closed), and startup logs one warning per empty variable. The access log masks `?secret=` as `secret=***`.
 
 **Refusal log**: every `401` from a bad secret and every `403` writes one warning: `Request refused reason=<no_permission|no_project_access|bad_secret> user_id=<id or machine> role=<role, workspace, or jira> method=<method> path=<path without query> module=<module> action=<action> project_id=<id>`. It never includes a secret, token, or request body.
 
-**UI**: a `403` shows the backend's reason in a toast, and the view stays as it was. Buttons for generate, execute, scenario edit, delete and duplicate, requirement create and import, and release actions are hidden when the signed in role lacks their permission. The UI reads the role's permissions from `GET /api/v1/auth/me`, which any signed in user may call: it returns `id`, `email`, `full_name`, `role`, and `permissions`, a sorted list of `Module.action` strings for the user's global role (every permission for Superadmin). Hiding a button is only a convenience; the backend checks every request.
+**UI**: a `403` shows the backend's reason in a toast, and the view stays as it was. Buttons for generate, execute, approve and reject, scenario edit, delete and duplicate, requirement create and import, and release actions are hidden when the signed in role lacks their permission. The UI reads the role's permissions from `GET /api/v1/auth/me`, which any signed in user may call: it returns `id`, `email`, `full_name`, `role`, and `permissions`, a sorted list of `Module.action` strings for the user's global role (every permission for Superadmin). Hiding a button is only a convenience; the backend checks every request.
 
 ---
 
@@ -383,6 +399,8 @@ Used for approval, rejection, or content edits.
 }
 ```
 
+**Access**: sending `approved` or `rejected` needs `Scenarios.approve` as well as `Scenarios.edit` (`403`). An approval stores the signed in user's name in `reviewer` and the time in `approved_at`. Each change of the decision writes one audit entry (module `SCENARIO`, action `APPROVE`, `REJECT`, or `APPROVAL_RESET`, with the old and new status).
+
 **Response**: `200` — `ScenarioResponse`, `404` if not found.
 
 ---
@@ -445,6 +463,8 @@ GET /api/v1/projects/{project_id}/testcases
     "confidence": 0.95,
     "evaluation_status": "approved|needs_review|rejected|duplicate",
     "evaluation_reason": "string|null",
+    "reviewer": "string|null",
+    "approved_at": "datetime|null",
     "playwright_script": "string|null",
     "groundedness_score": "number|null",
     "unsupported_claims": ["string"],
@@ -467,12 +487,12 @@ POST /api/v1/projects/{project_id}/requirements/{requirement_id}/generate-testca
 
 Triggers TestCaseAgent → EvaluationAgent → HumanApprovalAgent pipeline via LangGraph.
 
-**Prerequisites**: At least one approved scenario without an approved test case.
+**Prerequisites**: At least one approved scenario without a test case to keep.
 
-Scenarios that already have an approved (or frozen) test case are skipped, and all their test cases are kept. For the other approved scenarios, the new test cases replace the existing ones. To generate an approved test case again, reject or delete it first.
+Scenarios that already have an approved or frozen test case, or one in `needs_review` that has a script, are skipped, and all their test cases are kept. For the other approved scenarios, the new test cases replace the existing ones. To generate an approved test case again, reject or delete it first.
 
 **Response**: `200` — Array of `TestCaseResponse`, only the newly generated test cases
-**Error**: `400` if there are no approved scenarios or all of them already have an approved test case, `500` on generation failure.
+**Error**: `400` if there are no approved scenarios or all of them already have a test case to keep, `500` on generation failure.
 
 ---
 
@@ -498,9 +518,23 @@ PUT /api/v1/projects/{project_id}/testcases/{test_case_id}
 }
 ```
 
-**Access**: a signed in user (`401`) with access to the project (`403`) and the `TestCases` `edit` permission (`403`). A test case from another project returns `404`.
+**Access**: a signed in user (`401`) with access to the project (`403`) and the `TestCases` `edit` permission (`403`). A test case from another project returns `404`. Changing `evaluation_status` to `approved` or `rejected` also needs `TestCases.approve` (`403`). Sending the current value back is not a change.
+
+**Approval (spec 0015)**: an approval stores the signed in user's name in `reviewer` and the time in `approved_at`. A change of an approved test case's `preconditions`, `steps`, or `expected_result` sets it to `needs_review` and clears both, unless the same request approves it. So does a change of its script or, in chat, its test data. `title`, `priority`, and `confidence` don't. Each decision or reset writes one audit entry (module `TESTCASE`, action `APPROVE`, `REJECT`, or `APPROVAL_RESET`, with the old and new status).
 
 **Response**: `200` — `TestCaseResponse`, `404` if not found.
+
+---
+
+### Generate Test Data Test Cases
+
+```
+POST /api/v1/projects/{project_id}/requirements/{requirement_id}/generate-testdata-tests?generate_scripts=false
+```
+
+Saves 20 test cases from a generated dataset as `needs_review`. A test case that was already approved stays approved when its row is unchanged. With `generate_scripts=true` (the default), only approved test cases get a script.
+
+**Response**: `200` — `{"test_data_report": {...}, "test_case_ids": ["uuid"], "needs_review_ids": ["uuid"]}`. `needs_review_ids` names the test cases that wait for a person.
 
 ---
 
@@ -598,6 +632,8 @@ A single test case run (`POST /projects/{project_id}/testcases/{test_case_id}/ex
 ```
 PUT /api/v1/projects/{project_id}/testcases/{test_case_id}/script
 ```
+
+`422` when a Playwright script breaks the safety rules (spec 0014). `detail` names the lines and the rules, and nothing is saved. `PUT /api/v1/playwright/script` answers the same way. Selenium and Cucumber scripts are not checked, because they are never run.
 
 **Access**: a signed in user (`401`) with access to the project (`403`) and the `TestCases` `edit` permission (`403`). A test case from another project returns `404`.
 
@@ -1336,8 +1372,8 @@ Supported action types:
 | `generate_scenarios` | `requirement_id`, `count` 1–10 (default 3), `mode` `append` or `replace` | Scenarios / create | `change`; `delete` for `replace` when existing scenarios will be removed | `scenarios` |
 | `generate_test_cases` | `requirement_id` | TestCases / create | `change` | `testcases` |
 | `generate_script` | `test_case_id`, optional `framework` | Playwright / create | `change` | `playwright` |
-| `run_test_case` | `test_case_id` | Executions / create | `change` | `executions` |
-| `run_batch` | `test_case_ids` (1–50, each with a script) | Executions / create | `change` | `executions` |
+| `run_test_case` | `test_case_id` of an approved test case | Executions / create | `change` | `executions` |
+| `run_batch` | `test_case_ids` (1–50, each approved and with a script) | Executions / create | `change` | `executions` |
 | `create_requirement` | `title`, `description`, optional `priority`, `business_domain` | Requirements / create | `change` | `requirements` |
 | `update_requirement` | `requirement_id`, non-empty `changes` | Requirements / edit | `change` | `requirements` |
 | `delete_requirement` | `requirement_id` | Requirements / delete | `delete` | `requirements` |
@@ -1345,8 +1381,8 @@ Supported action types:
 | `duplicate_scenario` | `scenario_id` | Scenarios / create | `change` | `scenarios` |
 | `delete_scenario` | `scenario_id` | Scenarios / delete | `delete` | `scenarios` |
 | `update_test_case` | `test_case_id`, non-empty `changes` | TestCases / edit | `change` | `testcases` |
-| `review_scenario` | `scenario_id`, `decision` `approved` or `rejected`; rejecting deletes the scenario's test cases | Scenarios / edit | `change` | `scenarios` |
-| `review_test_case` | `test_case_id`, `decision` `approved` or `rejected` | TestCases / edit | `change` | `testcases` |
+| `review_scenario` | `scenario_id`, `decision` `approved` or `rejected`; rejecting deletes the scenario's test cases | Scenarios / approve | `change` | `scenarios` |
+| `review_test_case` | `test_case_id`, `decision` `approved` or `rejected` | TestCases / approve | `change` | `testcases` |
 | `generate_test_data` | `test_case_id` (Playwright project and test case only) | TestCases / edit | `change` | `testcases` |
 | `delete_test_case` | `test_case_id` | TestCases / delete | `delete` | `testcases` |
 | `delete_execution` | `execution_id` | Executions / delete | `delete` | `executions` |

@@ -6,6 +6,7 @@ from typing import Callable, Any
 from backend.models.execution_result import ExecutionResult, ExecutionStatus
 from backend.models.test_case import TestCase, TestCaseStatus
 from backend.repository.project_repository import get_project_repository
+from backend.services.approval_service import is_approved, require_approved
 
 logger = logging.getLogger(__name__)
 
@@ -259,6 +260,8 @@ class ExecutionService:
         test_case = self.repo.get_test_case(test_case_id)
         if test_case is None:
             raise ValueError(f"Test case {test_case_id} not found")
+        # Spec 0015, AC-2: nothing is queued or saved for an unapproved test case.
+        require_approved([test_case])
         # Spec 0001, AC-3 and AC-4: refuse an unready project before anything is
         # queued, and capture the configuration this run must use.
         project_config = self._capture_snapshot(project_id)
@@ -315,6 +318,8 @@ class ExecutionService:
         else:
             requested = [self.repo.get_test_case(case_id) for case_id in test_case_ids]
             selected = {case.id: case for case in requested if case is not None}
+        # Spec 0015, AC-2: one unapproved case refuses the whole batch.
+        require_approved([case for case in requested if case])
         runnable = [case for case in requested if case and case.playwright_script]
         if not runnable:
             raise ValueError("No runnable test cases selected")
@@ -375,6 +380,13 @@ class ExecutionService:
                 "etr": f"{remaining * 30}s" if remaining else "0s",
             })
 
+        def refuse_item(test_case_id: UUID) -> str | None:
+            """Spec 0015, AC-3: an approval withdrawn while the batch runs stops that case."""
+            case = self.repo.get_test_case(test_case_id)
+            if case is None:
+                return "The test case was deleted before it ran."
+            return None if is_approved(case) else "Not run: the test case is no longer approved."
+
         # A batch started from chat runs in a plain thread, which has no request
         # context, so its LLM calls would be recorded without a project.
         @llm_call_context(operation="execute_batch", project_id=project_id, run_id=batch_id)
@@ -407,6 +419,7 @@ class ExecutionService:
                 # Spec 0013, AC-1: and screenshot them for visual regression.
                 runner.visual_settings = self.visual_service.runner_settings(project_config)
                 manager = BatchQueueManager(repo=self.repo, runner=runner, on_log=on_runner_log)
+                manager.refuse_item = refuse_item
                 manager.run_batch(context)
 
                 from backend.agents.execution_agent import _STATUS_MAP
@@ -416,10 +429,12 @@ class ExecutionService:
                 from backend.services.object_repository_harvest import read_harvest_file
                 from backend.services.playwright_runner import ARTIFACTS_ROOT
                 from backend.services.report_service import ReportService
+                from backend.services.script_safety import BLOCKED_SCRIPT
 
                 report_service = ReportService(repo=self.repo)
                 for item in context.queue:
-                    case = selected[item.testcase_id]
+                    # Read again: the copy from the start would undo edits and decisions made meanwhile.
+                    case = self.repo.get_test_case(item.testcase_id) or selected[item.testcase_id]
                     case.status = _STATUS_MAP.get(item.status, TestCaseStatus.BLOCKED)
                     self.repo.update_test_case(case)
                     artifacts = context.artifacts.get(item.task_id, {})
@@ -435,6 +450,7 @@ class ExecutionService:
                         ),
                         duration_seconds=item.duration,
                         error_message=item.error_message,
+                        failure_category=BLOCKED_SCRIPT if item.script_blocked else None,
                         screenshot_path=screenshot[0].get("path") if screenshot else None,
                         video_path=artifacts.get("video"),
                         trace_path=artifacts.get("trace"),
@@ -808,6 +824,7 @@ class ExecutionService:
         # 2. Update at-a-glance run outcome status on the TestCase model.
         # Human approval and evaluation metadata fields remain completely IMMUTABLE.
         if tc:
+            tc = self.repo.get_test_case(tc.id) or tc
             if status == ExecutionStatus.PASSED:
                 tc.status = TestCaseStatus.PASSED
             elif status == ExecutionStatus.FAILED:
