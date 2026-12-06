@@ -20,6 +20,7 @@ def log_audit(
     try:
         # Select only the id: an older SQLite `projects` table lacks newer model
         # columns, and loading the full ProjectDB row would fail and drop the entry.
+        # Startup syncs those columns (spec 0019); this stays as a guard.
         if project_id is not None and db.execute(
             select(ProjectDB.id).where(ProjectDB.id == project_id)
         ).first() is None:

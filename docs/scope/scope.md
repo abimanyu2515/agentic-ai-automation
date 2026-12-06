@@ -25,6 +25,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 11 | AI accessibility testing agent | Quality checks | in-progress |
 | 12 | Batch run identity | Quality checks | in-progress |
 | 17 | Compliance documents | Quality checks | done |
+| 18 | SQLite fallback schema sync | Platform reliability | done |
 
 ## Existing product
 
@@ -256,7 +257,26 @@ Write down what the system is, its risk class, where data goes, which outside se
 - [x] Verify it: `/check verify compliance documents`
 - [x] Test it: `/test compliance documents`
 
+## Platform reliability
+
+### 18. SQLite Fallback Schema Sync · done
+Bring an older `local_fallback.db` up to the current model when the app starts, so code that reads a full row stops failing or silently losing data (the audit bug fixed in `ce3d2f2`).
+**Done when:** startup on the JSON provider adds every missing column and index to the existing SQLite tables after a backup, keeps all data, stops with a clear error on a column SQLite can't add, and a test fails when a new column or table would break that.
+- [x] Design it (spec): [0019](../specs/0019-sqlite-fallback-schema-sync/index.md)
+- Code: `backend/database/sqlite_schema_sync.py`, `backend/database/sqlite_schema_baseline.json`, `backend/main.py`, `backend/tests/test_sqlite_schema_sync.py`, `.gitignore`
+- [x] Build it: `/develop sqlite fallback schema sync`
+  - [x] Column pass with backup, explicit transaction and the SQLite judged addable check, wired into startup (AC-1, AC-3, AC-4, AC-5, AC-6, AC-8, AC-10)
+  - [x] Index pass with the unique index skip (AC-2, AC-5)
+  - [x] Baseline file, `--write-baseline`, and the lint tests (AC-7)
+  - [x] Workaround comments point at spec 0019 (AC-9)
+- [x] Verify it: `/check verify sqlite fallback schema sync`
+- [x] Test it: `/test sqlite fallback schema sync`
+
 ## Deferred
+
+- SQLite fallback handling for renamed, retyped or dropped columns, or a reset command (from spec 0019)
+- Cleanup of old `local_fallback.db.bak-` backups (from spec 0019)
+- Wrap the final `create_all` retry failure in `SchemaSyncError` with a clearer message (from spec 0019)
 
 - Retention limits for executions, run artifacts and screenshots, token usage, and uploaded knowledge files (from spec 0018 gaps)
 - Region and DPA columns in the provider list (from spec 0018)

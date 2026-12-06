@@ -8,7 +8,9 @@ a membership needs a placeholder `projects` row first.
 The SQLite fallback is built with `create_all`, which never adds columns to an
 existing table, so an older install has fewer `projects` columns than the
 model. The placeholder is therefore written column by column against the live
-table, never through the full `ProjectDB` model.
+table, never through the full `ProjectDB` model. Startup now adds the missing
+columns (spec 0019, `backend/database/sqlite_schema_sync.py`), but this stays
+as a guard for a file that has not been synced yet.
 """
 from datetime import datetime, timezone
 from uuid import UUID

@@ -379,7 +379,11 @@ def on_startup():
     from backend.database.db_seeder import seed_database
     signing_key()  # stops startup when JWT_SECRET_KEY is missing or unsafe
     if provider == "json":
-        Base.metadata.create_all(engine)
+        # Spec 0019: create_all never adds columns, so this creates the tables
+        # and brings an older SQLite fallback up to the model. SchemaSyncError
+        # stops startup on purpose.
+        from backend.database.sqlite_schema_sync import prepare_sqlite_fallback
+        prepare_sqlite_fallback(engine, Base.metadata)
     # Spec 0009: mask `?secret=` in access lines and warn about empty secrets.
     install_access_log_filter()
     warn_missing_webhook_secrets()

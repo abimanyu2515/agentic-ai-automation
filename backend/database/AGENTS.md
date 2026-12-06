@@ -12,6 +12,8 @@ This area owns SQLAlchemy engine setup, ORM models, sessions, and Alembic migrat
 | `backend/database/db_models.py` | SQLAlchemy table mappings |
 | `backend/database/alembic/` | Schema migration history |
 | `backend/database/alembic/versions/f4c2d8e6a915_add_test_case_script_heals.py` | Script healing table and the one pending suggestion constraint |
+| `backend/database/sqlite_schema_sync.py` | Startup sync of the SQLite fallback: creates tables, adds missing columns and indexes (spec 0019) |
+| `backend/database/sqlite_schema_baseline.json` | Columns of each model table when it was first listed, read by the addable column lint test |
 
 ## Conventions
 
@@ -21,11 +23,15 @@ This area owns SQLAlchemy engine setup, ORM models, sessions, and Alembic migrat
 * Roll back immediately after every database exception, then close or remove the session before reuse.
 * Add schema changes through a new Alembic migration. Project URL normalization belongs in the shared project configuration service.
 * Script heal persistence uses `test_case_script_heals` in PostgreSQL or `backend/database/script_heal_store.json` in the JSON provider.
+* Alembic never runs on the SQLite fallback. With the JSON provider, startup calls `prepare_sqlite_fallback()`, which adds missing columns and indexes to an older `local_fallback.db` after a `.bak-<UTC stamp>` backup. It only adds; it never renames, retypes, or drops.
+* A new column on an existing table must be nullable or have a constant `server_default`. Otherwise `backend/tests/test_sqlite_schema_sync.py` fails, and startup on an older SQLite file stops with `SchemaSyncError`.
+* After adding a model table, run `python -m backend.database.sqlite_schema_sync --write-baseline`. It lists only new tables and never changes a listed one.
 
 ## Gotchas
 
 * A PostgreSQL transaction stays failed after one query or flush error until rollback. Later queries can raise `InFailedSqlTransaction`.
 * Windows Smart App Control can block psycopg2's DLL. `resolve_postgres_driver()` in `db.py` then switches the URL to the pure Python `pg8000` driver, which must be installed.
 * The execution table stores the immutable project configuration snapshot without passwords.
+* The JSON stores (`project_store.json`, `vault.json`, and others) live at fixed paths beside the code, not the working directory. Starting the app from another folder still writes to them, and startup runs one time store migrations.
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._
