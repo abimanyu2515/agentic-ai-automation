@@ -1,7 +1,7 @@
 # 0018. Compliance documents: risk class, system, data flow, providers, and retention, kept true by a test
 
 **Date**: 2026-12-06
-**Status**: Implemented
+**Status**: Accepted
 
 ## Summary
 

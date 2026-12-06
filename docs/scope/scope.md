@@ -24,7 +24,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 11 | Self healing locators | Locator reliability | in-progress |
 | 11 | AI accessibility testing agent | Quality checks | in-progress |
 | 12 | Batch run identity | Quality checks | in-progress |
-| 17 | Compliance documents | Quality checks | in-progress |
+| 17 | Compliance documents | Quality checks | done |
 
 ## Existing product
 
@@ -244,7 +244,7 @@ Tell users when they talk to an AI and which content an AI wrote, and record whi
 - [x] Verify it: `/check verify ai transparency`
 - [x] Test it
 
-### 17. Compliance Documents · in-progress · from spec 0018
+### 17. Compliance Documents · done · from spec 0018
 Write down what the system is, its risk class, where data goes, which outside services get it, and how long it is kept, so a reviewer can check it against the EU AI Act. Step 5 after specs 0014 to 0017.
 **Done when:** `docs/compliance/` holds a risk classification signed off by a person, a system description, a data flow, a provider list and a retention table with its gaps listed, and a test fails when the provider list or retention values drift from the code and settings.
 - [x] Design it (spec): [0018](../specs/0018-compliance-documents/index.md)
