@@ -20,6 +20,7 @@ class FakeBugReports:
         self.project_id = project_id
         self.reports: dict = {}
         self.calls: list = []
+        self.reviewers: list = []
         self.submit_status = BugReportStatus.SUBMITTED
 
     def add(self, **fields):
@@ -37,8 +38,9 @@ class FakeBugReports:
         self.calls.append(("report", execution_id, actor))
         return self.add()
 
-    def submit(self, project_id, report_id, actor):
+    def submit(self, project_id, report_id, actor, reviewer=None):
         self.calls.append(("submit", report_id, actor))
+        self.reviewers.append(reviewer)
         report = self.reports[report_id]
         if report.status not in (BugReportStatus.DRAFT, BugReportStatus.SUBMIT_FAILED):
             raise BugReportError("already submitted")
@@ -101,6 +103,8 @@ def test_submit_bug_report_files_in_jira(world, bugs, status, summary):  # noqa:
     done = world.confirm(message_id)
 
     assert done["status"] == "succeeded" and done["result"]["summary"] == summary
+    # Jira names the person who confirmed, not their user ID (spec 0017).
+    assert bugs.reviewers == ["Priya Reviewer"]
 
 
 def test_submit_bug_report_failure_marks_the_card_failed(world, bugs):  # noqa: F811

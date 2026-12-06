@@ -757,8 +757,12 @@ class ChatService:
         out of `proposed` (409 if lost). Runs the saved params only (AC-12)."""
         message = self._owned_action(project.id, user_id, message_id)
         action = message.action
+        # The current catalog, not the saved card, says which permission is needed (spec 0015, AC-6).
+        spec = ACTION_CATALOG.get(action.get("type"))
         permission = action.get("permission") or {}
-        if not can(permission.get("module", ""), permission.get("action", "")):
+        module = spec.module if spec else permission.get("module", "")
+        permission_action = spec.permission_action if spec else permission.get("action", "")
+        if not can(module, permission_action):
             raise ChatForbidden(NO_PERMISSION_MESSAGE)
         if action.get("danger") == "delete" and confirm_text != DELETE_CONFIRM_TEXT:
             raise ChatInvalid("Type DELETE to confirm")

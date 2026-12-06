@@ -25,6 +25,7 @@ from datetime import datetime
 from typing import Any
 
 from backend.config.settings import LangSmithConfig, get_settings
+from backend.services.llm_guardrails import mask_for_trace
 
 logger = logging.getLogger(__name__)
 
@@ -184,7 +185,8 @@ class LangSmithTracer:
         # Extract requirement information
         if state.requirement:
             metadata["requirement_id"] = str(state.requirement.id)
-            metadata["requirement_title"] = state.requirement.title
+            # Masked for LangSmith (spec 0016).
+            metadata["requirement_title"] = mask_for_trace(state.requirement.title)
             
             # Note: The Requirement model doesn't have a project_id field in the current schema
             # This would need to be added if project correlation is required

@@ -7,6 +7,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from backend.services.script_safety import safety_issues
+
 
 _ROLE_LOCATOR = re.compile(
     r"""\.getByRole\(\s*(['"])(.*?)\1\s*,\s*\{\s*name\s*:\s*(['"])(.*?)\3""",
@@ -26,7 +28,8 @@ def validate_playwright_script(
     dom_context: dict[str, Any],
     expected_result: str | None = None,
 ) -> list[str]:
-    issues = _compile_typescript(script)
+    issues = safety_issues(script)
+    issues.extend(_compile_typescript(script))
     issues.extend(_validate_locators(script, dom_context))
     issues.extend(_validate_assertions(script, dom_context, expected_result))
     issues.extend(validate_step_order(script, dom_context))
@@ -46,7 +49,8 @@ def validate_repaired_script(
     a run's evidence stops at the failing step, and a control such as a menu
     link is on many pages.
     """
-    issues = _compile_typescript(script)
+    issues = safety_issues(script)
+    issues.extend(_compile_typescript(script))
     issues.extend(sorted(
         _unobserved_locators(script, dom_context) - _unobserved_locators(old_script, dom_context)
     ))

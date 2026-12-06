@@ -17,6 +17,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import ts from 'typescript';
 import { workspaceSecretHeaders } from './backend-auth';
+import { requireSafeScript, UnsafeScriptError } from './script-safety';
 import { expect as playwrightExpect } from 'playwright/test';
 import { assertionKey, createEngineExpect, stripAnsi } from './engine-expect';
 import {
@@ -61,6 +62,28 @@ function toJavaScript(script: string): string {
 }
 
 const engineExpect = createEngineExpect(playwrightExpect);
+
+// Scripts run inside this server's process, so they get a stand-in `process`
+// that holds only the project's values, never the server's environment (spec
+// 0014, AC-2). Strict mode keeps `this` in a plain function from being globalThis.
+function compileScript(javaScript: string): (executionContext: any) => Promise<void> {
+  return new Function(`
+    "use strict";
+    return (async ({ page, browser, context, screenshot, addLog, addTimelineEvent, test, expect, process }) => {
+      ${javaScript}
+    })
+  `)();
+}
+
+function scriptProcess(username: string, password: string) {
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (name.startsWith('TARGET_') && value !== undefined) env[name] = value;
+  }
+  if (username) env.TARGET_USERNAME = username;
+  if (password) env.TARGET_PASSWORD = password;
+  return Object.freeze({ env: Object.freeze(env) });
+}
 
 const HARVEST_OFF: HarvestSettings = { enabled: false, maxPages: 0, budgetMs: 0 };
 
@@ -304,26 +327,10 @@ export class ExecutionEngine {
         return { valid: false, error: 'Execution is only supported for Playwright (TypeScript). Cucumber BDD Gherkin specifications can be generated and viewed, but cannot be executed in this workspace.' };
       }
 
-      const dangerousPatterns = [
-        /require\s*\(\s*['"](fs|child_process|os|path)['"]/,
-        /import\s+.*\s+from\s+['"](fs|child_process|os|path)['"]/,
-        /(?<![\$a-zA-Z0-9_])eval\s*\(/,
-        /Function\s*\(/,
-      ];
-
-      for (const pattern of dangerousPatterns) {
-        if (pattern.test(script)) {
-          return { valid: false, error: 'Script contains dangerous patterns' };
-        }
-      }
-
+      // Spec 0014, AC-6: the script as written, then the text that really runs.
+      requireSafeScript(script);
       const cleanScript = script.replace(/import\s+[\s\S]*?from\s+['"].*?['"];?/g, '');
-      const wrappedScript = `
-        return (async ({ page, browser, context, screenshot, addLog, addTimelineEvent, test, expect }) => {
-          ${toJavaScript(cleanScript)}
-        })
-      `;
-      new Function(wrappedScript);
+      compileScript(toJavaScript(requireSafeScript(cleanScript)));
       return { valid: true };
     } catch (error: any) {
       return { valid: false, error: error.message };
@@ -773,19 +780,10 @@ export class ExecutionEngine {
             }
           }
 
-          // Inject credentials into environment variables
-          const origEnvUsername = process.env.TARGET_USERNAME;
-          const origEnvPassword = process.env.TARGET_PASSWORD;
-          if (username) process.env.TARGET_USERNAME = username;
-          if (password) process.env.TARGET_PASSWORD = password;
-
-          const wrappedScript = `
-            return (async ({ page, browser, context, screenshot, addLog, addTimelineEvent, test, expect }) => {
-              ${toJavaScript(cleanScript)}
-            })
-          `;
-          const userFunction = new Function(wrappedScript);
-          const asyncFunc = userFunction();
+          // Checked here too, because run() edits the text and can be called without validateScript().
+          requireSafeScript(script);
+          const asyncFunc = compileScript(toJavaScript(requireSafeScript(cleanScript)));
+          const scriptContext = { ...executionContext, process: scriptProcess(username, password) };
 
           // The page is shared across executions, so the harvest listener is
           // attached per execution and removed in the finally below.
@@ -820,7 +818,7 @@ export class ExecutionEngine {
           }
 
           try {
-            await asyncFunc(executionContext);
+            await asyncFunc(scriptContext);
 
             // Run declared tests sequentially. Data driven scripts declare one test
             // per dataset; running them concurrently on the shared page made every
@@ -932,13 +930,6 @@ export class ExecutionEngine {
               }
             }
 
-            // Restore original environment variables
-            if (origEnvUsername === undefined) delete process.env.TARGET_USERNAME;
-            else process.env.TARGET_USERNAME = origEnvUsername;
-
-            if (origEnvPassword === undefined) delete process.env.TARGET_PASSWORD;
-            else process.env.TARGET_PASSWORD = origEnvPassword;
-
             // Restore original methods
             LocatorProto.click = origLocClick;
             LocatorProto.fill = origLocFill;
@@ -948,6 +939,7 @@ export class ExecutionEngine {
 
           success = true;
         } catch (error: any) {
+          if (error instanceof UnsafeScriptError) throw error; // The same on every retry.
           if (typeof error?.message === 'string') error.message = stripAnsi(error.message);
           const recoveryMgr = new RecoveryManager();
           const { action, nextRetryCount } = recoveryMgr.getRecoveryAction(error.message, retryCount);

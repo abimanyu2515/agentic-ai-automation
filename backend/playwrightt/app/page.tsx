@@ -101,10 +101,12 @@ function PlaywrightWorkspaceContent() {
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [isFrozen, setIsFrozen] = useState(false);
+  // Spec 0015: a test case runs only after a person approved it. The backend decides; this only explains.
+  const [isApproved, setIsApproved] = useState(false);
   const [scenario, setScenario] = useState<{ id: string; scenario_name: string; description: string } | null>(null);
   const [uploadTestData, setUploadTestData] = useState(false);
   const [testDataText, setTestDataText] = useState("");
-  const [batchTestCases, setBatchTestCases] = useState<{ id: string; title: string; playwright_script: string; is_frozen: boolean }[]>([]);
+  const [batchTestCases, setBatchTestCases] = useState<{ id: string; title: string; playwright_script: string; is_frozen: boolean; is_approved: boolean }[]>([]);
   const [currentBatchIndex, setCurrentBatchIndex] = useState<number | null>(null);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
   const [testCycleId, setTestCycleId] = useState<string | null>(null);
@@ -262,6 +264,7 @@ function PlaywrightWorkspaceContent() {
               setTestCaseId(firstCase.id);
               setTestCaseTitle(`Batch Case: ${firstCase.title}`);
               setIsFrozen(firstCase.is_frozen);
+              setIsApproved(firstCase.is_approved);
             }
           } catch (err) {
             console.error("Error loading batch workspace data:", err);
@@ -304,6 +307,7 @@ function PlaywrightWorkspaceContent() {
             if (data.is_frozen !== undefined) {
               setIsFrozen(data.is_frozen);
             }
+            setIsApproved(data.is_approved === true);
             if (data.scenario) {
               setScenario(data.scenario);
             }
@@ -364,7 +368,10 @@ function PlaywrightWorkspaceContent() {
         })
       });
       if (!response.ok) {
-        throw new Error("Failed to save script back to repository");
+        const data = await response.json().catch(() => ({}));
+        throw new Error(
+          typeof data.detail === 'string' ? data.detail : 'Failed to save script back to repository'
+        );
       }
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 2000);
@@ -375,8 +382,21 @@ function PlaywrightWorkspaceContent() {
     }
   };
 
+  const unapprovedInBatch = batchTestCases.filter((tc) => !tc.is_approved);
+  const blockedReason =
+    unapprovedInBatch.length > 0
+      ? `Not approved yet: ${unapprovedInBatch.map((tc) => tc.title).join(', ')}. Approve them in the platform, then reload this page.`
+      : batchTestCases.length === 0 && testCaseId && !isApproved
+        ? 'This test case is not approved yet. Approve it in the platform, then reload this page.'
+        : null;
+
   const runBatchSequentially = async () => {
     if (batchTestCases.length === 0) return;
+    // One unapproved case stops the whole batch, as in the platform.
+    if (unapprovedInBatch.length > 0) {
+      setError(blockedReason);
+      return;
+    }
     setIsBatchRunning(true);
     setCurrentBatchIndex(0);
     setError(null);
@@ -393,6 +413,7 @@ function PlaywrightWorkspaceContent() {
       setTestCaseId(activeTc.id);
       setTestCaseTitle(`Batch Case [${i + 1}/${batchTestCases.length}]: ${activeTc.title}`);
       setIsFrozen(activeTc.is_frozen);
+      setIsApproved(activeTc.is_approved);
 
       // Execute this test case using our existing /api/execute flow
       await new Promise<void>(async (resolve) => {
@@ -414,6 +435,7 @@ function PlaywrightWorkspaceContent() {
           if (!response.ok) {
             const data = await response.json();
             console.error('Execution failed start:', data.error);
+            setError(`${activeTc.title || 'Test case'} was not run: ${data.error}`);
             resolve();
             return;
           }
@@ -572,7 +594,7 @@ function PlaywrightWorkspaceContent() {
             {testCaseId && (
               <Button
                 onClick={handleSave}
-                disabled={isSaving || isLoading}
+                disabled={isSaving || isLoading || isFrozen}
                 variant="outline"
                 className="border-border text-foreground hover:bg-muted"
               >
@@ -599,7 +621,8 @@ function PlaywrightWorkspaceContent() {
               </div>
               <Button
                 onClick={runBatchSequentially}
-                disabled={isBatchRunning}
+                disabled={isBatchRunning || blockedReason !== null}
+                title={blockedReason ?? undefined}
                 className="bg-green-600 hover:bg-green-700 text-white font-semibold cursor-pointer px-6 py-2 rounded-lg"
               >
                 {isBatchRunning ? 'Running Batch Sequential Queue...' : 'Run Selected Batch'}
@@ -628,6 +651,7 @@ function PlaywrightWorkspaceContent() {
                         setTestCaseId(tc.id);
                         setTestCaseTitle(`Batch Case [${idx+1}/${batchTestCases.length}]: ${tc.title}`);
                         setIsFrozen(tc.is_frozen);
+                        setIsApproved(tc.is_approved);
                       }
                     }}
                   >
@@ -638,7 +662,8 @@ function PlaywrightWorkspaceContent() {
                     <div>
                       {isActive && <span className="text-xs bg-blue-500/20 text-blue-400 font-semibold px-2.5 py-0.5 rounded-full animate-pulse border border-blue-500/30">Running</span>}
                       {isCompleted && <span className="text-xs bg-green-500/20 text-green-400 font-semibold px-2.5 py-0.5 rounded-full border border-green-500/30">Passed</span>}
-                      {isPending && <span className="text-xs bg-muted text-muted-foreground font-semibold px-2.5 py-0.5 rounded-full border border-border">Pending</span>}
+                      {isPending && !tc.is_approved && <span className="text-xs bg-amber-500/10 text-amber-500 font-semibold px-2.5 py-0.5 rounded-full border border-amber-500/30">Needs approval</span>}
+                      {isPending && tc.is_approved && <span className="text-xs bg-muted text-muted-foreground font-semibold px-2.5 py-0.5 rounded-full border border-border">Pending</span>}
                     </div>
                   </div>
                 );
@@ -655,6 +680,7 @@ function PlaywrightWorkspaceContent() {
                 <span className="flex items-center gap-2">
                   <Code2 className="w-5 h-5" />
                   Monaco Editor
+                  {testCaseId && !isApproved && <span className="text-xs bg-amber-500/10 border border-amber-500/30 text-amber-500 px-2 py-0.5 rounded font-normal">Needs approval</span>}
                 </span>
                 {isFrozen && <span className="text-xs bg-red-500/10 border border-red-500/30 text-red-400 px-2 py-0.5 rounded flex items-center gap-1 font-normal">🔒 Locked</span>}
                 {!isFrozen && testCaseId && (
@@ -691,7 +717,7 @@ function PlaywrightWorkspaceContent() {
                     lineNumbers: 'on',
                     automaticLayout: true,
                     tabSize: 2,
-                    readOnly: false
+                    readOnly: isFrozen
                   }}
                 />
               </div>
@@ -739,13 +765,18 @@ function PlaywrightWorkspaceContent() {
               <div className="flex gap-2 mt-4">
                 <Button
                   onClick={handleExecute}
-                  disabled={isLoading || isBatchRunning || !script.trim()}
+                  disabled={isLoading || isBatchRunning || !script.trim() || blockedReason !== null}
+                  title={blockedReason ?? undefined}
                   className="w-full bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
                 >
                   <Play className="w-4 h-4 mr-2" />
                   {isLoading || isBatchRunning ? 'Running...' : batchTestCases.length > 0 ? 'Run Selected Batch' : 'Execute Script'}
                 </Button>
               </div>
+
+              {blockedReason && blockedReason !== error && (
+                <p className="mt-3 text-sm text-amber-500">{blockedReason}</p>
+              )}
 
               {saveSuccess && (
                 <div className="mt-4 p-2 bg-green-500/10 border border-green-500/30 rounded text-green-400 text-sm text-center">

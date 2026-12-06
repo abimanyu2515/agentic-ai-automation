@@ -1,9 +1,16 @@
 // Bugs view: bug report drafts from the Bug Reporting Agent, reviewed and
 // edited here, then submitted to Jira.
-import { API } from './api.js?v=35';
-import { escapeHTML, showToast } from './components.js?v=13';
+import { API } from './api.js?v=37';
+import { aiLabel, escapeHTML, showToast } from './components.js?v=15';
 
 const esc = (value) => escapeHTML(value === null || value === undefined ? '' : String(value));
+
+// Spec 0017: who wrote the draft. The rule fallback is not AI.
+function draftOrigin(r) {
+  const draft = r.ai_provenance?.draft;
+  if (draft) return aiLabel(draft, { label: 'AI draft' });
+  return `<span class="badge badge-pending" title="Written from the run's failure data, not by AI">Written from rules</span>`;
+}
 
 const STATUS_LABELS = {
   draft: 'Draft',
@@ -115,7 +122,7 @@ export class BugReportsView {
     const rows = this.reports.map(r => `
       <tr class="bug-row${r.id === this.selectedId ? ' selected' : ''}" data-id="${esc(r.id)}" tabindex="0">
         <td><div class="bug-title">${esc(r.title)}</div>
-          <div class="bug-meta">${esc(r.failure_category || 'Manual report')} · ${esc(r.occurrences.length)} occurrence(s)</div></td>
+          <div class="bug-meta">${esc(r.failure_category || 'Manual report')} · ${esc(r.occurrences.length)} occurrence(s) ${draftOrigin(r)}</div></td>
         <td>${bugStatusBadge(r.status)}</td>
         <td><span class="badge badge-${r.severity === 'critical' || r.severity === 'major' ? 'high' : r.severity === 'minor' ? 'medium' : 'low'}">${esc(r.severity)}</span></td>
         <td>${jiraKey(r) && r.jira_url ? `<a href="${esc(r.jira_url)}" target="_blank" rel="noopener">${esc(jiraKey(r))}</a>` : '-'}</td>
@@ -138,7 +145,7 @@ export class BugReportsView {
     const env = Object.entries(r.environment || {}).map(([k, v]) => `<div><strong>${esc(k)}:</strong> ${esc(v)}</div>`).join('');
     return `
       <div class="bug-detail-header">
-        <div>${bugStatusBadge(r.status)}
+        <div>${bugStatusBadge(r.status)} ${draftOrigin(r)}
           ${key ? ` <a href="${esc(r.jira_url || '#')}" target="_blank" rel="noopener">${esc(key)}</a>` : ''}</div>
         <button type="button" class="modal-close" data-action="close" aria-label="Close bug report">✕</button>
       </div>

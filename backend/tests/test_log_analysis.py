@@ -624,7 +624,8 @@ def test_batch_run_triages_failed_items_before_saving(monkeypatch):
     project_id = uuid4()
     project = SimpleNamespace(id=project_id, target_url="https://shop.example.com/", framework="playwright")
     cases = [
-        SimpleNamespace(id=uuid4(), title=title, playwright_script="script", scenario_id=uuid4(), status=None)
+        SimpleNamespace(id=uuid4(), title=title, playwright_script="script", scenario_id=uuid4(), status=None,
+                        evaluation_status="approved")
         for title in ("Checkout", "Login", "Search")
     ]
     saved = []
@@ -635,6 +636,9 @@ def test_batch_run_triages_failed_items_before_saving(monkeypatch):
 
         def get_test_cases_for_project(self, project_id):
             return cases
+
+        def get_test_case(self, test_case_id):
+            return next((item for item in cases if item.id == test_case_id), None)
 
         def update_test_case(self, test_case):
             pass
@@ -794,3 +798,26 @@ def test_postgres_repository_round_trips_log_analysis_fields(sqlite_execution_re
     repo.save_execution_result(project_id, updated)
     reloaded = repo.get_execution_result(project_id, result.id)
     assert (reloaded.failure_category, reloaded.flaky_score, reloaded.evidence) == (FLAKY_ISSUE, 0.75, [])
+
+
+# ---------------------------------------------------------------- AI transparency (spec 0017)
+
+
+class _NotingLLM(RecordingLLM):
+    def structured_generate(self, *, user, response_model, **kwargs):
+        from backend.services.ai_provenance import note_llm_call
+
+        note_llm_call("analysis", "gpt-4o")
+        return super().structured_generate(user=user, response_model=response_model, **kwargs)
+
+
+# covers: AC-2, AC-3 (spec 0017)
+def test_only_an_llm_analysis_is_labelled(artifacts):
+    trace = _write_run(artifacts)
+    labelled = _service(_NotingLLM(_response()), artifacts).analyze(uuid4(), _failed_result(trace), _test_case())
+    assert labelled.ai_provenance["analysis"].model == "gpt-4o"
+    assert labelled.ai_provenance["analysis"].prompts  # the analysis prompt file was recorded
+
+    failed = _NotingLLM(error=RuntimeError("down"))
+    fallback = _service(failed, artifacts).analyze(uuid4(), _failed_result(trace), _test_case())
+    assert fallback.ai_provenance == {}

@@ -77,6 +77,7 @@ from backend.agents.test_data_agent import names_page_control
 from backend.models.state import WorkflowState
 from backend.models.test_case import TestCase
 from backend.services.agent_activity import record_activity, script_size
+from backend.services.ai_provenance import collect_provenance, note_prompt, stamp
 from backend.services.llm_context import run_in_context
 from backend.services.llm import LLMService
 from backend.utils.prompts import load_prompt
@@ -547,7 +548,9 @@ class PlaywrightAgent(BaseAgent):
             # Script repair (spec 0011, AC-29): edit the failing script in place.
             for test_case in approved:
                 started = time.perf_counter()
-                test_case.playwright_script = self._repair_script(test_case, framework, target_url, state)
+                with collect_provenance() as provenance:
+                    test_case.playwright_script = self._repair_script(test_case, framework, target_url, state)
+                stamp(test_case, "script", provenance.result())
                 self.report(
                     state,
                     f'"{test_case.title}": edited the failing script · '
@@ -589,9 +592,11 @@ class PlaywrightAgent(BaseAgent):
 
             if approved[0].test_data_sets:
                 test_case = approved[0]
-                test_case.playwright_script = self._generate_multi_dataset_script(
-                    test_case, framework, target_url, state
-                )
+                with collect_provenance() as provenance:
+                    test_case.playwright_script = self._generate_multi_dataset_script(
+                        test_case, framework, target_url, state
+                    )
+                stamp(test_case, "script", provenance.result())
                 self.report(
                     state,
                     "Generated "
@@ -601,12 +606,14 @@ class PlaywrightAgent(BaseAgent):
                 return state
 
             template_case, markers = self._test_data_template_case(approved[0])
-            template_script = self._generate_template(
-                template_case, markers, framework, target_url, state,
-                _describe_data_fields(
-                    markers, [test_case.test_data for test_case in approved]
-                ),
-            )
+            with collect_provenance() as provenance:
+                template_script = self._generate_template(
+                    template_case, markers, framework, target_url, state,
+                    _describe_data_fields(
+                        markers, [test_case.test_data for test_case in approved]
+                    ),
+                )
+            template_provenance = provenance.result()
             for test_case in approved:
                 scenario = (
                     self.repo.get_scenario(test_case.scenario_id)
@@ -640,6 +647,7 @@ class PlaywrightAgent(BaseAgent):
                     template_script,
                     replacements,
                 )
+                stamp(test_case, "script", template_provenance)
 
             state.add_log(
                 f"{self.name} finished: generated one reusable Playwright "
@@ -655,32 +663,36 @@ class PlaywrightAgent(BaseAgent):
             + (" · repairing the previous script" if state.repair_feedback else ""),
         )
 
-        def generate_script(test_case: TestCase) -> str:
+        def generate_script(test_case: TestCase):
             started = time.perf_counter()
-            script = self._generate_script(
-                test_case,
-                framework,
-                target_url,
-                dom_context=state.dom_context,
-                repair_feedback=state.repair_feedback,
-                feature_context=self._feature_context(state.requirement, test_case),
-            )
+            with collect_provenance() as provenance:
+                script = self._generate_script(
+                    test_case,
+                    framework,
+                    target_url,
+                    dom_context=state.dom_context,
+                    repair_feedback=state.repair_feedback,
+                    feature_context=self._feature_context(state.requirement, test_case),
+                )
             self.report(
                 state,
                 f'"{test_case.title}": {script_size(script)} · LLM {time.perf_counter() - started:.1f} s',
                 ai=True,
             )
-            return script
+            return script, provenance.result()
 
         if self.max_workers == 1 or len(approved) == 1:
-            scripts = map(generate_script, approved)
-            for test_case, script in zip(approved, scripts):
+            results = map(generate_script, approved)
+            for test_case, (script, provenance) in zip(approved, results):
                 test_case.playwright_script = script
+                stamp(test_case, "script", provenance)
         else:
             with ThreadPoolExecutor(max_workers=min(self.max_workers, len(approved))) as executor:
                 # run_in_context keeps token usage attribution (project, run) in worker threads.
-                for test_case, script in zip(approved, executor.map(run_in_context(generate_script), approved)):
+                results = executor.map(run_in_context(generate_script), approved)
+                for test_case, (script, provenance) in zip(approved, results):
                     test_case.playwright_script = script
+                    stamp(test_case, "script", provenance)
 
         state.add_log(f"{self.name} finished: generated {len(approved)} {framework.capitalize()} script(s)")
         return state
@@ -759,6 +771,7 @@ class PlaywrightAgent(BaseAgent):
             f"\n\nREPAIR FEEDBACK:\n{state.repair_feedback or 'None'}\n"
             f"\nFAILING SCRIPT:\n{source}\n"
         )
+        note_prompt("playwright_agent/system", _SYSTEM_PROMPT)
         code = _strip_code_fences(self.llm_service.generate(system=_SYSTEM_PROMPT, user=prompt, timeout=180))
         # The script already has its own BASE_URL line; only a dropped one is added back.
         code = _normalize_playwright_code(code, "" if "const BASE_URL" in code else target_url or "")
@@ -1470,6 +1483,7 @@ class PlaywrightAgent(BaseAgent):
                 + "\nReturn a complete corrected script. Do not repeat the failed approach."
             )
 
+        note_prompt("playwright_agent/system", system_prompt)
         raw_output = self.llm_service.generate(
             system=system_prompt,
             user=prompt,

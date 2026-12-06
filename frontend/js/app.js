@@ -1,15 +1,15 @@
-import { API } from './api.js?v=35';
-import { ChatPanel } from './chat.js?v=16';
+import { API } from './api.js?v=37';
+import { ChatPanel } from './chat.js?v=18';
 import { OpenRows, ROW_VIEWS } from './chat-context.js?v=1';
-import { ObjectRepositoryView } from './object-repository.js?v=17';
-import { TokenUtilizationView } from './token-utilization.js?v=11';
-import { Components, escapeHTML, showToast } from './components.js?v=13';
+import { ObjectRepositoryView } from './object-repository.js?v=19';
+import { TokenUtilizationView } from './token-utilization.js?v=13';
+import { Components, aiLabel, escapeHTML, showToast } from './components.js?v=15';
 import { initSidebarToggle } from './sidebar-toggle.js?v=1';
-import { BugReportsView } from './bug-reports.js?v=9';
-import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=10';
-import { AgentActivityPanel } from './agent-activity.js?v=5';
-import { VisualScansPanel, renderVisualSection } from './visual.js?v=4';
-import { HealingRunsPanel, bindLiveHealingCard, healingProgressText, liveHealingCardHtml, savedHealingCardHtml } from './healing-runs.js?v=2';
+import { BugReportsView } from './bug-reports.js?v=11';
+import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=12';
+import { AgentActivityPanel } from './agent-activity.js?v=7';
+import { VisualScansPanel, renderVisualSection } from './visual.js?v=6';
+import { HealingRunsPanel, bindLiveHealingCard, healingProgressText, liveHealingCardHtml, savedHealingCardHtml } from './healing-runs.js?v=4';
 
 // Log analyser scores (0 to 1) shown as a percentage, or N/A when absent.
 function formatTriagePercent(value) {
@@ -18,7 +18,7 @@ function formatTriagePercent(value) {
 
 // Permissions behind buttons that tables render after login (spec 0009, AC-10).
 const PERMISSION_GATED_ACTIONS = [
-  'Scenarios.create', 'Scenarios.edit', 'Scenarios.delete',
+  'Scenarios.create', 'Scenarios.edit', 'Scenarios.delete', 'Scenarios.approve', 'TestCases.approve',
   'TestCases.create', 'Playwright.create', 'Executions.create', 'Requirements.create',
 ];
 
@@ -122,10 +122,7 @@ class App {
     const testDataAgentButton = document.getElementById('btn-run-testdata-agent');
     if (testDataAgentButton) {
       testDataAgentButton.addEventListener('click', () => {
-        this.runTestDataAgent(
-          document.getElementById('testdata-agent-run-status'),
-          false
-        );
+        this.runTestDataAgent(document.getElementById('testdata-agent-run-status'));
       });
     }
 
@@ -2180,23 +2177,11 @@ class App {
     const bulkReject = document.getElementById('btn-bulk-reject');
     if (bulkApprove && bulkReject) {
       bulkApprove.onclick = async () => {
-        const ids = this.getSelectedScenarios();
-        if (ids.length === 0) return alert("Select at least one scenario");
-        for (const id of ids) {
-          await API.updateScenario(this.currentProject.id, id, { approved: true });
-        }
-        this.addLog(`Bulk approved ${ids.length} scenarios`);
-        await this.refreshProjectData();
+        await this.decideSelected('scenario', this.getSelectedScenarios(), true);
         this.renderScenarios();
       };
       bulkReject.onclick = async () => {
-        const ids = this.getSelectedScenarios();
-        if (ids.length === 0) return alert("Select at least one scenario");
-        for (const id of ids) {
-          await API.updateScenario(this.currentProject.id, id, { approved: false, rejected: true });
-        }
-        this.addLog(`Bulk rejected ${ids.length} scenarios`);
-        await this.refreshProjectData();
+        await this.decideSelected('scenario', this.getSelectedScenarios(), false);
         this.renderScenarios();
       };
     }
@@ -2395,18 +2380,22 @@ class App {
     
     const genBtn = document.getElementById('btn-generate-testcases');
     const warningLabel = document.getElementById('tc-generation-warning');
-    // The backend skips scenarios that already have an approved test case.
-    const scenariosWithApprovedCase = new Set(
-      this.testCases.filter(tc => tc.evaluation_status === 'approved').map(tc => tc.scenario_id)
+    // The backend skips scenarios whose test case it keeps: an approved one, or one
+    // sent back to review that has a script (spec 0015, AC-9).
+    const scenariosWithKeptCase = new Set(
+      this.testCases
+        .filter(tc => tc.evaluation_status === 'approved'
+          || (tc.evaluation_status === 'needs_review' && tc.playwright_script))
+        .map(tc => tc.scenario_id)
     );
 
     if (approvedScenarios.length === 0) {
       genBtn.disabled = true;
       genBtn.innerText = "Generate Test Cases (Approve at least one Scenario)";
       warningLabel.style.display = 'none';
-    } else if (approvedScenarios.every(s => scenariosWithApprovedCase.has(s.id))) {
+    } else if (approvedScenarios.every(s => scenariosWithKeptCase.has(s.id))) {
       genBtn.disabled = true;
-      genBtn.innerText = "All Scenarios Have Approved Test Cases";
+      genBtn.innerText = "All Scenarios Have Test Cases to Keep";
       warningLabel.style.display = 'none';
     } else {
       genBtn.disabled = false;
@@ -2460,7 +2449,7 @@ class App {
           this.addLog("Test case approved");
           await this.refreshProjectData();
         } catch (err) {
-          alert(`Failed to approve: ${err.message}`);
+          if (!err.shown) alert(`Failed to approve: ${err.message}`);
         }
       },
       onReject: async (id) => {
@@ -2469,18 +2458,10 @@ class App {
           this.addLog("Test case rejected");
           await this.refreshProjectData();
         } catch (err) {
-          alert(`Failed to reject: ${err.message}`);
+          if (!err.shown) alert(`Failed to reject: ${err.message}`);
         }
       },
-      onSave: async (id, data) => {
-        try {
-          await API.updateTestCase(this.currentProject.id, id, data);
-          this.addLog("Test case updated");
-          await this.refreshProjectData();
-        } catch (err) {
-          alert(`Failed to save: ${err.message}`);
-        }
-      },
+      onSave: (id, data) => this.saveTestCaseEdit(id, data),
       onDelete: async (id) => {
         if (!confirm("Are you sure you want to delete this test case?")) return;
         try {
@@ -2526,22 +2507,10 @@ class App {
     const bulkTcReject = document.getElementById('btn-bulk-tc-reject');
     if (bulkTcApprove && bulkTcReject) {
       bulkTcApprove.onclick = async () => {
-        const ids = this.getSelectedTestCases();
-        if (ids.length === 0) return alert("Select at least one test case");
-        for (const id of ids) {
-          await API.updateTestCase(this.currentProject.id, id, { evaluation_status: 'approved' });
-        }
-        this.addLog(`Bulk approved ${ids.length} test cases`);
-        await this.refreshProjectData();
+        await this.decideSelected('test case', this.getSelectedTestCases(), true);
       };
       bulkTcReject.onclick = async () => {
-        const ids = this.getSelectedTestCases();
-        if (ids.length === 0) return alert("Select at least one test case");
-        for (const id of ids) {
-          await API.updateTestCase(this.currentProject.id, id, { evaluation_status: 'rejected' });
-        }
-        this.addLog(`Bulk rejected ${ids.length} test cases`);
-        await this.refreshProjectData();
+        await this.decideSelected('test case', this.getSelectedTestCases(), false);
       };
     }
 
@@ -2637,6 +2606,7 @@ class App {
           runBatchBtn.onclick = async () => {
             const ids = this.getSelectedTestCases();
             if (ids.length === 0) return alert("Please select at least one test case to execute.");
+            if (this.refuseUnapproved(ids)) return;
 
             const wsUrl = this.settings?.playwright?.workspace_url || 'http://localhost:3000';
             const workspace = window.open('about:blank', '_blank');
@@ -2695,6 +2665,7 @@ class App {
           runBackendBatchBtn.onclick = async () => {
             const ids = this.getSelectedTestCases();
             if (ids.length === 0) return alert("Please select at least one test case to execute.");
+            if (this.refuseUnapproved(ids)) return;
 
             this.setBatchButtonsBusy(true);
             try {
@@ -2725,6 +2696,54 @@ class App {
         bulkScriptContainer.style.display = 'none';
       }
     }
+  }
+
+  // Every bulk approve and reject button. Stops at the first refusal and says how far it got.
+  async decideSelected(kind, ids, approve) {
+    if (ids.length === 0) return alert(`Select at least one ${kind}`);
+    const projectId = this.currentProject.id;
+    const decision = approve ? 'approved' : 'rejected';
+    let done = 0;
+    try {
+      for (const id of ids) {
+        if (kind === 'scenario') {
+          await API.updateScenario(projectId, id, approve ? { approved: true } : { approved: false, rejected: true });
+        } else {
+          await API.updateTestCase(projectId, id, { evaluation_status: decision });
+        }
+        done += 1;
+      }
+    } catch (err) {
+      if (!err.shown) alert(`${done} of ${ids.length} ${kind}s ${decision}, then it failed: ${err.message}`);
+    }
+    if (done) this.addLog(`Bulk ${decision} ${done} ${kind}s`);
+    await this.refreshProjectData();
+  }
+
+  // Both test case tables save through this.
+  async saveTestCaseEdit(id, data) {
+    const wasApproved = this.testCases.find(tc => tc.id === id)?.evaluation_status === 'approved';
+    try {
+      const saved = await API.updateTestCase(this.currentProject.id, id, data);
+      this.addLog("Test case updated");
+      if (wasApproved && saved.evaluation_status === 'needs_review') {
+        showToast('Saved. The test case changed, so it needs a new approval before it can run.', 'info');
+      }
+      await this.refreshProjectData();
+    } catch (err) {
+      if (!err.shown) alert(`Failed to save: ${err.message}`);
+    }
+  }
+
+  // Spec 0015, AC-2: name the unapproved cases before any script is generated. The backend refuses them too.
+  refuseUnapproved(ids) {
+    const titles = this.testCases
+      .filter(tc => ids.includes(tc.id) && tc.evaluation_status !== 'approved')
+      .map(tc => `- ${tc.title}`);
+    if (titles.length === 0) return false;
+    const listed = titles.slice(0, 10).concat(titles.length > 10 ? [`and ${titles.length - 10} more`] : []);
+    alert(`These test cases must be approved before they can run:\n${listed.join('\n')}`);
+    return true;
   }
 
   getSelectedTestCases() {
@@ -2820,7 +2839,7 @@ class App {
     }
   }
 
-  async runTestDataAgent(status, runTests = false, testCaseId = null) {
+  async runTestDataAgent(status) {
     if (this.testDataAgentRunning) return;
     if (!this.currentProject || !this.selectedRequirementId) {
       alert('Select a project and requirement before running TestDataAgent.');
@@ -2830,38 +2849,8 @@ class App {
     const projectId = this.currentProject.id;
     const projectName = this.currentProject.name;
     const requirementId = this.selectedRequirementId;
-    const selectedTestCase = testCaseId
-      ? this.testCases.find(testCase => testCase.id === testCaseId)
-      : null;
-    if (testCaseId && !selectedTestCase) {
-      alert('The selected test case is no longer available. Refresh the test cases and try again.');
-      return;
-    }
-    const testCycleId = this.currentTestCycle ? this.currentTestCycle.id : '';
-    const wsUrl = this.settings?.playwright?.workspace_url || 'http://localhost:3000';
-    const workspace = runTests ? window.open('about:blank', '_blank') : null;
-    if (runTests && !workspace) {
-      alert('The Playwright workspace popup was blocked. Allow popups and try again.');
-      return;
-    }
-    if (workspace) {
-      workspace.document.title = 'Preparing Playwright workspace';
-      workspace.document.body.textContent = 'Checking Playwright workspace availability...';
-      try {
-        await this.ensurePlaywrightWorkspaceAvailable(wsUrl);
-      } catch (err) {
-        if (!workspace.closed) workspace.document.body.textContent = err.message;
-        alert(err.message);
-        return;
-      }
-      workspace.document.body.textContent = testCaseId
-        ? `Generating 20 unique test datasets for "${selectedTestCase.title}"...`
-        : 'Generating 20 requirement-based test-data records, test cases, and Playwright scripts...';
-    }
     const testDataAgentButton = document.getElementById('btn-run-testdata-agent');
-    const generatingLabel = runTests
-      ? 'Generating Test Data, Cases & Scripts...'
-      : 'Generating Test Data & Cases...';
+    const generatingLabel = 'Generating Test Data & Cases...';
     let outputRendered = false;
     let projectDataRefreshed = false;
     this.testDataAgentRunning = true;
@@ -2879,32 +2868,20 @@ class App {
     if (status) {
       status.style.display = 'block';
       status.innerHTML = Components.Spinner(
-        runTests
-          ? testCaseId
-            ? `TestDataAgent is generating validation-specific data for "${selectedTestCase.title}"...`
-            : 'TestDataAgent is creating 20 data-driven tests. The generated records will appear here before Playwright script generation finishes.'
-          : 'TestDataAgent is generating and saving 20 test-data rows and approved test cases...'
+        'TestDataAgent is generating and saving 20 test-data rows and their test cases...'
       );
     }
 
     const activity = this.activityPanel('testdatagent').start(projectId, requirementId);
     let dataGenerated = false;
     try {
-      const dataResult = testCaseId
-        ? await API.generateTestDataForTestCase(projectId, requirementId, testCaseId, activity.id)
-        : await API.generateTestDataCases(projectId, requirementId, activity.id);
+      const dataResult = await API.generateTestDataCases(projectId, requirementId, activity.id);
       dataGenerated = true;
-      const generatedCaseIds = dataResult.test_case_ids || [];
-      const testCaseIds = generatedCaseIds;
-      const expectedCaseCount = testCaseId ? 1 : 20;
-      if (
-        testCaseIds.length !== expectedCaseCount
-        || (testCaseId && testCaseIds[0] !== testCaseId)
-      ) {
-        throw new Error(
-          `Expected ${expectedCaseCount} test case${expectedCaseCount === 1 ? '' : 's'} for this run, received ${testCaseIds.length}.`
-        );
+      const testCaseIds = dataResult.test_case_ids || [];
+      if (testCaseIds.length !== 20) {
+        throw new Error(`Expected 20 test cases for this run, received ${testCaseIds.length}.`);
       }
+      const waiting = (dataResult.needs_review_ids || []).length;
 
       const dataset = dataResult.test_data_report?.sample_dataset || {};
       const rows = Array.isArray(dataset.rows) ? dataset.rows : [];
@@ -2937,17 +2914,16 @@ class App {
       if (status) {
         status.innerHTML = `
           <div style="padding: 16px; border: 1px solid var(--border-color); border-radius: var(--border-radius-md); background: var(--bg-secondary);">
-            <strong data-generation-status style="color: var(--color-success);">${testCaseId
-              ? `Generated 20 unique datasets for "${escapeHTML(selectedTestCase.title)}" targeting: ${escapeHTML(dataResult.test_data_report?.context_understood?.targeted_validation_rule || rows[0]?.targeted_validation_rule || 'the test case validation')}.`
-              : runTests
-                ? 'Generated and saved 20 test-data rows and approved test cases. Generating the Playwright script...'
-                : 'Generated and saved 20 test-data rows and approved test cases.'}</strong>
+            <strong data-generation-status style="color: var(--color-success);">${waiting
+              ? `20 test cases saved, ${waiting} waiting for review.`
+              : '20 test cases saved.'}</strong>
             <span style="margin-left: 8px; color: var(--text-secondary);">
               Positive: ${Number(coverage.positive_cases) || 0},
               negative: ${Number(coverage.negative_cases) || 0},
               boundary: ${Number(coverage.boundary_cases) || 0}
             </span>
             ${assumptions.length ? `<p style="margin: 8px 0 0; color: var(--text-secondary);">${escapeHTML(assumptions.join(' '))}</p>` : ''}
+            ${waiting ? `<p style="margin: 8px 0 0;">They run only after a person approves them. <a href="#/testcases">Review them in Test Cases</a></p>` : ''}
             <a href="${downloadUrl}" download="test-data-${requirementId}.csv" style="display: inline-block; margin-top: 8px;">Download generated CSV</a>
             ${recordsTable}
           </div>
@@ -2955,123 +2931,13 @@ class App {
         outputRendered = true;
       }
 
-      if (workspace && runTests && !workspace.closed) {
-        workspace.document.title = 'Test data generated - preparing tests';
-        workspace.document.body.innerHTML = `
-          <main style="font-family: system-ui, sans-serif; max-width: 1200px; margin: 32px auto; padding: 0 20px; color: #1f2937;">
-            <h1>Test data generated</h1>
-            <p data-generation-status>${testCaseId
-              ? `20 unique datasets for "${escapeHTML(selectedTestCase.title)}" are saved. Preparing the test execution...`
-              : '20 records and approved test cases are saved. Generating the reusable Playwright script before launching the tests...'}</p>
-            <p>Positive: ${Number(coverage.positive_cases) || 0},
-              negative: ${Number(coverage.negative_cases) || 0},
-              boundary: ${Number(coverage.boundary_cases) || 0}</p>
-            ${assumptions.length ? `<p>${escapeHTML(assumptions.join(' '))}</p>` : ''}
-            <a href="${downloadUrl}" download="test-data-${requirementId}.csv">Download generated CSV</a>
-            <div style="overflow: auto; max-height: 65vh; margin-top: 16px;">
-              <table style="border-collapse: collapse; width: 100%;">
-                <thead><tr>${columns.map(column => `<th style="position: sticky; top: 0; background: #f3f4f6; text-align: left; padding: 8px; border: 1px solid #d1d5db;">${escapeHTML(String(column))}</th>`).join('')}</tr></thead>
-                <tbody>${rows.map(row => `
-                  <tr>${columns.map(column => `<td style="padding: 8px; border: 1px solid #d1d5db;">${escapeHTML(String(row[column] ?? ''))}</td>`).join('')}</tr>
-                `).join('')}</tbody>
-              </table>
-            </div>
-          </main>
-        `;
-      }
-
-      if (runTests && testCaseId) {
-        if (dataResult.script_ready) {
-          if (status) {
-            const progress = status.querySelector('[data-generation-status]');
-            if (progress) {
-              progress.textContent = '20 datasets generated and saved. Reusing the matching Playwright script...';
-            }
-          }
-          if (workspace && !workspace.closed) {
-            workspace.document.title = 'Test data generated - preparing tests';
-            const progress = workspace.document.querySelector('[data-generation-status]');
-            if (progress) {
-              progress.textContent = '20 datasets generated and saved. Reusing the matching Playwright script...';
-            }
-          }
-        } else {
-          if (status) {
-            const progress = status.querySelector('[data-generation-status]');
-            if (progress) {
-              progress.textContent = '20 datasets generated and saved. Generating the Playwright script...';
-            }
-          }
-          if (workspace && !workspace.closed) {
-            workspace.document.title = 'Test data generated - creating test script';
-            const progress = workspace.document.querySelector('[data-generation-status]');
-            if (progress) {
-              progress.textContent = '20 datasets generated and saved. Generating the Playwright script...';
-            }
-          }
-          const scriptResult = await API.generateTestDataScriptForTestCase(
-            projectId,
-            requirementId,
-            testCaseId
-          );
-          if (scriptResult.test_case_ids?.[0] !== testCaseId) {
-            throw new Error('Script generation did not return the selected test case.');
-          }
-          if (workspace && !workspace.closed) {
-            const progress = workspace.document.querySelector('[data-generation-status]');
-            if (progress) {
-              progress.textContent = 'Playwright script generated. Opening the test execution workspace...';
-            }
-          }
-        }
-      }
-
       await this.refreshProjectData();
       projectDataRefreshed = true;
 
-      if (runTests && !testCaseId) {
-        const scriptResult = await API.generateTestDataTests(projectId, requirementId);
-        const scriptedCaseIds = scriptResult.test_case_ids || [];
-        if (
-          scriptedCaseIds.length !== 20
-          || scriptedCaseIds.some((id, index) => id !== generatedCaseIds[index])
-        ) {
-          throw new Error('Script generation did not return the same 20 saved test cases.');
-        }
-        if (status) {
-          const progress = status.querySelector('[data-generation-status]');
-          if (progress) {
-            progress.textContent = 'Generated and auto-approved 20 test cases and scripts; launching execution.';
-          }
-        }
-        if (workspace && !workspace.closed) {
-          const progress = workspace.document.querySelector('[data-generation-status]');
-          if (progress) {
-            progress.textContent = 'Playwright script generated. Opening the test execution workspace...';
-          }
-        }
-      }
-
-      this.addLog(testCaseId
-        ? `Generated unique test data and script for "${selectedTestCase.title}" in ${projectName}`
-        : `Generated 20 TestDataAgent cases${runTests ? ' and scripts' : ''} for ${projectName}`);
-      if (runTests) {
-        workspace.location.href = `${wsUrl}/?project_id=${projectId}&test_case_ids=${testCaseIds.join(',')}&test_cycle_id=${testCycleId}&auto_run=1`;
-      }
+      this.addLog(`Generated 20 TestDataAgent cases for ${projectName}`);
     } catch (err) {
-      if (workspace && !workspace.closed) {
-        const progress = workspace.document.querySelector('[data-generation-status]');
-        if (progress) {
-          progress.textContent = `Test-data or script generation failed: ${err.message}`;
-          progress.style.color = '#b91c1c';
-        } else {
-          workspace.document.body.textContent = `Test-data or script generation failed: ${err.message}`;
-        }
-      }
       if (status) {
-        const message = runTests
-          ? `Automatic test-data run failed: ${err.message}`
-          : `TestDataAgent failed: ${err.message}`;
+        const message = `TestDataAgent failed: ${err.message}`;
         if (outputRendered) {
           const errorMessage = document.createElement('div');
           errorMessage.style.color = 'var(--color-danger)';
@@ -3085,11 +2951,7 @@ class App {
       if (!projectDataRefreshed) {
         await this.refreshProjectData();
       }
-      alert(
-        runTests
-          ? `Automatic test-data run failed: ${err.message}`
-          : `TestDataAgent failed: ${err.message}`
-      );
+      alert(`TestDataAgent failed: ${err.message}`);
     } finally {
       void activity.finish(dataGenerated);
       this.testDataAgentRunning = false;
@@ -3207,24 +3069,12 @@ class App {
     const bulkReject = document.getElementById('btn-sc-approval-bulk-reject');
     if (bulkApprove) {
       bulkApprove.onclick = async () => {
-        const ids = this.getSelectedScenarios();
-        if (ids.length === 0) return alert("Select at least one scenario");
-        for (const id of ids) {
-          await API.updateScenario(this.currentProject.id, id, { approved: true });
-        }
-        this.addLog(`Bulk approved ${ids.length} scenarios`);
-        await this.refreshProjectData();
+        await this.decideSelected('scenario', this.getSelectedScenarios(), true);
       };
     }
     if (bulkReject) {
       bulkReject.onclick = async () => {
-        const ids = this.getSelectedScenarios();
-        if (ids.length === 0) return alert("Select at least one scenario");
-        for (const id of ids) {
-          await API.updateScenario(this.currentProject.id, id, { approved: false, rejected: true });
-        }
-        this.addLog(`Bulk rejected ${ids.length} scenarios`);
-        await this.refreshProjectData();
+        await this.decideSelected('scenario', this.getSelectedScenarios(), false);
       };
     }
 
@@ -3341,24 +3191,12 @@ class App {
     const bulkTCReject = document.getElementById('btn-tc-approval-bulk-reject');
     if (bulkTCApprove) {
       bulkTCApprove.onclick = async () => {
-        const ids = this.getSelectedTestCases();
-        if (ids.length === 0) return alert("Select at least one test case");
-        for (const id of ids) {
-          await API.updateTestCase(this.currentProject.id, id, { evaluation_status: 'approved' });
-        }
-        this.addLog(`Bulk approved ${ids.length} test cases`);
-        await this.refreshProjectData();
+        await this.decideSelected('test case', this.getSelectedTestCases(), true);
       };
     }
     if (bulkTCReject) {
       bulkTCReject.onclick = async () => {
-        const ids = this.getSelectedTestCases();
-        if (ids.length === 0) return alert("Select at least one test case");
-        for (const id of ids) {
-          await API.updateTestCase(this.currentProject.id, id, { evaluation_status: 'rejected' });
-        }
-        this.addLog(`Bulk rejected ${ids.length} test cases`);
-        await this.refreshProjectData();
+        await this.decideSelected('test case', this.getSelectedTestCases(), false);
       };
     }
 
@@ -3369,7 +3207,7 @@ class App {
           this.addLog("Test case approved");
           await this.refreshProjectData();
         } catch (err) {
-          alert(`Failed to approve: ${err.message}`);
+          if (!err.shown) alert(`Failed to approve: ${err.message}`);
         }
       },
       onReject: async (id) => {
@@ -3378,18 +3216,10 @@ class App {
           this.addLog("Test case rejected");
           await this.refreshProjectData();
         } catch (err) {
-          alert(`Failed to reject: ${err.message}`);
+          if (!err.shown) alert(`Failed to reject: ${err.message}`);
         }
       },
-      onSave: async (id, data) => {
-        try {
-          await API.updateTestCase(this.currentProject.id, id, data);
-          this.addLog("Test case updated");
-          await this.refreshProjectData();
-        } catch (err) {
-          alert(`Failed to save: ${err.message}`);
-        }
-      },
+      onSave: (id, data) => this.saveTestCaseEdit(id, data),
       onDelete: async (id) => {
         if (!confirm("Are you sure you want to delete this test case?")) return;
         try {
@@ -3980,6 +3810,7 @@ class App {
               <span class="badge ${ex.failure_category === 'Product Bug' ? 'badge-rejected' : 'badge-review'}" style="font-size: 0.85rem; padding: 4px 10px;">
                 ${escapeHTML(ex.failure_category)}
               </span>
+              ${aiLabel(ex.ai_provenance?.analysis, { label: 'AI suggestion' })}
             </div>
             <div style="font-size: 0.85rem; margin-bottom: 8px;"><strong>Suggest Retry:</strong> ${ex.suggest_retry ? 'Yes' : 'No'}</div>
             <div style="font-size: 0.85rem; margin-bottom: 8px;"><strong>Retest Candidate:</strong> ${ex.retest_pending_candidate ? 'Yes' : 'No'}</div>
@@ -5415,7 +5246,10 @@ class App {
 
     // Populate modal with triage data
     document.getElementById('triage-execution-id').textContent = executionId;
-    document.getElementById('triage-failure-category').textContent = execution.failure_category || 'N/A';
+    // Spec 0017: say when the category and root cause are an AI suggestion.
+    const analysis = execution.ai_provenance?.analysis;
+    document.getElementById('triage-failure-category').textContent = (execution.failure_category || 'N/A')
+      + (analysis ? ` (AI suggestion, ${analysis.model && analysis.model !== 'unrecorded' ? analysis.model : 'model not recorded'})` : '');
     document.getElementById('triage-root-cause').textContent = execution.root_cause_summary || 'N/A';
     document.getElementById('triage-trace-analysis').textContent = execution.trace_analysis || 'N/A';
     document.getElementById('triage-screenshot-findings').textContent = execution.screenshot_findings || 'N/A';

@@ -154,6 +154,7 @@ class ScenarioDB(Base):
     description = Column(Text, nullable=False)
     priority = Column(String(50), nullable=False, default="medium")
     confidence = Column(Float, nullable=False, default=0.0)
+    ai_provenance = Column(JSON, nullable=False, default=dict, server_default=text("'{}'"))  # spec 0017
     approved = Column(Boolean, nullable=False, default=False, index=True)
     rejected = Column(Boolean, nullable=False, default=False, index=True)
     path_type = Column(String(100), nullable=False, default="happy_path")
@@ -194,6 +195,7 @@ class TestCaseDB(Base):
     priority = Column(String(50), nullable=False, default="medium")
     status = Column(String(50), nullable=False, default="pending")
     confidence = Column(Float, nullable=False, default=0.0)
+    ai_provenance = Column(JSON, nullable=False, default=dict, server_default=text("'{}'"))  # spec 0017
     evaluation_status = Column(String(50), nullable=False, default="pending")
     evaluation_reason = Column(Text, nullable=True)
     playwright_script = Column(Text, nullable=True)
@@ -259,6 +261,7 @@ class ExecutionDB(Base):
     failing_step = Column(Text, nullable=True)
     evidence = Column(JSON, nullable=True)
     confidence = Column(Float, nullable=True)
+    ai_provenance = Column(JSON, nullable=False, default=dict, server_default=text("'{}'"))  # spec 0017
     flaky_score = Column(Float, nullable=True)
     frontend_error_detected = Column(Boolean, nullable=True)
     frontend_error_details = Column(Text, nullable=True)
@@ -628,6 +631,7 @@ class TestCaseScriptHealDB(Base):
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     decided_by = Column(UUID(as_uuid=True), nullable=True)
     decided_at = Column(DateTime(timezone=True), nullable=True)
+    ai_provenance = Column(JSON, nullable=False, default=dict, server_default=text("'{}'"))  # spec 0017
 
     __table_args__ = (
         Index("ix_test_case_script_heals_test_case_created", "test_case_id", "created_at"),

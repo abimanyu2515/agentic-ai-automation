@@ -45,6 +45,7 @@ from pydantic import BaseModel, Field
 from backend.agents.base import BaseAgent
 from backend.config.settings import get_settings
 from backend.models.state import WorkflowState
+from backend.services.llm_guardrails import mask_for_trace
 from backend.utils.prompts import load_prompt
 
 try:
@@ -92,8 +93,9 @@ class _GradeResponse(BaseModel):
 
 
 def _span_inputs(inputs: dict) -> dict:
-    """Keep the agent instance and the chunk bodies out of the span inputs."""
-    return {key: value for key, value in inputs.items() if key not in ("self", "items", "project")}
+    """Keep the agent instance and the chunk bodies out of the span inputs, and
+    mask personal data in the rest (spec 0016)."""
+    return mask_for_trace({key: value for key, value in inputs.items() if key not in ("self", "items", "project")})
 
 
 def _span(name: str, run_type: str):

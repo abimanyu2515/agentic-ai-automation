@@ -928,8 +928,8 @@ def test_batch_route_attributes_each_harvest_file_to_its_own_test_case(repo, ser
     import backend.services.playwright_runner as runner_module
     from backend.services.playwright_runner import PlaywrightRunResult
 
-    first = _test_case(repo, project, test_data={"user": "alice_first"})
-    second = _test_case(repo, project, test_data={"user": "bob_second"})
+    first = _test_case(repo, project, test_data={"user": "alice_first"}, evaluation_status=EvaluationStatus.APPROVED)
+    second = _test_case(repo, project, test_data={"user": "bob_second"}, evaluation_status=EvaluationStatus.APPROVED)
     pages = {str(first.id): "/first", str(second.id): "/second"}
 
     class HarvestingRunner:
