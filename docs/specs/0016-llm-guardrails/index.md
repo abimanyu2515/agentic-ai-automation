@@ -1,7 +1,7 @@
 # 0016. LLM guardrails: personal data stays on the server
 
 **Date**: 2026-12-05
-**Status**: Implemented
+**Status**: Accepted
 
 ## Summary
 
