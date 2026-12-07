@@ -236,3 +236,58 @@ def test_audit_entry_is_kept_on_an_older_sqlite_schema():
     assert entry.field_changes == {"name": "Alpha", "project_id": str(project_id)}
     db.close()
     engine.dispose()
+
+
+def _token_headers(member):
+    from backend.services.auth_service import create_access_token
+
+    token = create_access_token(data={"sub": member.email, "role": member.role})
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _team_lead_role(db):
+    """A custom role an admin made, with Users view. No seeded role has that
+    permission except Superadmin and Admin, who may open every project."""
+    from backend.database.db_models import PermissionDB, RoleDB, RolePermissionDB
+
+    role = db.query(RoleDB).filter(RoleDB.name == "Team Lead").first()
+    if role is None:
+        role = RoleDB(id=uuid4(), name="Team Lead")
+        db.add(role)
+        permission = db.query(PermissionDB).filter(
+            PermissionDB.module == "Users", PermissionDB.action == "view"
+        ).one()
+        db.add(RolePermissionDB(id=uuid4(), role_id=role.id, permission_id=permission.id))
+        db.commit()
+    return role
+
+
+def test_the_member_list_is_refused_to_a_user_outside_the_project(world):
+    client = TestClient(app)
+    _assign(client, world, world["user"]("Tester"), "Tester")
+    _team_lead_role(world["db"])
+    outsider = world["user"]("Team Lead")
+
+    response = client.get(f"/api/v1/projects/{world['project'].id}/users", headers=_token_headers(outsider))
+
+    assert response.status_code == 403, response.text
+
+
+def test_a_project_member_can_list_the_members(world):
+    client = TestClient(app)
+    tester = world["user"]("Tester")
+    _team_lead_role(world["db"])
+    lead = world["user"]("Team Lead")
+    _assign(client, world, tester, "Tester")
+    _assign(client, world, lead, "Team Lead")
+
+    response = client.get(f"/api/v1/projects/{world['project'].id}/users", headers=_token_headers(lead))
+
+    assert response.status_code == 200, response.text
+    assert {row["user_id"] for row in response.json()} == {str(tester.id), str(lead.id)}
+
+
+def test_the_member_list_of_a_missing_project_is_404(world):
+    response = TestClient(app).get(f"/api/v1/projects/{uuid4()}/users", headers=world["headers"])
+
+    assert response.status_code == 404, response.text

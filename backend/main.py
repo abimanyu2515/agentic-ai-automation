@@ -3900,11 +3900,15 @@ def assign_user_to_project(
 @app.get("/api/v1/projects/{project_id}/users")
 def list_project_users(
     project_id: UUID,
+    request: Request,
     user: UserDB = Depends(get_current_user),
     db: Session = Depends(get_db),
     authorized: bool = Depends(has_permission("Users", "view"))
 ):
-    mappings = db.query(ProjectUserDB).filter(ProjectUserDB.project_id == project_id).all()
+    require_project_access(
+        user, project_id, db, projects=project_service, request=request, module="Users", action="view",
+    )
+    mappings =db.query(ProjectUserDB).filter(ProjectUserDB.project_id == project_id).all()
     results = []
     for m in mappings:
         u = db.query(UserDB).filter(UserDB.id == m.user_id).first()

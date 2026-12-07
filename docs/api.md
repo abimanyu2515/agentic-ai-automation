@@ -43,6 +43,7 @@ A test case resolves to its project through scenario, requirement, project. A br
 | `POST /projects/{id}/executions/{eid}/sync-bug` | `Executions.edit` |
 | `POST /projects/{id}/releases`, `POST /releases/{rid}/cycles` | `Executions.create` |
 | `POST /projects/{id}/users` | `Users.edit` plus project access |
+| `GET /projects/{id}/users` | `Users.view` plus project access (`403` outside the project, `404` for an unknown project) |
 | Object repository `POST`, `PATCH`, `DELETE` | `ObjectRepository.*` plus project access |
 | `POST`, `DELETE /external-tools`, `POST /admin/reset-demo-data` | `Settings.edit` (global) |
 
