@@ -568,6 +568,18 @@ def test_an_unapproved_test_case_without_a_script_is_told_to_get_approval(world)
     assert world.executor.execution_service.runs == []
 
 
+@pytest.mark.parametrize("action_type", ["run_test_case", "run_batch"])
+def test_chat_treats_a_blank_script_as_no_script(world, action_type):
+    case = world.cases[0]
+    case.playwright_script = "  \n\t"
+    arguments = ({"test_case_id": str(case.id)} if action_type == "run_test_case"
+                 else {"test_case_ids": [str(case.id)]})
+
+    with pytest.raises(ActionInvalid, match="must have a script"):
+        world.executor.propose(world.project, action_type, arguments)
+    assert world.executor.execution_service.runs == []
+
+
 def test_a_run_card_whose_script_was_removed_does_not_start(world):
     case = world.cases[0]
     card = world.card("run_test_case", {"test_case_id": str(case.id)})

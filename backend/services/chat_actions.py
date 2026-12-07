@@ -29,7 +29,7 @@ from backend.models.common import Priority
 from backend.models.test_case import EvaluationStatus
 from backend.schemas.scenario_dto import ScenarioUpdate
 from backend.schemas.testcase_dto import TestCaseUpdate
-from backend.services.approval_service import ApprovalRequiredError, require_approved, reviewer_name_for_id
+from backend.services.approval_service import ApprovalRequiredError, has_script, require_approved, reviewer_name_for_id
 from backend.services.knowledge_indexer import queue_defect_keys, queue_knowledge_source, queue_test_case_removals
 
 from backend.models.chat import utc_now
@@ -722,7 +722,7 @@ class ChatActionExecutor:
         # Approval first: a script can only be generated for an approved case,
         # so "Generate one first" would send an unapproved case down a dead end.
         self._require_approved([case])
-        if not case.playwright_script:
+        if not has_script(case):
             raise ActionInvalid("the test case must have a script. Generate one first")
         return {"params": params.model_dump(mode="json"), "targets": [self._target("test_case", case)], "danger": "change"}
 
@@ -739,7 +739,7 @@ class ChatActionExecutor:
         cases = [self._test_case(project, case_id)[0] for case_id in params.test_case_ids]
         if len({case.id for case in cases}) != len(cases):
             raise ActionInvalid("test_case_ids must be unique")
-        if any(not case.playwright_script for case in cases):
+        if any(not has_script(case) for case in cases):
             raise ActionInvalid("every selected test case must have a script")
         self._require_approved(cases)
         return {
