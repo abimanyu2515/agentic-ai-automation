@@ -1,7 +1,7 @@
 # 0014. Script containment: what a generated test script may reach
 
 **Date**: 2026-12-04
-**Status**: Implemented
+**Status**: Accepted
 
 ## Summary
 

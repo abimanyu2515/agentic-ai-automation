@@ -76,7 +76,19 @@ The live observer (`#/execution/BATCH-<batch_id>`) shows no report button for th
 
 The approval is read again when a single run starts and before each case of a batch. A case whose approval was withdrawn meanwhile doesn't run. In a batch it ends as `skipped` with the reason.
 
-**Workspace runs**: `POST /api/v1/playwright/run-check` takes `{"project_id", "test_case_id", "script"}`. It returns `{"script": "..."}`, the stored script, and the workspace runs that one. It answers `404` when the test case is not in the project, the `409` above when it is not approved, and `409` when the script differs from the stored one. The workspace asks for every test case before it queues a run, and does not run the script when it gets no answer. A script with no test case attached runs as a draft.
+**A run needs a script**: after the approval check, `POST /projects/{id}/testcases/{tid}/execute` answers `409` for a test case with no script, and nothing is queued or saved. A script of only spaces or newlines counts as no script:
+
+```json
+{
+  "code": "SCRIPT_REQUIRED",
+  "detail": "'Login works' has no script to run. Generate one first",
+  "test_cases": [{"id": "uuid", "title": "Login works"}]
+}
+```
+
+A batch skips cases with no script and answers `400` `No runnable test cases selected` when none is left.
+
+**Workspace runs**: `POST /api/v1/playwright/run-check` takes `{"project_id", "test_case_id", "script"}`. It returns `{"script": "..."}`, the stored script, and the workspace runs that one. It answers `404` when the test case is not in the project, the `409` above when it is not approved, `409` `This test case has no script to run` when it has none, and `409` when the script differs from the stored one. The workspace asks for every test case before it queues a run, and does not run the script when it gets no answer. A script with no test case attached runs as a draft.
 
 **Machine routes** prove the caller with a shared secret in the `X-Webhook-Secret` header, compared in constant time:
 
@@ -1487,7 +1499,7 @@ Supported action types:
 | `generate_scenarios` | `requirement_id`, `count` 1–10 (default 3), `mode` `append` or `replace` | Scenarios / create | `change`; `delete` for `replace` when existing scenarios will be removed | `scenarios` |
 | `generate_test_cases` | `requirement_id` | TestCases / create | `change` | `testcases` |
 | `generate_script` | `test_case_id`, optional `framework` | Playwright / create | `change` | `playwright` |
-| `run_test_case` | `test_case_id` of an approved test case | Executions / create | `change` | `executions` |
+| `run_test_case` | `test_case_id` of an approved test case with a script | Executions / create | `change` | `executions` |
 | `run_batch` | `test_case_ids` (1–50, each approved and with a script) | Executions / create | `change` | `executions` |
 | `create_requirement` | `title`, `description`, optional `priority`, `business_domain` | Requirements / create | `change` | `requirements` |
 | `update_requirement` | `requirement_id`, non-empty `changes` | Requirements / edit | `change` | `requirements` |

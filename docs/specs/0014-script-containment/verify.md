@@ -15,7 +15,7 @@ Setup: run `pnpm --dir frontend install` and start the backend and the workspace
 - [x] `pytest -q` is green and `pnpm --dir frontend build` succeeds.
 
 ## UI / manual
-- [ ] Run one test case, one batch and one workspace run with a project that has credentials. → AC-1, AC-2, AC-6
-- [ ] Save a script that contains `require('fs')`. The save is refused with the line and the rule. → AC-8
-- [ ] Run a stored unsafe script. The run ends as `error` with the reason, with no retry, healing or bug. → AC-6
-- [ ] Run a standalone accessibility scan and a visual check. Both finish. → AC-9
+- [x] Run one test case, one batch and one workspace run with a project that has credentials. → AC-1, AC-2, AC-6
+- [x] Save a script that contains `require('fs')`. The save is refused with the line and the rule. → AC-8
+- [x] Run a stored unsafe script. The run ends as `error` with the reason, with no retry, healing or bug. → AC-6
+- [x] Run a standalone accessibility scan and a visual check. Both finish. → AC-9

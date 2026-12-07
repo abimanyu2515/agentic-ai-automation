@@ -446,6 +446,12 @@ class RolePermissionDB(Base):
 
 class ProjectUserDB(Base):
     __tablename__ = "project_users"
+    # One membership per user and project; a new role replaces the old one.
+    # A unique Index, not a UniqueConstraint, so the SQLite sync can add it to
+    # an older file (it skips it, with a warning, when duplicates exist).
+    __table_args__ = (
+        Index("uq_project_users_project_id_user_id", "project_id", "user_id", unique=True),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)

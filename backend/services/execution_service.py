@@ -6,7 +6,7 @@ from typing import Callable, Any
 from backend.models.execution_result import ExecutionResult, ExecutionStatus
 from backend.models.test_case import TestCase, TestCaseStatus
 from backend.repository.project_repository import get_project_repository
-from backend.services.approval_service import is_approved, require_approved
+from backend.services.approval_service import has_script, is_approved, require_approved, require_script
 
 logger = logging.getLogger(__name__)
 
@@ -262,6 +262,8 @@ class ExecutionService:
             raise ValueError(f"Test case {test_case_id} not found")
         # Spec 0015, AC-2: nothing is queued or saved for an unapproved test case.
         require_approved([test_case])
+        # Nor for one with no script: the run would start, then fail unseen.
+        require_script(test_case)
         # Spec 0001, AC-3 and AC-4: refuse an unready project before anything is
         # queued, and capture the configuration this run must use.
         project_config = self._capture_snapshot(project_id)
@@ -320,7 +322,7 @@ class ExecutionService:
             selected = {case.id: case for case in requested if case is not None}
         # Spec 0015, AC-2: one unapproved case refuses the whole batch.
         require_approved([case for case in requested if case])
-        runnable = [case for case in requested if case and case.playwright_script]
+        runnable = [case for case in requested if case and has_script(case)]
         if not runnable:
             raise ValueError("No runnable test cases selected")
         project_config = self._capture_snapshot(project_id)

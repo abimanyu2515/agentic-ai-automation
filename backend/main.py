@@ -164,7 +164,8 @@ from backend.services.knowledge_indexer import queue_defect_keys, queue_knowledg
 from backend.services.retrieval import set_retriever
 from backend.services.chat_service import ChatError, ChatService, allowed_action_types, guard_disconnect
 from backend.services.approval_service import (
-    ApprovalRequiredError, is_approved, normalized_script, require_approved, reviewer_name,
+    ApprovalRequiredError, ScriptRequiredError, has_script, is_approved, normalized_script, require_approved,
+    reviewer_name,
 )
 from backend.services.chat_actions import ChatActionExecutor, action_audit_fields
 from backend.schemas.chat_dto import (
@@ -2653,7 +2654,7 @@ def execute_test_case(
     except ProjectConfigurationError as exc:
         # Spec 0001, AC-3: an unready project is refused before anything is queued.
         return JSONResponse(status_code=exc.status_code, content=exc.as_detail())
-    except ApprovalRequiredError as exc:
+    except (ApprovalRequiredError, ScriptRequiredError) as exc:
         return JSONResponse(status_code=exc.status_code, content=exc.as_detail())
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
@@ -3434,7 +3435,7 @@ def check_workspace_run(payload: RunCheckBody, caller: str = Depends(require_wor
         require_approved([tc])
     except ApprovalRequiredError as exc:
         return JSONResponse(status_code=exc.status_code, content=exc.as_detail())
-    if not tc.playwright_script:
+    if not has_script(tc):
         raise HTTPException(status_code=409, detail="This test case has no script to run")
     if normalized_script(payload.script) != normalized_script(tc.playwright_script):
         raise HTTPException(

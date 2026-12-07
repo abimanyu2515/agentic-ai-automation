@@ -17,12 +17,11 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 4 | Role based LLM routing | LLM reliability | in-progress |
 | 5 | Object repository | Locator reliability | in-progress |
 | 6 | Chat assistant | Assistant | in-progress |
-| 7 | Permission checks on data changing routes | Assistant | in-progress |
+| 7 | Permission checks on data changing routes | Assistant | done |
 | 8 | Agentic RAG | Project knowledge | done |
 | 9 | Jira knowledge sources | Project knowledge | in-progress |
 | 10 | Failure analysis for UI and batch runs | Project knowledge | planned |
 | 11 | Self healing locators | Locator reliability | in-progress |
-| 11 | AI accessibility testing agent | Quality checks | in-progress |
 | 12 | Batch run identity | Quality checks | in-progress |
 | 13 | Visual Regression Agent | Quality checks | in-progress |
 | 14 | Approval Enforcement | Quality checks | done |
@@ -30,8 +29,11 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 16 | AI Transparency | Quality checks | done |
 | 17 | Compliance documents | Quality checks | done |
 | 18 | SQLite fallback schema sync | Platform reliability | done |
-| 19 | Next.js frontend and workspace | Frontend platform | in-progress |
-| 20 | Read route access checks | Platform reliability | in-progress |
+| 19 | Read route access checks | Platform reliability | in-progress |
+| 20 | AI accessibility testing agent | Quality checks | in-progress |
+| 21 | Golden dataset per project | Quality checks | planned |
+| 22 | Script containment | Quality checks | done |
+| 23 | Next.js frontend and workspace | Frontend platform | in-progress |
 
 ## Existing product
 
@@ -123,10 +125,10 @@ A floating chat button on every screen. The assistant answers questions about th
 - [ ] Verify it: `/check verify chat assistant`
 - [x] Test it: `/test chat assistant`
 
-### 7. Permission checks on data changing routes · in-progress · from spec 0005
+### 7. Permission checks on data changing routes · done · from spec 0005
 Add `has_permission` checks to the routes that change data without one today (generate scenarios, generate test cases, execute, batch execute, scenario and test case edit and delete), so the UI enforces the same rules the chat assistant does.
 **Done when:** each of those routes checks its seeded module and action, and a user without the permission gets 403 in the UI as in chat.
-- [ ] Design it (spec): `/architect permission checks on data changing routes`
+- [x] Design it (spec): `/architect permission checks on data changing routes`
 - Spec: [0009](../specs/0009-route-permission-checks/index.md)
 - Code: `backend/dependencies/auth_dependencies.py`, `backend/main.py`, `backend/repository/`, `backend/config/settings.py`, `backend/tests/test_route_permissions.py`, `backend/tests/test_route_audit.py`, `backend/tests/conftest.py`, `frontend/js/api.js`, `frontend/js/components.js`, `frontend/js/app.js`, `backend/playwrightt/lib/backend-auth.ts`, `backend/playwrightt/lib/execution-engine.ts`, `backend/playwrightt/app/api/playwright/`, `backend/playwrightt/app/page.tsx`
 - [x] Build it: `/develop permission checks on data changing routes`
@@ -134,6 +136,8 @@ Add `has_permission` checks to the routes that change data without one today (ge
   - [x] Every other user route, the record based routes, and the global admin routes, covering AC-1 to AC-5 and AC-13
   - [x] Workspace and Jira secrets, the credentials lockdown, the access log mask, the freeze and script fix with the workspace proxy, covering AC-6 to AC-9 and AC-11
   - [x] Hidden buttons, empty audit list, API and setup docs, covering AC-10, AC-12, AC-6, and AC-7
+- [x] Verify it: `/check verify permission checks on data changing routes` (accepted 2026-12-07 with three steps not run, see the spec's verify.md)
+- [x] Test it: `/test permission checks on data changing routes`
 
 ## Project knowledge
 
@@ -184,7 +188,7 @@ Run the AI failure analysis (with its knowledge retrieval stage) on failed runs 
 
 ## Quality checks
 
-### 11. AI accessibility testing agent · in-progress
+### 20. AI accessibility testing agent · in-progress
 This feature checks every page a test visits, and pages chosen on request, against WCAG 2.2 AA with axe-core. The AI explains each problem and suggests a fix. Serious problems become reviewed Jira bugs, and each run gets a release gate result (pass, warn, or blocked) that CI can read.
 **Done when:** a test run produces an accessibility report with AI guidance in execution details and in the HTML and PDF reports, serious findings become deduplicated bug drafts, the gate endpoint returns the run's or batch's status, a standalone scan (with optional login) works from the project page, and a scan failure never changes a run's result.
 - [x] Design it (spec): `/architect AI accessibility testing agent`
@@ -224,7 +228,19 @@ Screenshot the pages each test visits, compare them with approved baselines, let
 - [ ] Verify it: `/check verify visual regression agent`
 - [x] Test it: `/test visual regression agent`
 
-### 14. Approval Enforcement · done · from spec 0014
+### 22. Script containment · done
+Limit what a generated or hand written Playwright script can reach on the server: only the environment it needs, and one safety check before it runs or is saved. Step 1 of the security chain that ends with spec 0018.
+**Done when:** neither runner passes API keys, the database URL or the webhook secret to a script, an unsafe script is refused at run, generation and save with its line and rule, and the built in scan templates still run.
+- [x] Design it (spec): [0014](../specs/0014-script-containment/index.md)
+- Code: `backend/services/script_environment.py`, `backend/services/script_safety.py`, `backend/playwrightt/lib/script-safety.js`, the Python and workspace runners
+- [x] Build it: `/develop script containment`
+  - [x] Minimal runner environment in Python and the workspace (AC-1, AC-2)
+  - [x] One safety scanner with run time name checks, failing closed (AC-3 to AC-5)
+  - [x] Enforcement at run, generation, healing and manual save, trusted scan templates (AC-6 to AC-9)
+- [x] Verify it: `/check verify script containment`
+- [x] Test it: `/test script containment`
+
+### 14. Approval Enforcement · done · from spec 0015
 Make human approval a condition for every run of a test case, and record who approved.
 **Done when:** single, batch, chat and workspace runs refuse an unapproved test case, approving needs the approve permission and stores the approver with an audit entry, and a hand edit of an approved test case needs a new approval.
 - [x] Design it (spec): [0015](../specs/0015-approval-enforcement/index.md)
@@ -263,6 +279,11 @@ Write down what the system is, its risk class, where data goes, which outside se
 - [x] Verify it: `/check verify compliance documents`
 - [x] Test it: `/test compliance documents`
 
+### 21. Golden dataset per project · planned · needs a decision
+Score each project's test cases against that project's own golden test cases, instead of the one hotel app PDF every project uses today. Surfaced by the golden dataset comparison fix on 2026-12-07.
+**Done when:** a project can provide its own golden dataset, the Test Cases match column compares against it, a project without one shows `N/A`, and no project is scored against another project's data.
+- [ ] Design it (spec): `/architect golden dataset per project`
+
 ## Platform reliability
 
 ### 18. SQLite Fallback Schema Sync · done
@@ -278,7 +299,7 @@ Bring an older `local_fallback.db` up to the current model when the app starts, 
 - [x] Verify it: `/check verify sqlite fallback schema sync`
 - [x] Test it: `/test sqlite fallback schema sync`
 
-### 20. Read Route Access Checks · in-progress · from spec 0009
+### 19. Read Route Access Checks · in-progress · from spec 0009
 Require a login, the module's view permission and project access on every read route, so project data, run artifacts and reports are hidden from people outside the project. Follows spec 0009, which did the same for routes that change data.
 **Done when:** every `GET` route answers 401 without a login or the workspace secret, a user outside a project gets 403 or 404 on its data, links, streams and the workspace page keep working, and the route audit fails on a new open read route.
 - [x] Design it (spec): [0020](../specs/0020-read-route-access-checks/index.md)
@@ -293,7 +314,7 @@ Require a login, the module's view permission and project access on every read r
 
 ## Frontend platform
 
-### 19. Next.js frontend and workspace · in-progress
+### 23. Next.js frontend and workspace · in-progress
 Move the whole user interface from the HTML and JavaScript served on port 8000 to one Next.js app on port 3000, and move the Playwright execution workspace out of `backend/playwrightt` into that same app. FastAPI keeps login, the database, the agents, and the other backend work.
 **Done when:** every old view works as a React page on port 3000 with cookie login, every run path works from `frontend/`, running a script needs a login and a permission, approved visual baselines still apply, and the old UI is deleted with port 8000 redirecting to the new app.
 - [x] Design it (spec): `/architect Next.js frontend and workspace`
@@ -321,6 +342,8 @@ Move the whole user interface from the HTML and JavaScript served on port 8000 t
 - Name and address detection in LLM prompts, and masking of screenshots sent for visual triage (from spec 0016)
 
 - A second person rule, so nobody approves their own work (from spec 0015)
+- A unique constraint on `role_permissions` (role, permission); the service already stores a repeated ID once (from the admin write fixes, 2026-12-07)
+- A one time cleanup of memberships and live placeholder `projects` rows left by projects deleted before `release_deleted_project` (from the admin write fixes, 2026-12-07)
 
 - Accessibility keyboard and focus walk, Phase 2 (from spec 0011)
 - Visual regression tablet and mobile viewports, bug drafts from rejected changes, and baseline retention (from spec 0013)

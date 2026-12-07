@@ -25,6 +25,7 @@ This area owns SQLAlchemy engine setup, ORM models, sessions, and Alembic migrat
 * Script heal persistence uses `test_case_script_heals` in PostgreSQL or `backend/database/script_heal_store.json` in the JSON provider.
 * Alembic never runs on the SQLite fallback. With the JSON provider, startup calls `prepare_sqlite_fallback()`, which adds missing columns and indexes to an older `local_fallback.db` after a `.bak-<UTC stamp>` backup. It only adds; it never renames, retypes, or drops.
 * A new column on an existing table must be nullable, have a constant `server_default`, or have a constant Python `default` (a scalar, `dict` or `list`), which the sync turns into a SQLite DEFAULT. Otherwise `backend/tests/test_sqlite_schema_sync.py` fails, and startup on an older SQLite file stops with `SchemaSyncError`.
+* A uniqueness rule on an existing table is a named unique `Index` in `__table_args__`, not a `UniqueConstraint`, so the SQLite sync can add it to an older file. The sync skips it with a warning when existing rows break it; the Alembic migration removes duplicates before creating it (see `c3a9e7d15b20` for `project_users`).
 * After adding a model table, run `python -m backend.database.sqlite_schema_sync --write-baseline`. It lists only new tables and never changes a listed one.
 
 ## Gotchas
