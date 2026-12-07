@@ -27,6 +27,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 17 | Compliance documents | Quality checks | done |
 | 18 | SQLite fallback schema sync | Platform reliability | done |
 | 19 | Read route access checks | Platform reliability | in-progress |
+| 22 | Script containment | Quality checks | done |
 
 ## Existing product
 
@@ -218,6 +219,18 @@ Screenshot the pages each test visits, compare them with approved baselines, let
 - [x] Build it: slices 1 to 5 (capture, diff, review, gate, triage, standalone checks, reports, PostgreSQL)
 - [ ] Verify it: `/check verify visual regression agent`
 - [x] Test it: `/test visual regression agent`
+
+### 22. Script containment · done
+Limit what a generated or hand written Playwright script can reach on the server: only the environment it needs, and one safety check before it runs or is saved. Step 1 of the security chain that ends with spec 0018.
+**Done when:** neither runner passes API keys, the database URL or the webhook secret to a script, an unsafe script is refused at run, generation and save with its line and rule, and the built in scan templates still run.
+- [x] Design it (spec): [0014](../specs/0014-script-containment/index.md)
+- Code: `backend/services/script_environment.py`, `backend/services/script_safety.py`, `backend/playwrightt/lib/script-safety.js`, the Python and workspace runners
+- [x] Build it: `/develop script containment`
+  - [x] Minimal runner environment in Python and the workspace (AC-1, AC-2)
+  - [x] One safety scanner with run time name checks, failing closed (AC-3 to AC-5)
+  - [x] Enforcement at run, generation, healing and manual save, trusted scan templates (AC-6 to AC-9)
+- [x] Verify it: `/check verify script containment`
+- [x] Test it: `/test script containment`
 
 ### 14. Approval Enforcement · done · from spec 0014
 Make human approval a condition for every run of a test case, and record who approved.
