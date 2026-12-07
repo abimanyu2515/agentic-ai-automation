@@ -45,6 +45,7 @@ pnpm build
 * Treat the Python runner as the owner of subprocess execution. Do not add a second direct subprocess path in the Next.js UI.
 * Keep project selection and project target configuration in the backend API. The runner should receive the selected project context rather than infer a demo application.
 * The execution queue is process local and allows one active execution at a time. Keep execution metadata scoped by execution ID.
+* The browser page never calls FastAPI directly (spec 0020). A new backend read goes through a route under `app/api/backend/` that checks every ID with `isUuid`, builds a fixed path, and calls `forwardGet`. Server code builds backend URLs with `backendUrl()` and sends `workspaceSecretHeaders()`.
 
 ## Gotchas
 

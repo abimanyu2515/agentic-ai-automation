@@ -1,7 +1,7 @@
 # 0020. Check login and project access on every read route
 
 **Date**: 2026-12-07
-**Status**: Proposed
+**Status**: In Progress
 
 ## Summary
 

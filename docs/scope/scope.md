@@ -278,13 +278,13 @@ Require a login, the module's view permission and project access on every read r
 **Done when:** every `GET` route answers 401 without a login or the workspace secret, a user outside a project gets 403 or 404 on its data, links, streams and the workspace page keep working, and the route audit fails on a new open read route.
 - [x] Design it (spec): [0020](../specs/0020-read-route-access-checks/index.md)
 - Code: `backend/main.py`, `backend/dependencies/auth_dependencies.py`, `backend/services/token_usage_service.py`, `backend/tests/test_route_audit.py`, `frontend/js/app.js`, `frontend/js/api.js`, `backend/playwrightt/app/page.tsx`, `backend/playwrightt/app/api/backend/`, `backend/playwrightt/lib/execution-engine.ts`, `backend/playwrightt/app/api/status/route.ts`, `docs/api.md`
-- [ ] Build it: `/develop read route access checks`
-  - [ ] Test cases list end to end: the check, the `GET` route audit, the workspace proxy route, grid tests (AC-1, AC-2, AC-8, AC-13, AC-14)
-  - [ ] Every other project scoped and record based read, the object repository reads, lists, dashboard totals and token usage (AC-2 to AC-6)
-  - [ ] Global reads and the workspace: settings, external tools, harvest settings, the proxy routes, the secret on workspace calls (AC-7, AC-8)
-  - [ ] Artifacts, streams and the main UI: cookie loads, checks before streaming, refresh before opening, stream reconnect, Stakeholder and settings views, empty `PENDING_GET` (AC-3, AC-4, AC-9 to AC-12, AC-14)
+- [x] Build it: `/develop read route access checks`
+  - [x] Test cases list end to end: the check, the `GET` route audit, the workspace proxy route, grid tests (AC-1, AC-2, AC-8, AC-13, AC-14)
+  - [x] Every other project scoped and record based read, the object repository reads, lists, dashboard totals and token usage (AC-2 to AC-6)
+  - [x] Global reads and the workspace: settings, external tools, harvest settings, the proxy routes, the secret on workspace calls (AC-7, AC-8)
+  - [x] Artifacts, streams and the main UI: cookie loads, checks before streaming, refresh before opening, stream reconnect, Stakeholder and settings views, empty `PENDING_GET` (AC-3, AC-4, AC-9 to AC-12, AC-14)
 - [ ] Verify it: `/check verify read route access checks`
-- [ ] Test it: `/test read route access checks`
+- [x] Test it: `/test read route access checks`
 
 ## Deferred
 

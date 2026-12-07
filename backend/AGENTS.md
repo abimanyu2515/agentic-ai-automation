@@ -16,7 +16,7 @@ The backend exposes the FastAPI application and coordinates the requirement to e
 | `backend/repository/` | JSON and PostgreSQL persistence through one repository interface |
 | `backend/services/playwright_runner.py` | The only direct Playwright subprocess integration |
 | `backend/services/vault_service.py` | Encrypted project credential storage |
-| `backend/dependencies/auth_dependencies.py` | Login, role permission, project access, and webhook secret checks for routes (spec 0009) |
+| `backend/dependencies/auth_dependencies.py` | Login, role permission, project access, and webhook secret checks for routes (specs 0009 and 0020) |
 | `backend/tests/` | pytest tests with stub LLM services and fake browser runners |
 | `backend/agents/self_healing_agent.py` | Two stage locator and script healing between execution analysis and reruns |
 
@@ -59,6 +59,8 @@ uvicorn backend.main:app --reload --port 8000
 * `JWT_SECRET_KEY` signs login tokens and has no default. Startup fails when it is missing, shorter than 32 characters, or the old key from git history. `decode_token` needs the expected type, `ACCESS` or `REFRESH`.
 * `get_current_user` accepts a Bearer token or the `agentic_access` cookie. Writes that use the cookie must be same origin. Keep CORS `allow_credentials` off while any origin is allowed.
 * An empty `WORKSPACE_WEBHOOK_SECRET` or `JIRA_WEBHOOK_SECRET` closes the routes that need it with 503. A missing secret never opens a route.
+* A read that names a record by ID checks the record belongs to the project and answers 404 when it doesn't, the same as a missing record (spec 0020). A route without `{project_id}` resolves the project from the record (`_project_of_execution`, `_project_of_test_case`) and calls `authorize_project`. Lists and totals filter with `accessible_project_ids`.
+* Token usage is limited to the caller's projects only inside `token_usage_filters`. A new `/token-usage` read depends on it; `test_read_route_access.py` fails otherwise.
 
 ## Context files
 

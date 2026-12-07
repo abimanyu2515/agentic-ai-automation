@@ -49,7 +49,7 @@ Each spec is a numbered folder, `docs/specs/NNNN-title/`, holding `index.md`, `r
 * Use the repository abstraction for project, requirement, test case, and execution persistence. The JSON store is the default and PostgreSQL is optional.
 * Treat project target URLs, frameworks, and credentials as project data. Do not add a global application URL or demo application fallback.
 * Keep credentials in `VaultService` and pass them to runners through environment variables.
-* Every route that changes data checks a signed in user or a webhook secret through `backend/dependencies/auth_dependencies.py`. `backend/tests/test_route_audit.py` fails when one does not.
+* Every route, reads included (spec 0020), checks a signed in user or a webhook secret through `backend/dependencies/auth_dependencies.py`. `backend/tests/test_route_audit.py` fails when one does not.
 * Use dependency injection in `backend/graph/workflow.py` so agent and runner tests do not require live LLM or browser calls.
 * Use pytest for Python tests and Playwright tests for browser behavior. Keep generated artifacts and local databases out of source changes.
 * After any SQLAlchemy database error, roll back and clear the session before another database operation. Do not reuse a failed transaction.
