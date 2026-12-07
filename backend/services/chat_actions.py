@@ -719,7 +719,11 @@ class ChatActionExecutor:
 
     def _resolve_run_test_case(self, project, params: RunTestCaseParams) -> dict:
         case, _ = self._test_case(project, params.test_case_id)
+        # Approval first: a script can only be generated for an approved case,
+        # so "Generate one first" would send an unapproved case down a dead end.
         self._require_approved([case])
+        if not case.playwright_script:
+            raise ActionInvalid("the test case must have a script. Generate one first")
         return {"params": params.model_dump(mode="json"), "targets": [self._target("test_case", case)], "danger": "change"}
 
     def _run_run_test_case(self, project, action: dict, user_id) -> dict:

@@ -544,3 +544,35 @@ def test_chat_cannot_run_an_unapproved_test_case(world, status):
         with pytest.raises(ChatInvalid):
             world.confirm(card)
     assert world.executor.execution_service.runs == []
+
+
+# A test case with no script used to be accepted and only failed once the run
+# started ("Execution rejected"). It is now refused when proposed, like a batch.
+def test_chat_cannot_run_a_test_case_without_a_script(world):
+    case = world.cases[0]
+    case.playwright_script = None
+
+    with pytest.raises(ActionInvalid, match="must have a script"):
+        world.executor.propose(world.project, "run_test_case", {"test_case_id": str(case.id)})
+    assert world.executor.execution_service.runs == []
+
+
+def test_an_unapproved_test_case_without_a_script_is_told_to_get_approval(world):
+    """Generating a script needs approval too, so approval is the first thing to ask for."""
+    case = world.cases[1]
+    case.evaluation_status = "needs_review"
+    case.playwright_script = None
+
+    with pytest.raises(ActionInvalid, match="Approval required before running: 'Case 1'"):
+        world.executor.propose(world.project, "run_test_case", {"test_case_id": str(case.id)})
+    assert world.executor.execution_service.runs == []
+
+
+def test_a_run_card_whose_script_was_removed_does_not_start(world):
+    case = world.cases[0]
+    card = world.card("run_test_case", {"test_case_id": str(case.id)})
+
+    case.playwright_script = ""
+    with pytest.raises(ChatInvalid):
+        world.confirm(card)
+    assert world.executor.execution_service.runs == []

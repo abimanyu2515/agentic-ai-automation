@@ -1436,7 +1436,7 @@ Supported action types:
 | `generate_scenarios` | `requirement_id`, `count` 1–10 (default 3), `mode` `append` or `replace` | Scenarios / create | `change`; `delete` for `replace` when existing scenarios will be removed | `scenarios` |
 | `generate_test_cases` | `requirement_id` | TestCases / create | `change` | `testcases` |
 | `generate_script` | `test_case_id`, optional `framework` | Playwright / create | `change` | `playwright` |
-| `run_test_case` | `test_case_id` of an approved test case | Executions / create | `change` | `executions` |
+| `run_test_case` | `test_case_id` of an approved test case with a script | Executions / create | `change` | `executions` |
 | `run_batch` | `test_case_ids` (1–50, each approved and with a script) | Executions / create | `change` | `executions` |
 | `create_requirement` | `title`, `description`, optional `priority`, `business_domain` | Requirements / create | `change` | `requirements` |
 | `update_requirement` | `requirement_id`, non-empty `changes` | Requirements / edit | `change` | `requirements` |
