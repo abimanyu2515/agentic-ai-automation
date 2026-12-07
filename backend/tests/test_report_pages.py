@@ -10,15 +10,25 @@ from backend.models.execution_result import ExecutionResult, ExecutionStatus
 CSP = "script-src 'none'; object-src 'none'; base-uri 'self'"
 
 
-def test_run_html_report_turns_scripts_off(tmp_path, monkeypatch):
+def test_run_html_report_turns_scripts_off(tmp_path, sign_in, monkeypatch):
     import backend.main as main
+    import backend.repository.project_repository as repo_module
+    from backend.repository.project_repository import JSONProjectRepository
+
+    # A real project and run, so the route's project and ownership checks (spec 0020) pass.
+    store = JSONProjectRepository(tmp_path / "store.json")
+    monkeypatch.setattr(repo_module, "_active_project_repo", store)
+    project_id = store.create_project("Shop", "", framework="playwright", target_url="https://shop.example.test").id
+    run = ExecutionResult(test_case_id=uuid4(), status=ExecutionStatus.PASSED)
+    store.save_execution_result(project_id, run)
+    viewer = sign_in("Superadmin")
 
     report = tmp_path / "report.html"
     report.write_text("<html><body><script>alert(1)</script></body></html>", encoding="utf-8")
     repo = SimpleNamespace(get_report_by_execution=lambda execution_id: {"html_path": str(report)})
     monkeypatch.setattr(type(main.project_service), "repo", property(lambda self: repo))
 
-    response = TestClient(main.app).get(f"/api/v1/projects/{uuid4()}/executions/{uuid4()}/html")
+    response = TestClient(main.app).get(f"/api/v1/projects/{project_id}/executions/{run.id}/html", headers=viewer.headers)
 
     assert response.status_code == 200
     assert response.headers["content-security-policy"] == CSP

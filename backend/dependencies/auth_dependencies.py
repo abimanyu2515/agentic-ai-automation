@@ -104,6 +104,7 @@ async def get_current_user(
         )
 
     if not token:
+        log_refusal(None, request, None, None, request.path_params.get("project_id"), "no_login", role="anonymous")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated. Access token is missing.",
@@ -112,6 +113,7 @@ async def get_current_user(
 
     payload = decode_token(token, ACCESS)
     if not payload or "sub" not in payload:
+        log_refusal(None, request, None, None, request.path_params.get("project_id"), "no_login", role="anonymous")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials or expired session",
@@ -121,6 +123,7 @@ async def get_current_user(
     email = payload["sub"]
     user = db.query(UserDB).filter(UserDB.email == email, UserDB.is_active == True).first()
     if not user:
+        log_refusal(None, request, None, None, request.path_params.get("project_id"), "no_login", role="anonymous")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or account is deactivated",
@@ -190,10 +193,15 @@ def log_refusal(
     role: str | None = None,
 ) -> None:
     """One warning line per refusal. `user` None means a secret caller
-    (`machine`), and `role` then names it (`workspace` or `jira`). The path
+    (`machine`), and `role` then names it (`workspace` or `jira`), or a
+    request with no valid login (reason `no_login`, spec 0020 AC-13). The path
     is `request.url.path`, so a query string (and any `?secret=`) never
     reaches the log. No token, secret, or body is ever written."""
-    user_id = "machine" if user is None else getattr(user, "id", None)
+    if user is not None:
+        user_id = getattr(user, "id", None)
+    else:
+        # No login at all is `-`; a secret caller (workspace, jira) is `machine`.
+        user_id = "-" if reason == "no_login" else "machine"
     if role is None:
         role = getattr(user, "role", None) if user is not None else None
     logger.warning(
@@ -245,7 +253,7 @@ def require_project_access(
     project = projects.get_project(project_id)
     if not project:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-    if getattr(user, "role", None) in {"Superadmin", "Admin"} or project.owner_id == user.id:
+    if getattr(user, "role", None) in ALL_PROJECTS_ROLES or project.owner_id == user.id:
         return project
     assignment = db.query(ProjectUserDB.id).filter(
         ProjectUserDB.project_id == project_id,
@@ -255,6 +263,27 @@ def require_project_access(
         log_refusal(user, request, module, action, project_id, "no_project_access")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
     return project
+
+
+ALL_PROJECTS_ROLES = {"Superadmin", "Admin"}
+
+
+def accessible_project_ids(user: UserDB | None, db: Session, projects=None) -> set[UUID] | None:
+    """The projects a caller may read (spec 0020, AC-5): None means all of
+    them (Superadmin, Admin, or the workspace secret, passed as user None),
+    else the projects the user owns plus their ProjectUserDB assignments."""
+    if user is None or getattr(user, "role", None) in ALL_PROJECTS_ROLES:
+        return None
+    if projects is None:
+        from backend.repository.project_repository import get_project_repository
+
+        projects = get_project_repository()
+    owned = {p.id for p in projects.list_projects() if getattr(p, "owner_id", None) == user.id}
+    assigned = {
+        row.project_id
+        for row in db.query(ProjectUserDB.project_id).filter(ProjectUserDB.user_id == user.id).all()
+    }
+    return owned | assigned
 
 
 def has_permission(module: str, action: str):
@@ -404,10 +433,52 @@ def workspace_or_user(body_model):
     return dependency
 
 
+def workspace_or_signed_in():
+    """Read routes the workspace calls that have no `{project_id}` to check
+    against (spec 0020, AC-8): a valid `X-Webhook-Secret`, else a signed in
+    user. Checks no permission itself: the route does that for a user caller.
+    Returns a Caller whose `payload` is None."""
+    async def dependency(
+        request: Request,
+        credentials: HTTPAuthorizationCredentials | None = Depends(security_scheme),
+        db: Session = Depends(get_db),
+    ) -> Caller:
+        presented = request.headers.get("X-Webhook-Secret")
+        if presented:
+            _check_secret(request, presented, WORKSPACE_SECRET_VAR, "workspace")
+            return Caller(user=None, payload=None, db=db)
+        user = await get_current_user(request=request, credentials=credentials, db=db)
+        return Caller(user=user, payload=None, db=db)
+    dependency.workspace_or_user = True  # marker for the route audit (spec 0020, AC-14)
+    return dependency
+
+
+def workspace_or_permission(module: str, action: str):
+    """Global read routes the workspace calls (spec 0020, AC-7 and AC-8):
+    a valid `X-Webhook-Secret`, else a signed in user whose role grants the
+    module and action. Returns the user, or None for the workspace."""
+    async def dependency(
+        request: Request,
+        credentials: HTTPAuthorizationCredentials | None = Depends(security_scheme),
+        db: Session = Depends(get_db),
+    ) -> UserDB | None:
+        presented = request.headers.get("X-Webhook-Secret")
+        if presented:
+            _check_secret(request, presented, WORKSPACE_SECRET_VAR, "workspace")
+            return None
+        user = await get_current_user(request=request, credentials=credentials, db=db)
+        if not check_permission(db, user, None, module, action):
+            _deny_permission(db, user, request, module, action, None)
+        return user
+    dependency.workspace_or_user = True  # marker for the route audit (spec 0020, AC-14)
+    return dependency
+
+
 def workspace_or_project_permission(module: str, action: str):
-    """Read routes CI may call (spec 0011, AC-9): a valid `X-Webhook-Secret`,
-    else a signed in user with the module permission and project access.
-    Returns the user, or None for the workspace."""
+    """Read routes CI and the workspace may call (spec 0011 AC-9, spec 0020
+    AC-8): a valid `X-Webhook-Secret`, else a signed in user with the module
+    permission and project access. `project_id` comes from the path, or from
+    the query on routes without one. Returns the user, or None for the workspace."""
     async def dependency(
         request: Request,
         project_id: UUID,

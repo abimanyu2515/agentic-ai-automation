@@ -179,9 +179,9 @@ def test_routes_start_a_job_and_report_the_generated_test_case(client):
 
 
 def test_unknown_job_is_404(client):
-    http, *_ = client
+    http, _, project_id, _ = client
 
-    response = http.get(f"/api/v1/projects/{uuid4()}/script-generation-jobs/{uuid4()}")
+    response = http.get(f"/api/v1/projects/{project_id}/script-generation-jobs/{uuid4()}")
 
     assert response.status_code == 404
     assert "generate the script again" in response.json()["detail"]

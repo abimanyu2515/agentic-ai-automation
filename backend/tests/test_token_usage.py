@@ -363,8 +363,18 @@ def client():
     app.dependency_overrides.clear()
 
 
-def test_api_summary_breakdown_calls_and_csv(client, token_usage_service):
-    project_id = uuid4()
+@pytest.fixture
+def known_project(tmp_path, monkeypatch):
+    """A project that exists: a project filter needs one (spec 0020, AC-6)."""
+    import backend.repository.project_repository as repo_module
+
+    repo = repo_module.JSONProjectRepository(tmp_path / "store.json")
+    monkeypatch.setattr(repo_module, "_active_project_repo", repo)
+    return repo.create_project(name="Usage", description="d", target_url="https://usage.example.com").id
+
+
+def test_api_summary_breakdown_calls_and_csv(client, token_usage_service, known_project):
+    project_id = known_project
     token_usage_service.store.add_many([
         _record(project_id=project_id, agent="scenario_agent"),
         _record(agent="test_data_agent"),
@@ -415,8 +425,8 @@ def test_api_settings_round_trip_and_validation(client):
     assert all({"model", "source", "input_per_1m"} <= set(row) for row in pricing)
 
 
-def test_traces_route_reports_real_usage(client, token_usage_service):
-    project_id = uuid4()
+def test_traces_route_reports_real_usage(client, token_usage_service, known_project):
+    project_id = known_project
     token_usage_service.store.add_many([_record(project_id=project_id, prompt_tokens=7, completion_tokens=3, total_tokens=10)])
     body = client.get(f"/api/v1/projects/{project_id}/traces").json()
     assert body["input_tokens"] == 7 and body["output_tokens"] == 3 and body["total_calls"] == 1

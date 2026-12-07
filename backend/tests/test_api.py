@@ -208,7 +208,9 @@ def test_get_test_cases_includes_persisted_test_data_sets(client, monkeypatch):
         lambda project_id: [test_case],
     )
 
-    response = client.get(f"/api/v1/projects/{uuid4()}/testcases")
+    # Spec 0020, AC-2: reads need a real project.
+    project = get_project_repository().create_project(name="Data sets", description="d", target_url="https://data.example.com")
+    response = client.get(f"/api/v1/projects/{project.id}/testcases")
 
     assert response.status_code == 200
     assert response.json()[0]["test_data_sets"] == test_case.test_data_sets

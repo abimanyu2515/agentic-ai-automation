@@ -93,6 +93,7 @@ const HARVEST_OFF: HarvestSettings = { enabled: false, maxPages: 0, budgetMs: 0 
 async function loadHarvest(): Promise<{ settings: HarvestSettings; source: string | null }> {
   try {
     const response = await fetch(`${backendUrl()}/api/v1/object-repository/harvest-settings`, {
+      headers: workspaceSecretHeaders(),
       signal: AbortSignal.timeout(2000),
     });
     if (!response.ok) return { settings: HARVEST_OFF, source: null };
@@ -463,7 +464,7 @@ export class ExecutionEngine {
 
             let headless = true;
             try {
-              const settingsRes = await fetch(`${backendUrl()}/api/v1/settings`);
+              const settingsRes = await fetch(`${backendUrl()}/api/v1/settings`, { headers: workspaceSecretHeaders() });
               if (settingsRes.ok) {
                 const settings = await settingsRes.json();
                 if (settings && settings.playwright && typeof settings.playwright.headless === 'boolean') {

@@ -344,6 +344,14 @@ class ProjectRepository(ABC):
                 return project.id
         return None
 
+    def get_execution_project_id(self, execution_id: UUID) -> UUID | None:
+        """The project that owns an execution, or None when it is missing
+        (spec 0020, AC-4). Stores override this with a direct lookup."""
+        for project in self.list_projects():
+            if self.get_execution_result(project.id, execution_id) is not None:
+                return project.id
+        return None
+
     def get_scenarios_for_project(self, project_id: UUID) -> list[Scenario]:
         reqs = self.get_requirements(project_id)
         scs = []
@@ -1138,9 +1146,12 @@ class JSONProjectRepository(ProjectRepository):
         return None
 
     def get_execution_project_id(self, execution_id: UUID) -> UUID | None:
-        saved = self._read_raw().get("execution_results", {}).get(str(execution_id))
-        project_id = saved.get("project_id") if saved else None
-        return UUID(project_id) if project_id else None
+        data = self._read_raw().get("execution_results", {}).get(str(execution_id))
+        project_id = data.get("project_id") if data else None
+        try:
+            return UUID(project_id) if project_id else None
+        except ValueError:
+            return None
 
     def get_execution_results_for_batch(self, project_id: UUID, batch_id: UUID) -> list[ExecutionResult]:
         p_id_str, b_id_str = str(project_id), str(batch_id)

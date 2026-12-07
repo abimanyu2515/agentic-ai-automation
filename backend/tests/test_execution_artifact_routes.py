@@ -30,7 +30,17 @@ def world(tmp_path, monkeypatch, offline_public_artifacts):
     secret = tmp_path / "secret.env"
     secret.write_text("API_KEY=secret")
 
-    project_id, execution_id = uuid4(), uuid4()
+    # Spec 0020: reads check the project and that the execution is its own,
+    # so both exist in an isolated store. The saved paths still come from `result`.
+    import backend.repository.project_repository as repo_module
+    from backend.models.execution_result import ExecutionResult, ExecutionStatus
+
+    repo = repo_module.JSONProjectRepository(tmp_path / "store.json")
+    monkeypatch.setattr(repo_module, "_active_project_repo", repo)
+    project_id = repo.create_project(name="Artifacts", description="d", target_url="https://artifacts.example.com").id
+    execution = ExecutionResult(test_case_id=uuid4(), status=ExecutionStatus.FAILED)
+    repo.save_execution_result(project_id, execution)
+    execution_id = execution.id
     result = SimpleNamespace(screenshot_path=None, video_path=None, trace_path=None)
     monkeypatch.setattr(
         main.project_service, "get_execution_result",

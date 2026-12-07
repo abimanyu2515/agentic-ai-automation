@@ -198,6 +198,6 @@ Tracer Bullet: the first slice carries one route through every layer (dependency
 
 ## Follow-up
 
-- [ ] Enroll a feature for login and project checks on the read (GET) routes, including `GET /settings`, which the workspace also calls.
+- [x] Enroll a feature for login and project checks on the read (GET) routes, including `GET /settings`, which the workspace also calls (feature 19, spec [0020](../0020-read-route-access-checks/index.md)).
 - [ ] If the workspace ever leaves localhost, protect the whole workspace (its pages, `/api/execute`, and the proxy) with a per user token handoff (option recorded in rationale.md).
 - [ ] The Jira webhook still scans every project per event (review 2026-11-18). Now that it's authenticated it's lower risk, but still worth fixing.
