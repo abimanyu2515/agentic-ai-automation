@@ -136,7 +136,7 @@ Add `has_permission` checks to the routes that change data without one today (ge
   - [x] Workspace and Jira secrets, the credentials lockdown, the access log mask, the freeze and script fix with the workspace proxy, covering AC-6 to AC-9 and AC-11
   - [x] Hidden buttons, empty audit list, API and setup docs, covering AC-10, AC-12, AC-6, and AC-7
 - [ ] Verify it: `/check verify permission checks on data changing routes`
-- [ ] Test it: `/test permission checks on data changing routes`
+- [x] Test it: `/test permission checks on data changing routes`
 
 ## Project knowledge
 
