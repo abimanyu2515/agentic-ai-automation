@@ -16,7 +16,7 @@ export const testCaseArea = (requirementId: string) => `test-cases/${requirement
 
 const BLOCKED: Record<Exclude<Generation, 'ready'>, string> = {
   'no-approved-scenario': 'Approve a scenario of this requirement first.',
-  'all-covered': 'Every approved scenario has an approved test case.',
+  'all-covered': 'Every approved scenario has a test case to keep: an approved one, or one back in review with a script.',
 };
 
 /** Goes on when you leave the page (AC-16), one at a time per requirement. */

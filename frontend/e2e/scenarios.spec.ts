@@ -5,7 +5,7 @@ import AxeBuilder from '@axe-core/playwright';
 // Needs only the app. Every answer of FastAPI is made up here, because scenarios
 // come from an LLM and no test may change real data.
 const PROJECT = '11111111-1111-4111-8111-111111111111';
-const EVERYTHING = ['Scenarios.view', 'Scenarios.create', 'Scenarios.edit', 'Scenarios.delete', 'Requirements.view', 'Requirements.edit'];
+const EVERYTHING = ['Scenarios.view', 'Scenarios.create', 'Scenarios.edit', 'Scenarios.approve', 'Scenarios.delete', 'Requirements.view', 'Requirements.edit'];
 
 const requirement = (id: string, title: string, release_id = 'r1') => ({
   id, title, requirement_id: id.toUpperCase(), requirement_title: title, description: `${title} works`, uploaded_at: '2026-12-01T10:00:00Z',

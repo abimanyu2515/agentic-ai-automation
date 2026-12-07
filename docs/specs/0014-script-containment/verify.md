@@ -1,6 +1,6 @@
 # Verify: Script containment · spec 0014 · 2026-12-04
 
-Setup: run `pnpm --dir backend/playwrightt install` and start the backend and the workspace.
+Setup: run `pnpm --dir frontend install` and start the backend and the workspace.
 
 ## Commands
 - [x] `pytest -q backend/tests/test_script_environment.py` passes. → AC-1
@@ -12,7 +12,7 @@ Setup: run `pnpm --dir backend/playwrightt install` and start the backend and th
 - [x] A real batch through `BatchQueueManager`: a data driven script and an `orx` script pass, and a script with `require('fs')` ends as blocked. → AC-4, AC-6
 - [x] The workspace `POST /api/execute` runs a data driven script, stops a property name built at run time, and answers 400 for `require('fs')`. → AC-4, AC-6
 - [x] The accessibility and visual scan templates run through `PlaywrightRunner`. → AC-9
-- [x] `pytest -q` is green and `pnpm --dir backend/playwrightt build` succeeds.
+- [x] `pytest -q` is green and `pnpm --dir frontend build` succeeds.
 
 ## UI / manual
 - [ ] Run one test case, one batch and one workspace run with a project that has credentials. → AC-1, AC-2, AC-6

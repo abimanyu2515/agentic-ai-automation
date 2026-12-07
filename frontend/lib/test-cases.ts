@@ -37,11 +37,17 @@ export const isAwaitingReview = ({ evaluation_status }: Pick<TestCase, 'evaluati
 
 export type Generation = 'no-approved-scenario' | 'all-covered' | 'ready';
 
-/** FastAPI skips a scenario that already has an approved test case. */
-export function generationState(scenarios: Pick<Scenario, 'id' | 'approved'>[], testCases: Pick<TestCase, 'scenario_id' | 'evaluation_status'>[]): Generation {
+/** FastAPI keeps this test case when it generates again: an approved one, or one sent back to review that has a script (spec 0015, AC-9). */
+export const isKept = ({ evaluation_status: status, playwright_script: script }: Pick<TestCase, 'evaluation_status' | 'playwright_script'>) =>
+  status === 'approved' || (status === 'needs_review' && !!script);
+
+/** FastAPI skips a scenario whose test case it keeps. */
+export function generationState(
+  scenarios: Pick<Scenario, 'id' | 'approved'>[], testCases: Pick<TestCase, 'scenario_id' | 'evaluation_status' | 'playwright_script'>[],
+): Generation {
   const approved = scenarios.filter(({ approved }) => approved);
   if (!approved.length) return 'no-approved-scenario';
-  const covered = new Set(testCases.filter(({ evaluation_status }) => evaluation_status === 'approved').map(({ scenario_id }) => scenario_id));
+  const covered = new Set(testCases.filter(isKept).map(({ scenario_id }) => scenario_id));
   return approved.every(({ id }) => covered.has(id)) ? 'all-covered' : 'ready';
 }
 
@@ -58,18 +64,27 @@ export interface RunPermissions {
   canOpenWorkspace: boolean;
 }
 
+/** How many unapproved titles a refusal names before it says "and N more". */
+const NAMED = 5;
+
 /**
  * The two run buttons (spec 0014, *Buttons that call more than one route*): shown
  * for the run permission, hidden without the page they open, and disabled with the
- * reason when the selection needs scripts the role may not write.
+ * reason when the selection holds an unapproved test case (spec 0015, AC-2: the
+ * backend refuses the whole batch) or needs scripts the role may not write.
  */
 export function runSelectedState(
-  ids: string[], testCases: Pick<TestCase, 'id' | 'playwright_script'>[], { canRun, canWrite, canOpenWorkspace }: RunPermissions,
+  ids: string[], testCases: Pick<TestCase, 'id' | 'title' | 'playwright_script' | 'evaluation_status'>[],
+  { canRun, canWrite, canOpenWorkspace }: RunPermissions,
 ) {
+  const unapproved = testCases.filter(({ id, evaluation_status: status }) => ids.includes(id) && status !== 'approved').map(({ title }) => title);
   const missing = canRun && !canWrite ? withoutScript(ids, testCases).length : 0;
-  const blocked = missing
-    ? `${missing} selected test ${missing === 1 ? 'case has' : 'cases have'} no script, and writing scripts needs the Playwright.create permission.`
-    : null;
+  const more = unapproved.length > NAMED ? ` and ${unapproved.length - NAMED} more` : '';
+  const blocked = unapproved.length
+    ? `Approve these test cases before they run: ${unapproved.slice(0, NAMED).join(', ')}${more}.`
+    : missing
+      ? `${missing} selected test ${missing === 1 ? 'case has' : 'cases have'} no script, and writing scripts needs the Playwright.create permission.`
+      : null;
   return { showBackend: canRun, showWorkspace: canRun && canOpenWorkspace, blocked };
 }
 

@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { AiLabel } from '@/components/ai-label';
 import { useCan } from '@/components/shell/providers';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
@@ -47,7 +48,10 @@ export function ScriptHealSection({ projectId, heal }: { projectId: string; heal
       </dl>
       <div className="grid grid-cols-2 gap-3">
         <Script title="Old script" script={heal.old_script} other={heal.new_script} kind="removed" />
-        <Script title="New script" script={heal.new_script} other={heal.old_script} kind="added" />
+        <Script
+          title="New script" script={heal.new_script} other={heal.old_script} kind="added"
+          label={<AiLabel provenance={heal.ai_provenance?.new_script} label="AI repair" />}
+        />
       </div>
       {decide.error && <p role="alert" className="text-destructive">Not saved: {decide.error.message}</p>}
       {decisions.length > 0 && (
@@ -95,10 +99,12 @@ function Fact({ term, children }: { term: string; children: React.ReactNode }) {
   );
 }
 
-function Script({ title, script, other, kind }: { title: string; script: string; other: string; kind: 'removed' | 'added' }) {
+function Script({ title, script, other, kind, label }: { title: string; script: string; other: string; kind: 'removed' | 'added'; label?: ReactNode }) {
   return (
     <figure className="flex min-w-0 flex-col gap-1">
-      <figcaption className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{title}</figcaption>
+      <figcaption className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{title}</span>{label}
+      </figcaption>
       {/* Scrolls inside itself, so it needs the keyboard focus (AC-21). */}
       <pre tabIndex={0} aria-label={title} className="max-h-80 overflow-auto rounded-lg border bg-field py-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {diffLines(script, other).map(({ text, isChanged }, index) => (

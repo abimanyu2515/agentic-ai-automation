@@ -1,7 +1,7 @@
 # 0015. Approval enforcement: nothing runs until a person approves it
 
 **Date**: 2026-12-04
-**Status**: Implemented
+**Status**: Accepted
 
 ## Summary
 

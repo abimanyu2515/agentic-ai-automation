@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BugIcon, ExternalLinkIcon } from 'lucide-react';
+import { AiLabel } from '@/components/ai-label';
 import { LoadError } from '@/components/page';
 import { useCan } from '@/components/shell/providers';
 import { Badge } from '@/components/ui/badge';
@@ -42,7 +43,10 @@ export function TriageFindings({ run, isFull = false }: { run: SavedRun; isFull?
   }
   return (
     <div className="flex flex-col gap-4">
-      <Badge variant={categoryVariant(run.failure_category)}>{run.failure_category}</Badge>
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant={categoryVariant(run.failure_category)}>{run.failure_category}</Badge>
+        <AiLabel provenance={run.ai_provenance?.analysis} label="AI suggestion" />
+      </div>
       <dl className="grid grid-cols-2 gap-3 text-sm">
         <Fact label="Suggest retry">{run.suggest_retry ? 'Yes' : 'No'}</Fact>
         <Fact label="Retest candidate">{run.retest_pending_candidate ? 'Yes' : 'No'}</Fact>

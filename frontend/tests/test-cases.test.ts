@@ -19,13 +19,15 @@ test('pending and needs review wait for a decision, approved and rejected do not
 
 test('generation needs an approved scenario without an approved test case', () => {
   expect(generationState([{ id: 's3', approved: false }], [])).toBe('no-approved-scenario');
-  expect(generationState(scenarios, [{ scenario_id: 's1', evaluation_status: 'approved' }])).toBe('ready');
+  expect(generationState(scenarios, [{ scenario_id: 's1', evaluation_status: 'approved', playwright_script: null }])).toBe('ready');
   expect(generationState(scenarios, [
-    { scenario_id: 's1', evaluation_status: 'approved' },
-    { scenario_id: 's2', evaluation_status: 'approved' },
+    { scenario_id: 's1', evaluation_status: 'approved', playwright_script: null },
+    { scenario_id: 's2', evaluation_status: 'approved', playwright_script: null },
   ])).toBe('all-covered');
   // A test case that waits for review does not cover its scenario.
-  expect(generationState([scenarios[0]], [{ scenario_id: 's1', evaluation_status: 'needs_review' }])).toBe('ready');
+  expect(generationState([scenarios[0]], [{ scenario_id: 's1', evaluation_status: 'needs_review', playwright_script: null }])).toBe('ready');
+  // One sent back to review with a script is kept (spec 0015, AC-9).
+  expect(generationState([scenarios[0]], [{ scenario_id: 's1', evaluation_status: 'needs_review', playwright_script: 'x' }])).toBe('all-covered');
 });
 
 test('only the missing scripts are written, five at a time', async () => {
@@ -95,7 +97,12 @@ test('backend run, batch, and report pages are in the new app (task 8)', () => {
 });
 
 describe('the run buttons follow every route they call (spec 0014, AC-10)', () => {
-  const testCases = [{ id: 'a', playwright_script: 'x' }, { id: 'b', playwright_script: null }, { id: 'c', playwright_script: '' }];
+  const approved = { evaluation_status: 'approved' } as const;
+  const testCases = [
+    { id: 'a', title: 'A', playwright_script: 'x', ...approved },
+    { id: 'b', title: 'B', playwright_script: null, ...approved },
+    { id: 'c', title: 'C', playwright_script: '', ...approved },
+  ];
   const all = { canRun: true, canWrite: true, canOpenWorkspace: true };
 
   test('only test cases without a script need one written', () => {
@@ -123,5 +130,18 @@ describe('the run buttons follow every route they call (spec 0014, AC-10)', () =
 
   test('a role that may write scripts is never blocked by missing ones', () => {
     expect(runSelectedState(['b', 'c'], testCases, all).blocked).toBeNull();
+  });
+
+  test('an unapproved test case blocks the whole selection, named before any script is written (spec 0015, AC-2)', () => {
+    const waiting = [...testCases, { id: 'd', title: 'D', playwright_script: 'x', evaluation_status: 'needs_review' as const }];
+    expect(runSelectedState(['a', 'd'], waiting, all).blocked).toBe('Approve these test cases before they run: D.');
+    // It comes before the missing script reason.
+    expect(runSelectedState(['b', 'd'], waiting, { ...all, canWrite: false }).blocked).toBe('Approve these test cases before they run: D.');
+  });
+
+  test('a long refusal names five and counts the rest', () => {
+    const many = Array.from({ length: 7 }, (_, i) => ({ id: `p${i}`, title: `P${i}`, playwright_script: 'x', evaluation_status: 'pending' as const }));
+    expect(runSelectedState(many.map(({ id }) => id), many, all).blocked)
+      .toBe('Approve these test cases before they run: P0, P1, P2, P3, P4 and 2 more.');
   });
 });

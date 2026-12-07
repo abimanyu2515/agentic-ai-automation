@@ -25,10 +25,12 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 11 | AI accessibility testing agent | Quality checks | in-progress |
 | 12 | Batch run identity | Quality checks | in-progress |
 | 13 | Visual Regression Agent | Quality checks | in-progress |
-| 14 | Approval Enforcement | Quality checks | in-progress |
-| 15 | LLM Guardrails | Quality checks | in-progress |
+| 14 | Approval Enforcement | Quality checks | done |
+| 15 | LLM Guardrails | Quality checks | done |
 | 16 | AI Transparency | Quality checks | done |
-| 17 | Next.js frontend and workspace | Frontend platform | in-progress |
+| 17 | Compliance documents | Quality checks | done |
+| 18 | SQLite fallback schema sync | Platform reliability | done |
+| 19 | Next.js frontend and workspace | Frontend platform | in-progress |
 
 ## Existing product
 
@@ -221,22 +223,22 @@ Screenshot the pages each test visits, compare them with approved baselines, let
 - [ ] Verify it: `/check verify visual regression agent`
 - [x] Test it: `/test visual regression agent`
 
-### 14. Approval Enforcement · in-progress · from spec 0014
+### 14. Approval Enforcement · done · from spec 0014
 Make human approval a condition for every run of a test case, and record who approved.
 **Done when:** single, batch, chat and workspace runs refuse an unapproved test case, approving needs the approve permission and stores the approver with an audit entry, and a hand edit of an approved test case needs a new approval.
 - [x] Design it (spec): [0015](../specs/0015-approval-enforcement/index.md)
 - Code: `backend/services/approval_service.py`, `backend/services/project_service.py`, `backend/services/execution_service.py`, `backend/services/workflow_service.py`, `backend/services/chat_actions.py`, `backend/main.py`, `backend/playwrightt/lib/backend-auth.ts`, `backend/playwrightt/app/`, `frontend/js/app.js`, `frontend/js/components.js`
 - [x] Build it
-- [ ] Verify it: `/check verify approval enforcement`
+- [x] Verify it: `/check verify approval enforcement`
 - [x] Test it
 
-### 15. LLM Guardrails · in-progress · from spec 0016
+### 15. LLM Guardrails · done · from spec 0016
 Keep personal data out of what the LLM provider and LangSmith receive, without changing what users see.
 **Done when:** every LLM call masks personal data and vault values before sending, answers come back with the real values, LangSmith only holds placeholders, and the input checks refuse oversized prompts and strip hidden characters.
 - [x] Design it (spec): [0016](../specs/0016-llm-guardrails/index.md)
 - Code: `backend/services/llm_guardrails.py`, `backend/services/llm.py`, `backend/graph/workflow.py`, `backend/agents/knowledge_retrieval_agent.py`, `backend/services/langsmith_tracer.py`, `backend/config/settings.py`
 - [x] Build it
-- [ ] Verify it: `/check verify llm guardrails`
+- [x] Verify it: `/check verify llm guardrails`
 - [x] Test it
 
 ### 16. AI Transparency · done · from spec 0017
@@ -248,9 +250,36 @@ Tell users when they talk to an AI and which content an AI wrote, and record whi
 - [x] Verify it: `/check verify ai transparency`
 - [x] Test it
 
+### 17. Compliance Documents · done · from spec 0018
+Write down what the system is, its risk class, where data goes, which outside services get it, and how long it is kept, so a reviewer can check it against the EU AI Act. Step 5 after specs 0014 to 0017.
+**Done when:** `docs/compliance/` holds a risk classification signed off by a person, a system description, a data flow, a provider list and a retention table with its gaps listed, and a test fails when the provider list or retention values drift from the code and settings.
+- [x] Design it (spec): [0018](../specs/0018-compliance-documents/index.md)
+- [x] Build it: `/develop compliance documents`
+  - [x] Table parser, providers.md, and the LLM provider check (AC-5, AC-9, AC-12, AC-13)
+  - [x] Network import and fetch scans, internal and target app rows, stray debug script removed (AC-5, AC-7, AC-8)
+  - [x] retention.md with Gaps, defect cache constant, and the retention check (AC-6, AC-10)
+  - [x] system-description.md with the agents check, data-flow.md, risk-classification.md, README (AC-1 to AC-4, AC-11)
+- [x] Verify it: `/check verify compliance documents`
+- [x] Test it: `/test compliance documents`
+
+## Platform reliability
+
+### 18. SQLite Fallback Schema Sync · done
+Bring an older `local_fallback.db` up to the current model when the app starts, so code that reads a full row stops failing or silently losing data (the audit bug fixed in `ce3d2f2`).
+**Done when:** startup on the JSON provider adds every missing column and index to the existing SQLite tables after a backup, keeps all data, stops with a clear error on a column SQLite can't add, and a test fails when a new column or table would break that.
+- [x] Design it (spec): [0019](../specs/0019-sqlite-fallback-schema-sync/index.md)
+- Code: `backend/database/sqlite_schema_sync.py`, `backend/database/sqlite_schema_baseline.json`, `backend/main.py`, `backend/tests/test_sqlite_schema_sync.py`, `.gitignore`
+- [x] Build it: `/develop sqlite fallback schema sync`
+  - [x] Column pass with backup, explicit transaction and the SQLite judged addable check, wired into startup (AC-1, AC-3, AC-4, AC-5, AC-6, AC-8, AC-10)
+  - [x] Index pass with the unique index skip (AC-2, AC-5)
+  - [x] Baseline file, `--write-baseline`, and the lint tests (AC-7)
+  - [x] Workaround comments point at spec 0019 (AC-9)
+- [x] Verify it: `/check verify sqlite fallback schema sync`
+- [x] Test it: `/test sqlite fallback schema sync`
+
 ## Frontend platform
 
-### 17. Next.js frontend and workspace · in-progress
+### 19. Next.js frontend and workspace · in-progress
 Move the whole user interface from the HTML and JavaScript served on port 8000 to one Next.js app on port 3000, and move the Playwright execution workspace out of `backend/playwrightt` into that same app. FastAPI keeps login, the database, the agents, and the other backend work.
 **Done when:** every old view works as a React page on port 3000 with cookie login, every run path works from `frontend/`, running a script needs a login and a permission, approved visual baselines still apply, and the old UI is deleted with port 8000 redirecting to the new app.
 - [x] Design it (spec): `/architect Next.js frontend and workspace`
@@ -268,6 +297,12 @@ Move the whole user interface from the HTML and JavaScript served on port 8000 t
 
 ## Deferred
 
+- SQLite fallback handling for renamed, retyped or dropped columns, or a reset command (from spec 0019)
+- Cleanup of old `local_fallback.db.bak-` backups (from spec 0019)
+- Wrap the final `create_all` retry failure in `SchemaSyncError` with a clearer message (from spec 0019)
+
+- Retention limits for executions, run artifacts and screenshots, token usage, and uploaded knowledge files (from spec 0018 gaps)
+- Region and DPA columns in the provider list (from spec 0018)
 - AI label in the Next.js workspace script editor, and a stored model for accessibility and visual results (from spec 0017)
 - Name and address detection in LLM prompts, and masking of screenshots sent for visual triage (from spec 0016)
 

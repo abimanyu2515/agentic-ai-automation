@@ -1,0 +1,38 @@
+# Outside services that receive data
+
+Every service outside this application that receives data from it, what data goes there, and the code that sends it. `backend/tests/test_compliance_docs.py` fails when a file that makes outbound calls is not listed here, when an LLM provider the code accepts has no row, or when a cited path does not exist.
+
+Which LLM provider a deployment uses is a setting (`llm:` in `backend/config/default_config.yaml`, overridden per role in `.env`). Only the configured providers receive data; the table lists every provider the code accepts.
+
+Before any LLM call, `backend/services/llm_guardrails.py` (spec 0016) replaces email addresses, phone numbers, card numbers, IBANs, public IP addresses, and the project's vault username and password with placeholders. Person names, postal addresses, and other free text are not masked. LangSmith receives the same masked text.
+
+Some values stay readable on purpose, so tests and pages still make sense to the model:
+
+- email addresses on `example.com`, `example.org`, `example.net`, and the reserved test domains (`.test`, `.example`, `.invalid`, `.localhost`);
+- email addresses on any domain listed in `guardrails.allowed_email_domains` (empty by default; `LLM_PII_ALLOWED_EMAIL_DOMAINS` overrides it);
+- private and other non public IP addresses, and the host of the project's own target URL.
+
+Masking is on by default (`guardrails.pii_masking`). A deployment can turn it off with `LLM_PII_MASKING`; then all of the values above reach the provider and LangSmith as written. The removal of invisible characters and the prompt size limit still apply.
+
+## Providers
+
+| Service | Kind | Data sent | Code location |
+|---|---|---|---|
+| `openai` OpenAI | llm | Prompts built from requirements, Jira stories, scenarios, test cases, page text, test data, error logs, and chat messages, after masking; screenshots for visual triage (not masked) | `backend/services/llm.py` |
+| `anthropic` Anthropic | llm | Same as OpenAI | `backend/services/llm.py` |
+| `groq` Groq | llm | Same as OpenAI | `backend/services/llm.py` |
+| `gemini` Google Gemini | llm | Same as OpenAI | `backend/services/llm.py` |
+| `nvidia` NVIDIA NIM | llm | Same as OpenAI | `backend/services/llm.py` |
+| `ollama` Ollama | llm-local | Same as OpenAI; runs on a host the organisation controls, so data does not leave it unless that host is remote | `backend/services/llm.py` |
+| LangSmith | tracing | When tracing is on: masked prompts and answers, agent span inputs and outputs, model names, token counts, masking counts | `backend/services/langsmith_tracer.py`<br>`backend/services/llm.py`<br>`backend/graph/workflow.py`<br>`backend/agents/knowledge_retrieval_agent.py` |
+| RAGFlow | knowledge | Uploaded project knowledge files and requirement text, as uploaded (not masked); search queries built from requirements | `backend/services/retrieval/ragflow.py` |
+| Jira | issue-tracker | Bug reports and stories written by agents (title, description, steps, failure analysis, screenshots as attachments), comments, status changes, the reviewer's name and email when assigning; reads stories and issues back | `backend/services/jira_service.py` |
+| SMTP email | email | Weekly self healing digest: recipient email addresses, project and test case names, healed locators and run summaries | `backend/services/email_service.py` |
+| Project target applications | target-app | Browser traffic of test runs to each project's target URL, including the project's vault credentials typed into login forms and the test data in scripts | `backend/services/playwright_runner.py`<br>`frontend/lib/playwright/execution-engine.ts` |
+| Backend and workspace (loopback) | internal | Calls between this backend and its Next.js app only, or from the app's pages to its own origin: execution status, settings, approval checks, credentials for a run | `backend/services/report_service.py`<br>`frontend/lib/playwright/execution-engine.ts`<br>`frontend/lib/server/backend.ts`<br>`frontend/lib/server/run-guard.ts`<br>`frontend/lib/api/client.ts`<br>`frontend/app/api/status/route.ts`<br>`frontend/app/api/backend-status/route.ts`<br>`frontend/components/executions/report-page.tsx`<br>`frontend/components/shell/backend-banner.tsx` |
+
+## Not listed
+
+- The user's browser talking to this application's own API.
+- The PostgreSQL database, when configured, which the organisation runs itself. Its contents are covered in [retention.md](retention.md).
+- The model price map `litellm` downloads from GitHub (`raw.githubusercontent.com`) when it is imported. This is a plain GET that sends no project or personal data, only the server's IP address. If the download fails, litellm uses the copy bundled with it. Setting `LITELLM_LOCAL_MODEL_COST_MAP=True` stops the download.

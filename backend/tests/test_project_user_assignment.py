@@ -205,3 +205,34 @@ def test_assigning_works_on_an_older_sqlite_schema(tmp_path):
     assert db.query(ProjectUserDB).filter(ProjectUserDB.user_id == member.id).one().project_id == project.id
     db.close()
     engine.dispose()
+
+
+def test_audit_entry_is_kept_on_an_older_sqlite_schema():
+    """The project check must not load every model column, or an older
+    `projects` table fails the query and the audit entry is silently lost."""
+    from sqlalchemy import text
+
+    import backend.database.db_models  # noqa: F401
+    from backend.database.db import Base
+    from backend.database.db_models import AuditLogDB
+    from backend.services.audit_service import log_audit
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+
+    @event.listens_for(engine, "connect")
+    def _foreign_keys_on(dbapi_connection, _record):
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+    with engine.begin() as conn:
+        conn.execute(text(OLD_PROJECTS_DDL))
+    Base.metadata.create_all(engine, tables=[Base.metadata.tables[n] for n in ("users", "audit_logs")])
+    db = sessionmaker(bind=engine)()
+    project_id = uuid4()
+
+    log_audit(db, None, project_id, "update", "project", {"name": "Alpha"})
+
+    entry = db.query(AuditLogDB).one()
+    assert entry.project_id is None
+    assert entry.field_changes == {"name": "Alpha", "project_id": str(project_id)}
+    db.close()
+    engine.dispose()

@@ -20,6 +20,11 @@ test('a full answer gives its columns, rows, counts, and assumptions', () => {
   });
 });
 
+test('it counts the test cases that wait for review, and none when the backend does not say (spec 0015, AC-10)', () => {
+  expect(summarizeTestData({ ...result(), needs_review_ids: ['tc-1', 'tc-2'] }).waiting).toBe(2);
+  expect(summarizeTestData(result()).waiting).toBe(0);
+});
+
 test('without a header the columns come from the first row, and missing counts are 0', () => {
   const summary = summarizeTestData(result({ sample_dataset: { rows }, coverage_summary: undefined, context_understood: { assumptions: ['Old key'] } }));
   expect(summary.columns).toEqual(['email', 'valid']);

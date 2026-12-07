@@ -7,7 +7,7 @@ Setup: start the backend and the workspace with the same `WORKSPACE_WEBHOOK_SECR
 - [x] `pytest -q backend/tests/test_chat_action_catalog.py` passes. → AC-2, AC-6, AC-7
 - [x] `pytest -q backend/tests/test_test_data_workflow.py backend/tests/test_workflow_service_langgraph.py` passes. → AC-5, AC-9, AC-10
 - [x] `npx playwright test e2e/approval-enforcement.spec.ts --project=chromium` in `backend/` passes. → AC-2, AC-6, AC-7, AC-10
-- [x] `pytest -q` is green and `pnpm --dir backend/playwrightt build` succeeds.
+- [x] `pytest -q` is green and `pnpm --dir frontend build` succeeds.
 
 ## Real servers and browser runs
 Done on a throwaway copy of the app with its own database and a small local page.
@@ -19,5 +19,5 @@ Done on a throwaway copy of the app with its own database and a small local page
 - [x] The workspace page names the unapproved test cases and disables Run, also with `auto_run=1`. The editor of an approved test case is read only. → AC-4
 
 ## UI / manual
-- [ ] Run TestDataAgent with a real requirement, approve some of the 20 test cases, generate their scripts, and run them. → AC-5, AC-10
-- [ ] Approve and run a test case from chat with a real LLM. → AC-2, AC-6
+- [x] Run TestDataAgent with a real requirement, approve some of the 20 test cases, generate their scripts, and run them. → AC-5, AC-10
+- [x] Approve and run a test case from chat with a real LLM. → AC-2, AC-6

@@ -1,3 +1,4 @@
+import type { ProvenanceMap } from '@/lib/ai-provenance';
 import { ApiError, api } from './client';
 
 export type EvaluationStatus = 'pending' | 'approved' | 'needs_review' | 'rejected';
@@ -19,6 +20,8 @@ export interface ScriptHeal {
   created_at: string;
   decided_by: string | null;
   decided_at: string | null;
+  /** `new_script` and `old_script` (spec 0017). */
+  ai_provenance?: ProvenanceMap;
 }
 
 export interface TestCase {
@@ -45,6 +48,11 @@ export interface TestCase {
   jira_sync_status: string | null;
   test_data_sets: Record<string, string>[];
   latest_script_heal: ScriptHeal | null;
+  /** Who approved it and when (spec 0015). Approvals from before then may have no name. */
+  reviewer?: string | null;
+  approved_at?: string | null;
+  /** `steps`, `test_data`, and `script` (spec 0017). */
+  ai_provenance?: ProvenanceMap;
 }
 
 export type TestCaseChange = Partial<Pick<TestCase, 'title' | 'steps' | 'expected_result' | 'evaluation_status' | 'confidence'>>;

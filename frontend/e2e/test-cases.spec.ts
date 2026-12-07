@@ -6,7 +6,7 @@ import AxeBuilder from '@axe-core/playwright';
 // and scripts come from an LLM and no test may change real data.
 const PROJECT = '22222222-2222-4222-8222-222222222222';
 const EVERYTHING = [
-  'TestCases.view', 'TestCases.create', 'TestCases.edit', 'TestCases.delete', 'Scenarios.view', 'Requirements.view',
+  'TestCases.view', 'TestCases.create', 'TestCases.edit', 'TestCases.approve', 'TestCases.delete', 'Scenarios.view', 'Requirements.view',
   'Playwright.view', 'Playwright.create', 'Executions.create',
 ];
 
@@ -189,18 +189,33 @@ test('a row opens to its steps, data, script repair, and actions', async ({ page
   ]);
 });
 
-test('scripts are written before a batch runs, and generation goes on when you leave', async ({ page }) => {
-  const { writes, finishGenerating } = await fakeBackend(page);
+test('an unapproved case blocks a batch, and scripts are written before it runs once approved', async ({ page }) => {
+  const { writes } = await fakeBackend(page);
   await page.goto(at('test-cases'));
   await page.getByRole('checkbox', { name: 'Select Case t1' }).click();
   await page.getByRole('checkbox', { name: 'Select Case t3' }).click();
-  await page.getByRole('button', { name: 'Run Selected on Backend' }).click();
+  // Spec 0015, AC-2: the backend refuses the whole batch, so it is named before any script is written.
+  const backend = page.getByRole('button', { name: 'Run Selected on Backend' });
+  await expect(backend).toBeDisabled();
+  await expect(backend).toHaveAccessibleDescription('Approve these test cases before they run: Case t1.');
+
+  await page.getByRole('button', { name: 'Case t1', exact: true }).click();
+  await page.getByRole('button', { name: 'Approve Case t1' }).click();
+  // A decided case leaves the selection, so it is chosen again.
+  await expect(page.getByRole('checkbox', { name: 'Select Case t1' })).not.toBeChecked();
+  await page.getByRole('checkbox', { name: 'Select Case t1' }).click();
+  await expect(backend).toBeEnabled();
+  await backend.click();
   await expect(page).toHaveURL(at('batches/batch-1'), { timeout: 60_000 });
   expect(writes.map(({ path, body }) => [path.split('/').slice(-2).join('/'), body])).toEqual([
+    ['testcases/t1', { evaluation_status: 'approved' }],
     ['generate-script/jobs', { framework: 'playwright' }],
     ['batches/execute', ['t1', 't3']],
   ]);
+});
 
+test('generation goes on when you leave', async ({ page }) => {
+  const { finishGenerating } = await fakeBackend(page);
   await page.goto(at('test-cases'));
   await page.getByRole('button', { name: 'Generate & Evaluate Test Cases' }).click();
   await expect(page.getByRole('button', { name: 'Writing test cases' })).toBeDisabled();
@@ -240,15 +255,16 @@ test('a role that may run but not write scripts is told why, and nothing starts'
   const main = page.getByRole('main');
   // No Playwright.view: the workspace button is hidden.
   await expect(main.getByRole('button', { name: 'Run Selected Batch' })).toHaveCount(0);
+  // TestCases.edit without TestCases.approve: no decisions (spec 0015, AC-6).
+  await expect(main.getByRole('button', { name: /Approve|Reject/ })).toHaveCount(0);
   const backend = main.getByRole('button', { name: 'Run Selected on Backend' });
 
   await page.getByRole('checkbox', { name: 'Select Case t3' }).click();
   await expect(backend).toBeEnabled();
   await page.getByRole('checkbox', { name: 'Select Case t1' }).click();
   await expect(backend).toBeDisabled();
-  await expect(backend).toHaveAccessibleDescription(
-    '1 selected test case has no script, and writing scripts needs the Playwright.create permission.',
-  );
+  // t1 waits for review, which comes before its missing script (spec 0015, AC-2).
+  await expect(backend).toHaveAccessibleDescription('Approve these test cases before they run: Case t1.');
 
   // No Playwright.create: no test data on a row, even with TestCases.edit.
   await page.getByRole('button', { name: 'Case t3', exact: true }).click();

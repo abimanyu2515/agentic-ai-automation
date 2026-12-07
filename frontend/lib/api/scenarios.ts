@@ -1,3 +1,4 @@
+import type { ProvenanceMap } from '@/lib/ai-provenance';
 import { api } from './client';
 
 export interface Scenario {
@@ -18,6 +19,8 @@ export interface Scenario {
   jira_sync_status: string | null;
   /** The result of the last sync. Jira traceability reads it before `jira_sync_status`. */
   last_jira_sync_status?: string | null;
+  /** `content` (spec 0017). */
+  ai_provenance?: ProvenanceMap;
 }
 
 export type ScenarioChange = Partial<Pick<Scenario, 'scenario_name' | 'description' | 'priority' | 'approved' | 'rejected'>>;

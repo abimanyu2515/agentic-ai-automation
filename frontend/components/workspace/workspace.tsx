@@ -46,7 +46,6 @@ import {
   saveScript,
   startRun,
 } from '@/lib/api/workspace';
-import { takeRunOffer } from '@/lib/auto-run';
 import { routes } from '@/lib/routes';
 import { runStatusLook } from '@/lib/run-status';
 import { cn } from '@/lib/utils';
@@ -150,9 +149,8 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
           if (left || test_cases.length === 0) return;
           setBatchTestCases(test_cases);
           showBatchCase(test_cases[0], 'Batch case');
-          // The old UI's `auto_run=1`, or the offer of "Generate test data and run".
-          // Either way it only asks; nothing runs without a click.
-          setIsAskingToRun(takeRunOffer(projectId, batchIds.split(',')) || askToRun);
+          // The old UI's `auto_run=1`. It only asks; nothing runs without a click.
+          setIsAskingToRun(askToRun);
           return;
         }
         if (initialTestCaseId) {

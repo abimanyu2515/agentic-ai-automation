@@ -11,12 +11,14 @@ export interface TestDataSummary {
   negative: number;
   boundary: number;
   assumptions: string[];
+  /** How many of the test cases wait for review before they can run (spec 0015, AC-10). */
+  waiting: number;
 }
 
 const count = (value: unknown) => (Number.isFinite(Number(value)) ? Number(value) : 0);
 
 /** Reads the answer as the old view did, and refuses one with the wrong number of rows or test cases. */
-export function summarizeTestData({ test_data_report: report, test_case_ids: ids }: TestDataResult): TestDataSummary {
+export function summarizeTestData({ test_data_report: report, test_case_ids: ids, needs_review_ids: waiting = [] }: TestDataResult): TestDataSummary {
   if (ids.length !== TEST_DATA_ROWS) {
     throw new Error(`Expected ${TEST_DATA_ROWS} test cases for this run, received ${ids.length}.`);
   }
@@ -35,6 +37,7 @@ export function summarizeTestData({ test_data_report: report, test_case_ids: ids
     negative: count(coverage.negative_cases),
     boundary: count(coverage.boundary_cases),
     assumptions: context.assumptions_and_questions ?? context.assumptions ?? [],
+    waiting: waiting.length,
   };
 }
 

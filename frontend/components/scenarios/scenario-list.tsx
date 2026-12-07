@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CheckIcon, ChevronRightIcon, XIcon } from 'lucide-react';
 import { toast } from 'sonner';
+import { AiLabel } from '@/components/ai-label';
 import { SyncToJiraDialog } from '@/components/requirements/sync-to-jira-dialog';
 import { useCan } from '@/components/shell/providers';
 import {
@@ -37,7 +38,8 @@ interface ListProps {
 
 export function ScenarioList({ projectId, scenarios, requirements, isQueue = false, empty }: ListProps) {
   const client = useQueryClient();
-  const canEdit = useCan('Scenarios.edit');
+  // Deciding needs the approve permission as well as the edit one (spec 0015, AC-6).
+  const canDecide = useCanDecide();
   const section = useRef<HTMLElement>(null);
   const [isAsking, setIsAsking] = useState(false);
 
@@ -67,7 +69,7 @@ export function ScenarioList({ projectId, scenarios, requirements, isQueue = fal
   return (
     <section ref={section} tabIndex={-1} aria-label="Scenarios" className="flex flex-col gap-3 outline-none">
       {!length && empty}
-      {length > 0 && canEdit && (
+      {length > 0 && canDecide && (
         <div className="flex flex-wrap items-center gap-2">
           <p role="status" className="mr-auto text-muted-foreground">{chosen.length} of {length} selected</p>
           {isSaving && <Spinner />}
@@ -87,7 +89,7 @@ export function ScenarioList({ projectId, scenarios, requirements, isQueue = fal
           <Table>
             <TableHeader>
               <TableRow>
-                {canEdit && (
+                {canDecide && (
                   <TableHead className="w-10">
                     <Checkbox
                       aria-label="Select all scenarios" checked={chosen.length === length} disabled={isSaving}
@@ -162,12 +164,12 @@ interface RowProps {
 }
 
 function ScenarioRows({ projectId, scenario, requirement, isQueue, isSelected, onSelect, reason, isSaving, onDecide }: RowProps) {
-  const canEdit = useCan('Scenarios.edit');
+  const canDecide = useCanDecide();
   const [isOpen, setIsOpen] = useState(false);
   const { id, scenario_name: name, approved, rejected } = scenario;
   const detailsId = `scenario-${id}`;
 
-  const decisionButtons = canEdit && (
+  const decisionButtons = canDecide && (
     <>
       {!approved && (
         <Button variant="outline" size="sm" disabled={isSaving} aria-label={`Approve ${name}`} onClick={() => onDecide('approve')}>
@@ -185,7 +187,7 @@ function ScenarioRows({ projectId, scenario, requirement, isQueue, isSelected, o
   return (
     <>
       <TableRow edge={approved ? 'success' : rejected ? 'destructive' : 'warning'} data-state={isSelected ? 'selected' : undefined}>
-        {canEdit && (
+        {canDecide && (
           <TableCell>
             <Checkbox aria-label={`Select ${name}`} checked={isSelected} disabled={isSaving} onCheckedChange={onSelect} />
           </TableCell>
@@ -199,6 +201,7 @@ function ScenarioRows({ projectId, scenario, requirement, isQueue, isSelected, o
             <ChevronRightIcon aria-hidden className={isOpen ? 'mt-0.5 size-4 shrink-0 rotate-90' : 'mt-0.5 size-4 shrink-0'} />
             {name}
           </button>
+          <div className="mt-1 ml-6"><AiLabel provenance={scenario.ai_provenance?.content} unknownIsAI /></div>
           {isQueue && <p className="mt-1 ml-6 text-muted-foreground">{requirement ? requirementLabel(requirement) : 'Unknown requirement'}</p>}
           {reason && <p className="mt-1 text-destructive">Not saved: {reason}</p>}
         </TableCell>
@@ -208,7 +211,7 @@ function ScenarioRows({ projectId, scenario, requirement, isQueue, isSelected, o
       </TableRow>
       {isOpen && (
         <TableRow id={detailsId} className="hover:bg-transparent">
-          <TableCell colSpan={5 + Number(canEdit)} className="whitespace-normal">
+          <TableCell colSpan={5 + Number(canDecide)} className="whitespace-normal">
             <div className="flex flex-col gap-5 py-2">
               <Detail title="Description and steps">
                 <pre className="rounded-lg border bg-field p-3 font-mono text-sm break-words whitespace-pre-wrap">{scenario.description}</pre>
@@ -228,6 +231,12 @@ function ScenarioRows({ projectId, scenario, requirement, isQueue, isSelected, o
       )}
     </>
   );
+}
+
+function useCanDecide() {
+  const canEdit = useCan('Scenarios.edit');
+  const canApprove = useCan('Scenarios.approve');
+  return canEdit && canApprove;
 }
 
 function Status({ scenario }: { scenario: Scenario }) {

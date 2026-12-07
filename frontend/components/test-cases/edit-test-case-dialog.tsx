@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Controller, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
+import { useCan } from '@/components/shell/providers';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
@@ -49,6 +50,11 @@ export function EditTestCaseDialog({ projectId, testCase, open, onOpenChange }: 
 
 function TestCaseForm({ projectId, testCase, onDone }: { projectId: string; testCase: TestCase; onDone: () => void }) {
   const client = useQueryClient();
+  // Approving and rejecting need the approve permission (spec 0015, AC-6). Keeping
+  // the current status is not a decision, so it stays in the list.
+  const canApprove = useCan('TestCases.approve');
+  const statuses = STATUSES.filter(({ value }) =>
+    canApprove || value === testCase.evaluation_status || (value !== 'approved' && value !== 'rejected'));
   const { control, register, handleSubmit, formState: { errors } } = useForm({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -62,9 +68,14 @@ function TestCaseForm({ projectId, testCase, onDone }: { projectId: string; test
   const save = useMutation({
     mutationFn: ({ steps, confidence, ...rest }: z.infer<typeof schema>) =>
       updateTestCase(projectId, testCase.id, { ...rest, steps: stepsFromText(steps), confidence: confidence / 100 }),
-    onSuccess: () => {
+    onSuccess: (saved) => {
       void client.invalidateQueries({ queryKey: keys.testCases(projectId) });
-      toast.success('Test case saved');
+      // A changed approved test case goes back to review (spec 0015, AC-8).
+      if (testCase.evaluation_status === 'approved' && saved.evaluation_status === 'needs_review') {
+        toast.info('Saved. The test case changed, so it needs a new approval before it can run.');
+      } else {
+        toast.success('Test case saved');
+      }
       onDone();
     },
   });
@@ -104,11 +115,11 @@ function TestCaseForm({ projectId, testCase, onDone }: { projectId: string; test
             render={({ field }) => (
               <Field>
                 <FieldLabel htmlFor="test-case-evaluation">Evaluation</FieldLabel>
-                <Select items={STATUSES} value={field.value} onValueChange={field.onChange}>
+                <Select items={statuses} value={field.value} onValueChange={field.onChange}>
                   <SelectTrigger id="test-case-evaluation" ref={field.ref} onBlur={field.onBlur} className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
-                      {STATUSES.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                      {statuses.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
                     </SelectGroup>
                   </SelectContent>
                 </Select>

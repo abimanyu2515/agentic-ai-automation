@@ -1,3 +1,4 @@
+import type { ProvenanceMap } from '@/lib/ai-provenance';
 import { api } from './client';
 
 // Backend runs, batches, self healing runs, bug reports, and reports (spec 0014, task 8).
@@ -36,6 +37,8 @@ export interface SavedRun {
   bug_report_id: string | null;
   heal_rerun_of: string | null;
   heal_ids: string[] | null;
+  /** `analysis`, the failure analysis (spec 0017). */
+  ai_provenance?: ProvenanceMap;
 }
 
 export interface RunDetail {
@@ -98,6 +101,8 @@ export interface BugReport {
   submit_error: string | null;
   dismiss_reason: string | null;
   updated_at: string;
+  /** `draft`. Missing when the draft was written from rules, without AI (spec 0017, AC-3). */
+  ai_provenance?: ProvenanceMap;
 }
 
 export type BugChange = Pick<BugReport, 'title' | 'summary' | 'steps_to_reproduce' | 'expected_result' | 'actual_result' | 'severity' | 'priority'>;

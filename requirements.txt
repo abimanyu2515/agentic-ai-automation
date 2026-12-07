@@ -9,7 +9,7 @@ langgraph>=0.2.50
 # 1.13.x .pyd is blocked by Windows Smart App Control; 1.12.2 loads
 ormsgpack==1.12.2
 langchain-core>=0.3.0
-langsmith>=0.1.0
+langsmith>=0.14.0  # configure(client=...) and Client(anonymizer=...) mask traces (spec 0016)
 
 sqlalchemy>=2.0.0
 alembic>=1.13.0

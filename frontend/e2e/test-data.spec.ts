@@ -48,6 +48,8 @@ async function fakeBackend(page: Page, permissions = EVERYTHING) {
       return route.fulfill({
         json: {
           test_case_ids: Array.from({ length: 20 }, (_, index) => `tc-${index}`),
+          // Spec 0015, AC-10: new test cases wait for review.
+          needs_review_ids: Array.from({ length: 18 }, (_, index) => `tc-${index}`),
           test_data_report: {
             sample_dataset: { header: ['email', 'expected'], rows, csv_text: 'email,expected\n' },
             coverage_summary: { positive_cases: 12, negative_cases: 6, boundary_cases: 2 },
@@ -67,8 +69,6 @@ test('a run goes on when you leave the page, and its rows show as text when you 
   page.on('dialog', (dialog) => { alerted = true; void dialog.dismiss(); });
 
   await page.goto(`/projects/${PROJECT}/test-data?requirement=req-1`);
-  // Without Executions.create there is nothing to run.
-  await expect(page.getByRole('button', { name: 'Generate test data and run' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Run TestDataAgent' }).click();
   await expect(page.getByRole('button', { name: 'Generating test data and cases' })).toBeDisabled();
   expect(backend.asked).toEqual([`/projects/${PROJECT}/requirements/req-1/generate-testdata-tests?generate_scripts=false`]);
@@ -78,7 +78,9 @@ test('a run goes on when you leave the page, and its rows show as text when you 
   backend.release();
   await page.goBack();
 
-  await expect(page.getByRole('heading', { name: 'Generated and saved 20 test data rows and approved test cases' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Generated and saved 20 test data rows and their test cases' })).toBeVisible();
+  await expect(page.getByText('18 of the test cases wait for review.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Review them in Test Cases' })).toHaveAttribute('href', `/projects/${PROJECT}/test-cases?requirement=req-1`);
   await expect(page.getByText('Positive 12')).toBeVisible();
   await expect(page.getByText('Boundary 2')).toBeVisible();
   await expect(page.getByText('Emails are unique.')).toBeVisible();
@@ -104,31 +106,9 @@ test('a role that cannot create test cases sees no run button', async ({ page })
   await expect(page.getByRole('button', { name: 'Run TestDataAgent' })).toHaveCount(0);
 });
 
-test('generate and run opens the workspace, which asks once and never runs by itself', async ({ page }) => {
-  const backend = await fakeBackend(page, [...EVERYTHING, 'Executions.create', 'Playwright.view', 'TestCases.edit']);
-  backend.release();
-  const starts: string[] = [];
-  page.on('request', (request) => request.url().endsWith('/api/execute') && starts.push(request.url()));
-  await page.route('**/api/status?*', (route) => route.fulfill({ json: { executions: [], queue: [], current: null, workspaceIds: [] } }));
-
+test('nothing runs from here, even for a role that may run: the test cases wait for review (spec 0015, AC-10)', async ({ page }) => {
+  await fakeBackend(page, [...EVERYTHING, 'Executions.create', 'Playwright.view', 'TestCases.edit']);
   await page.goto(`/projects/${PROJECT}/test-data?requirement=req-1`);
-  await page.getByRole('button', { name: 'Generate test data and run' }).click();
-  await expect(page).toHaveURL(/\/workspace\?test_case_ids=tc-0%2Ctc-1/);
-  // One call writes the data, the test cases, and their scripts.
-  expect(backend.asked).toEqual([`/projects/${PROJECT}/requirements/req-1/generate-testdata-tests`]);
-
-  const question = page.getByRole('alertdialog');
-  await expect(question).toContainText('Run these test cases?');
-  await expect(question).toContainText('20 test cases');
-  await question.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByText('Batch queue, 20 test cases')).toBeVisible();
-
-  // The offer lived in memory: a reload, or the same link, does not ask again.
-  await page.reload();
-  await expect(page.getByText('Batch queue, 20 test cases')).toBeVisible();
-  await expect(question).toBeHidden();
-  expect(starts).toEqual([]);
-
-  const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
-  expect(violations).toEqual([]);
+  await expect(page.getByRole('button', { name: 'Run TestDataAgent' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Generate test data and run' })).toHaveCount(0);
 });

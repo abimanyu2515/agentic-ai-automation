@@ -51,6 +51,7 @@ report_*.pdf
 
 # Databases
 *.db
+*.db.bak-*
 *.sqlite
 backend/database/vault.json
 backend/database/token_usage.jsonl

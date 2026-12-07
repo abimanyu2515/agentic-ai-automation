@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { LoadError, PageHeader, PageLoading } from '@/components/page';
 import { useCan } from '@/components/shell/providers';
+import { AiLabel } from '@/components/ai-label';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -201,6 +202,10 @@ function BugDetail({ projectId, report, onClose }: { projectId: string; report: 
           <h2 className="sr-only">Bug report</h2>
           <Badge variant={BUG_STATUS[report.status]?.variant ?? 'outline'}>{BUG_STATUS[report.status]?.label ?? report.status}</Badge>
           {key && <JiraKey report={report} />}
+          {/* Who wrote the draft (spec 0017). The rule fallback is not AI (AC-3). */}
+          {report.ai_provenance?.draft
+            ? <AiLabel provenance={report.ai_provenance.draft} label="AI draft" />
+            : <Badge variant="outline">Written from rules, not by AI</Badge>}
         </CardTitle>
         <Button variant="ghost" size="icon-sm" aria-label="Close the bug report" onClick={onClose}><XIcon /></Button>
       </CardHeader>

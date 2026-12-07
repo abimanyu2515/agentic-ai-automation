@@ -8,7 +8,7 @@
 Generated and hand written Playwright scripts run on the server. Before this spec they could read every server secret and use any Node module. This spec gives a script only the environment it needs, and checks each script against one set of safety rules before it runs.
 
 - **Minimal environment.** Both runners pass system basics, the run's settings and the project's `TARGET_*` values. API keys, the database URL and the webhook secret are never passed.
-- **Safety check.** `backend/playwrightt/lib/script-safety.js` parses a script and refuses modules, files, processes, other environment variables and code built from text. Python uses the same file through `backend/services/script_safety.py`.
+- **Safety check.** `frontend/lib/playwright/script-safety.js` parses a script and refuses modules, files, processes, other environment variables and code built from text. Python uses the same file through `backend/services/script_safety.py`.
 - **Enforcement.** An unsafe script is not run and not saved, and the reason names the line and the rule.
 
 ## Requirements

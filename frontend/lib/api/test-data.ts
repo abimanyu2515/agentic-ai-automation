@@ -21,23 +21,18 @@ export interface TestDataReport {
 export interface TestDataResult {
   test_data_report: TestDataReport;
   test_case_ids: string[];
+  /** The test cases that wait for a person before they can run (spec 0015, AC-10). */
+  needs_review_ids?: string[];
 }
 
-/** 20 test data rows, and one approved test case for each, without scripts. May take minutes. */
+/**
+ * 20 test data rows and one test case for each, without scripts. May take minutes.
+ * New and changed test cases wait for review; scripts are written for approved ones
+ * only, so there is no "generate and run" any more (spec 0015, AC-10).
+ */
 export const generateTestDataCases = (projectId: string, requirementId: string, activityId: string) =>
   api<TestDataResult>(
     `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}`
       + '/generate-testdata-tests?generate_scripts=false',
-    { method: 'POST', headers: { 'X-Activity-Id': activityId } },
-  );
-
-/**
- * 20 test data rows, an approved test case for each, and their Playwright scripts, in one call.
- * Only for a Playwright project. Runs the agent once, where the old view called it twice.
- */
-export const generateTestDataWithScripts =(projectId: string, requirementId: string, activityId: string) =>
-  api<TestDataResult>(
-    `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}`
-      + '/generate-testdata-tests',
     { method: 'POST', headers: { 'X-Activity-Id': activityId } },
   );
