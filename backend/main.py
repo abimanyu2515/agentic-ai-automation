@@ -193,7 +193,8 @@ from backend.services.auth_service import REFRESH, hash_password, verify_passwor
 from backend.services.artifact_manager import find_published_screenshot, find_run_artifact, remove_orphaned_run_folders
 from backend.services.audit_service import log_audit
 from backend.services.golden_dataset_service import GoldenDatasetError, GoldenDatasetService, summary as golden_dataset_summary
-from backend.services.project_membership import assign_user
+from backend.services.project_membership import assign_user, release_deleted_project
+from backend.services.role_permissions import replace_role_permissions
 from backend.services.agent_activity import AgentActivityMiddleware, agent_activity_store, record_activity
 from backend.services.llm_context import LLMContextMiddleware
 from backend.services.token_usage_service import get_token_usage_service
@@ -2383,6 +2384,11 @@ def delete_project(
     success = project_service.delete_project(project_id)
     if not success:
         raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        release_deleted_project(db, project_id)
+    except Exception:
+        # The project is already deleted; a cleanup failure must not undo that answer.
+        logger.exception("Project memberships were not removed: project_id=%s", project_id)
     if project is not None:
         knowledge_service.project_deleted(project)
     return {"detail": "Project deleted successfully"}
@@ -3591,12 +3597,12 @@ class RoleCreate(BaseModel):
     name: str
 
 class RolePermissionsUpdate(BaseModel):
-    role_id: str
-    permission_ids: list[str]
+    role_id: UUID
+    permission_ids: list[UUID]
 
 class ProjectUserAssign(BaseModel):
-    user_id: str
-    role_id: str
+    user_id: UUID
+    role_id: UUID
 
 # ==========================================================
 # Object repository (spec 0004)
@@ -4140,17 +4146,13 @@ def update_role_permissions(
     db: Session = Depends(get_db),
     authorized: bool = Depends(has_permission("Permissions", "edit"))
 ):
-    role_uuid = UUID(payload.role_id)
-    db.query(RolePermissionDB).filter(RolePermissionDB.role_id == role_uuid).delete()
-    for p_id in payload.permission_ids:
-        rp = RolePermissionDB(role_id=role_uuid, permission_id=UUID(p_id))
-        db.add(rp)
-    db.commit()
-    
-    role = db.query(RoleDB).filter(RoleDB.id == role_uuid).first()
+    try:
+        role = replace_role_permissions(db, payload.role_id, payload.permission_ids)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
     log_audit(db, user.id, None, "UPDATE", "PERMISSION", {
-        "role_name": role.name if role else str(role_uuid),
-        "permission_count": len(payload.permission_ids)
+        "role_name": role.name,
+        "permission_count": len(set(payload.permission_ids))
     })
     return {"status": "success"}
 
@@ -4166,7 +4168,10 @@ def assign_user_to_project(
     project = require_project_access(
         user, project_id, db, projects=project_service, request=request, module="Users", action="edit",
     )
-    action_name, field_changes = assign_user(db, project, UUID(payload.user_id), UUID(payload.role_id))
+    try:
+        action_name, field_changes = assign_user(db, project, payload.user_id, payload.role_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
     log_audit(db, user.id, project_id, action_name, "USER", field_changes)
     return {"status": "success"}
 

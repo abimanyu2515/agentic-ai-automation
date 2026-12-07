@@ -16,12 +16,12 @@ table, never through the full `ProjectDB` model.
 from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import column, insert, inspect, select, table
+from sqlalchemy import column, insert, inspect, select, table, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from backend.database.db_models import ProjectDB, ProjectUserDB
+from backend.database.db_models import ProjectDB, ProjectUserDB, RoleDB, UserDB
 
 
 def _projects_table(names):
@@ -69,8 +69,13 @@ def ensure_project_row(db: Session, project) -> None:
 
 def assign_user(db: Session, project, user_id: UUID, role_id: UUID) -> tuple[str, dict]:
     """Add the user to the project with this role, or change their role.
-    Returns the audit action and field changes. Rolls back on a database error."""
+    Returns the audit action and field changes. Raises `LookupError` when the
+    user or role does not exist. Rolls back on a database error."""
     try:
+        if db.get(UserDB, user_id) is None:
+            raise LookupError("User not found")
+        if db.get(RoleDB, role_id) is None:
+            raise LookupError("Role not found")
         ensure_project_row(db, project)
         existing = db.query(ProjectUserDB).filter(
             ProjectUserDB.project_id == project.id,
@@ -90,3 +95,28 @@ def assign_user(db: Session, project, user_id: UUID, role_id: UUID) -> tuple[str
         db.rollback()
         raise
     return action, changes
+
+
+def release_deleted_project(db: Session, project_id: UUID) -> None:
+    """After a project is deleted, remove its memberships and mark its SQL
+    `projects` row deleted. With the JSON store that row is only a placeholder
+    the repository never touches; with PostgreSQL it is already marked, so the
+    update finds nothing. Only live columns are written (older SQLite files).
+    Rolls back on a database error."""
+    try:
+        db.query(ProjectUserDB).filter(ProjectUserDB.project_id == project_id).delete()
+        live = {col["name"] for col in inspect(db.connection()).get_columns("projects")}
+        if "is_deleted" in live:
+            values = {"is_deleted": True}
+            if "deleted_at" in live:
+                values["deleted_at"] = datetime.now(timezone.utc)
+            projects = _projects_table(["id", *values])
+            db.execute(
+                update(projects)
+                .where(projects.c.id == project_id, projects.c.is_deleted.is_(False))
+                .values(**values)
+            )
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise

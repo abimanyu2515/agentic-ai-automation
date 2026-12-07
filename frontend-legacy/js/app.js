@@ -5528,7 +5528,7 @@ class App {
       .filter(id => id !== null);
       
     try {
-      await API.updateRolePermissions(roleId, checkedPermissionIds);
+      await API.updatePermissions(roleId, checkedPermissionIds);
       this.addLog("Access control matrix updated successfully.");
       alert("Permissions grid updated successfully.");
       
