@@ -60,6 +60,8 @@ def test_personal_data_is_masked(text, kind):
     "Phone 000-000-0000 is a dummy",
     "Created at 1764931200 and private host 192.168.100.200",
     "Build 1.2.3.4567 and port 8080 1234",
+    "Timeouts 30000 60000 90000 in milliseconds",
+    "Limits 10000 20000 30000 40000 50000",
     "Selector #login > .btn:nth-child(2) and @media (max-width: 600px)",
 ])
 def test_ordinary_test_text_stays_readable(text):

@@ -313,6 +313,10 @@ class PromptGuard:
         digits = re.sub(r"\D", "", candidate)
         if not 9 <= len(digits) <= 15 or len(set(digits)) == 1:
             return False
+        if not candidate.startswith("+") and not 10 <= len(digits) <= 11:
+            # A national number has 10 or 11 digits. Longer runs of grouped
+            # numbers, such as "30000 60000 90000", are values, not phones.
+            return False
         if _DOTTED_QUAD.match(candidate):
             # An IPv4 address the IP check left readable (private, or the target host).
             return False
