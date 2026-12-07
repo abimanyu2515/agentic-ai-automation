@@ -2,7 +2,7 @@
 // lists running and finished runs, and the healing card shared by the live and the
 // finished run view.
 import { API } from './api.js?v=39';
-import { escapeHTML } from './components.js?v=15';
+import { escapeHTML } from './components.js?v=16';
 
 const esc = (value) => escapeHTML(value === null || value === undefined ? '' : String(value));
 

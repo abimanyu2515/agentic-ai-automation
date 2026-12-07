@@ -105,7 +105,7 @@ Spec 0020. Every `GET` route checks its caller too: `401` without a login (a Bea
 | `/projects/{id}/requirements` | `Requirements.view` | access |
 | `/projects/{id}/scenarios`, `/scenarios/{sid}/notes` | `Scenarios.view` | access; notes resolve the project from the scenario |
 | `/projects/{id}/testcases` | `TestCases.view` | access; or the secret |
-| `/projects/{id}/testcases/{tid}`, `/testcases/script-heals`, `/testcases/{tid}/notes` | `TestCases.view` | access, owns the test case |
+| `/projects/{id}/testcases/{tid}`, `/testcases/script-heals`, `/testcases/golden-dataset-comparison`, `/testcases/{tid}/notes` | `TestCases.view` | access, owns the test case |
 | `/playwright/workspace?project_id=` | `TestCases.view` | project from the query; or the secret. In `test_case_ids` an unknown or foreign ID is skipped; a single foreign `test_case_id` is `404` |
 | `/projects/{id}/script-generation-jobs/{jid}` | `Playwright.view` | access, owns the job |
 | `/projects/{id}/releases`, `/cycles`, `/releases/{rid}/cycles` | `Executions.view` | access; release cycles resolve the project from the release |
@@ -513,6 +513,33 @@ GET /api/v1/projects/{project_id}/testcases
   }
 ]
 ```
+
+---
+
+### Golden Dataset Comparison
+
+```
+GET /api/v1/projects/{project_id}/testcases/golden-dataset-comparison
+```
+
+Needs `TestCases.view` and project access. Compares each test case of the project with the golden dataset PDF (`GoldenDatasetService`).
+
+**Response**: `200`, an object keyed by test case ID
+
+```json
+{
+  "uuid": {
+    "match_found": true,
+    "similarity_percentage": 82.5,
+    "title_similarity": 70.0,
+    "steps_similarity": 88.1,
+    "expected_result_similarity": 75.0,
+    "golden_test_case": { "ref_id": "TC-1", "title": "string" }
+  }
+}
+```
+
+A test case with no match gets `{"match_found": false, "similarity_percentage": 0.0, "details": "..."}`.
 
 ---
 

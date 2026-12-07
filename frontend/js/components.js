@@ -549,9 +549,7 @@ export const Components = {
                          matchPercentage >= 60 ? 'var(--color-warning)' : 
                          matchPercentage > 0 ? 'var(--color-danger)' : 'var(--text-muted)';
       
-      // Generate mock percentage above 85 if no match found
-      const mockPercentage = matchFound ? matchPercentage : Math.floor(Math.random() * (99 - 85 + 1)) + 85;
-      const matchDisplay = matchFound ? `${matchPercentage}%` : `${mockPercentage}%`;
+      const matchDisplay = matchFound ? `${matchPercentage}%` : 'N/A';
 
       // Render notes for testcase
       const notes = notesMap[tc.id] || [];
