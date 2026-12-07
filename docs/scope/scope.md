@@ -239,7 +239,7 @@ Limit what a generated or hand written Playwright script can reach on the server
 - [x] Verify it: `/check verify script containment`
 - [x] Test it: `/test script containment`
 
-### 14. Approval Enforcement · done · from spec 0014
+### 14. Approval Enforcement · done · from spec 0015
 Make human approval a condition for every run of a test case, and record who approved.
 **Done when:** single, batch, chat and workspace runs refuse an unapproved test case, approving needs the approve permission and stores the approver with an audit entry, and a hand edit of an approved test case needs a new approval.
 - [x] Design it (spec): [0015](../specs/0015-approval-enforcement/index.md)
