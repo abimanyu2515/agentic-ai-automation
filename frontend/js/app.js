@@ -1,4 +1,4 @@
-import { API } from './api.js?v=37';
+import { API, ensureFreshLogin, needsFreshLogin, probeStreamStatus } from './api.js?v=38';
 import { ChatPanel } from './chat.js?v=18';
 import { OpenRows, ROW_VIEWS } from './chat-context.js?v=1';
 import { ObjectRepositoryView } from './object-repository.js?v=19';
@@ -43,6 +43,46 @@ function withReportGuards(html) {
 // Spec 0012, AC-8: open a report that needs the Bearer token. The tab opens
 // synchronously (so popup blockers allow it), the HTML is fetched with the
 // token, and the tab is pointed at a blob page.
+// Spec 0020, AC-11: open a file the backend serves with the login cookie
+// (PDF, HTML, JUnit, video, screenshot). The tab opens synchronously, so
+// popup blockers allow it; the login is refreshed when it is about to
+// expire, so the tab carries a valid cookie; then the tab loads the file.
+async function openWithFreshLogin(url) {
+  if (!needsFreshLogin()) {
+    window.open(url, '_blank');
+    return;
+  }
+  const tab = window.open('', '_blank');
+  if (!tab) {
+    showToast('Allow pop ups to open this file', 'error');
+    return;
+  }
+  tab.document.title = 'Loading';
+  tab.document.body.textContent = 'Loading…';
+  if (!(await ensureFreshLogin())) {
+    tab.document.body.textContent = 'Your session ended, sign in again.';
+    return;
+  }
+  tab.location.href = url;
+}
+
+// Links to backend files open through openWithFreshLogin when the login is
+// about to expire; otherwise the browser follows them as usual.
+document.addEventListener('click', (event) => {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = event.target.closest?.('a[href^="/api/v1/projects/"][target="_blank"]');
+  if (!link || !needsFreshLogin()) return;
+  event.preventDefault();
+  openWithFreshLogin(link.getAttribute('href'));
+});
+
+// A page left open keeps loading images: refresh when it is shown again.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && sessionStorage.getItem('refresh_token')) {
+    ensureFreshLogin();
+  }
+});
+
 async function openAuthorizedReport(fetchHtml) {
   const tab = window.open('', '_blank');
   if (!tab) {
@@ -1216,8 +1256,11 @@ class App {
         this.selectedRequirementId = freq[0].id;
       }
 
-      this.scenarios = await API.getScenarios(this.currentProject.id);
-      this.testCases = await API.getTestCases(this.currentProject.id);
+      // Spec 0020, AC-12: skip what the role cannot read (the seeded
+      // Stakeholder has neither), so loading shows no 403 toast.
+      const canRead = (module) => typeof window.hasPermission !== 'function' || window.hasPermission(module, 'view');
+      this.scenarios = canRead('Scenarios') ? await API.getScenarios(this.currentProject.id) : [];
+      this.testCases = canRead('TestCases') ? await API.getTestCases(this.currentProject.id) : [];
       this.documents = await API.getDocuments(this.currentProject.id);
       this.executions = await API.getExecutionResults(this.currentProject.id);
       
@@ -3637,107 +3680,127 @@ class App {
       ? `/api/v1/projects/${projectId}/batches/${encodeURIComponent(streamId)}/stream`
       : `/api/v1/projects/${projectId}/testcases/${streamId}/execution-stream`;
 
-    const source = new EventSource(streamUrl);
-    this.activeExecutionStream = source;
-    // Spec 0012, AC-17: once the stream ends, the closing onerror must not
-    // replace "Finished" with "Disconnected".
-    let finished = false;
+    const openStream = (mayRefresh) => {
+      const source = new EventSource(streamUrl);
+      this.activeExecutionStream = source;
+      // Spec 0012, AC-17: once the stream ends, the closing onerror must not
+      // replace "Finished" with "Disconnected".
+      let finished = false;
 
-    terminal.innerHTML = '';
+      terminal.innerHTML = '';
 
-    const showBatchReportButton = () => {
-      if (!reportSlot || document.getElementById('obs-batch-report-btn')) return;
-      const btn = document.createElement('button');
-      btn.id = 'obs-batch-report-btn';
-      btn.className = 'btn btn-primary';
-      btn.textContent = 'View batch report';
-      btn.onclick = () => openAuthorizedReport(() => API.getBatchReportHtml(projectId, streamId));
-      reportSlot.appendChild(btn);
-    };
+      const showBatchReportButton = () => {
+        if (!reportSlot || document.getElementById('obs-batch-report-btn')) return;
+        const btn = document.createElement('button');
+        btn.id = 'obs-batch-report-btn';
+        btn.className = 'btn btn-primary';
+        btn.textContent = 'View batch report';
+        btn.onclick = () => openAuthorizedReport(() => API.getBatchReportHtml(projectId, streamId));
+        reportSlot.appendChild(btn);
+      };
 
-    source.onopen = () => {
-      if (finished) return;
-      connBadge.className = "badge badge-approved";
-      connBadge.textContent = "Live Stream";
-    };
-
-    source.onerror = () => {
-      if (finished) {
-        source.close();
-        return;
-      }
-      connBadge.className = "badge badge-rejected";
-      connBadge.textContent = "Disconnected";
-      activity?.end('lost');
-      source.close();
-    };
-
-    const healingIndicator = isBatch ? null : bindLiveHealingCard();
-    // Only a backend run of one test case reports agent steps, so the panel opens with the first one.
-    let activity = null;
-
-    source.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      if (healingIndicator) healingIndicator.onEvent(data);
-      if (data.activity) {
-        activity ??= new AgentActivityPanel(document.getElementById('execution-agent-activity')).follow(streamId);
-        activity.add(data.activity);
-      }
-      if (data.log) {
-        const logLine = document.createElement('div');
-        logLine.style.marginBottom = '4px';
-        logLine.innerHTML = escapeHTML(data.log);
-        terminal.appendChild(logLine);
-        terminal.scrollTop = terminal.scrollHeight;
-      }
-
-      if (data.progress !== undefined) {
-        progressBar.style.width = `${data.progress}%`;
-        progressText.textContent = isBatch
-          ? `Progress: ${data.progress}% (${data.total_tasks - data.remaining_tasks}/${data.total_tasks} Tasks)`
-          : healingProgressText(data);
-      }
-      if (data.etr !== undefined) {
-        etrText.textContent = `ETR: ${data.etr}`;
-      }
-      if (data.passed_count !== undefined) {
-        countPassed.textContent = data.passed_count;
-      }
-      if (data.failed_count !== undefined) {
-        countFailed.textContent = data.failed_count;
-      }
-      if (data.skipped_count !== undefined) {
-        countSkipped.textContent = data.skipped_count;
-      }
-      if (data.current_state !== undefined) {
-        currentState.textContent = data.current_state;
-      }
-      if (data.next_required_state !== undefined) {
-        nextState.textContent = data.next_required_state;
-      }
-      if (data.navigation_decision !== undefined) {
-        navDecision.textContent = data.navigation_decision;
-      }
-      if (data.current_retry !== undefined) {
-        currentRetry.textContent = data.current_retry;
-      }
-      if (data.current_dataset_row !== undefined) {
-        datasetRow.textContent = data.current_dataset_row;
-      }
-
-      if (data.status === 'Completed' || data.status === 'Error') {
-        finished = true;
+      source.onopen = () => {
+        if (finished) return;
         connBadge.className = "badge badge-approved";
-        connBadge.textContent = "Finished";
-        // A failed test is still a finished run; a run that broke has no result.
-        activity?.end(data.artifact ? 'done' : 'failed');
+        connBadge.textContent = "Live Stream";
+      };
+
+      // Spec 0020, AC-10: ask the stream URL why it failed. Only a 401 (the
+      // login cookie expired) refreshes the login, once, and reopens the
+      // stream, which sends every event again, so the log starts over. A
+      // network drop keeps today's "Disconnected".
+      source.onerror = async () => {
         source.close();
-        this.refreshProjectData();
-        if (isBatch && (data.status === 'Completed' || data.untracked !== true)) {
-          showBatchReportButton();
+        if (finished || this.activeExecutionStream !== source) return;
+        const showLost = (message) => {
+          connBadge.className = "badge badge-rejected";
+          connBadge.textContent = "Disconnected";
+          activity?.end('lost');
+          if (message) showToast(message, 'error');
+        };
+        const { status, reason } = await probeStreamStatus(streamUrl);
+        if (this.activeExecutionStream !== source) return;
+        if (status === 401) {
+          if (mayRefresh && await ensureFreshLogin(true)) {
+            if (this.activeExecutionStream === source) openStream(false);
+            return;
+          }
+          showLost('Your session ended, sign in again');
+        } else if (status === 403 || status === 404) {
+          showLost(reason || 'The run log could not be opened');
+        } else {
+          showLost();
         }
-      }
+      };
+
+      const healingIndicator = isBatch ? null : bindLiveHealingCard();
+      // Only a backend run of one test case reports agent steps, so the panel opens with the first one.
+      let activity = null;
+
+      source.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        if (healingIndicator) healingIndicator.onEvent(data);
+        if (data.activity) {
+          activity ??= new AgentActivityPanel(document.getElementById('execution-agent-activity')).follow(streamId);
+          activity.add(data.activity);
+        }
+        if (data.log) {
+          const logLine = document.createElement('div');
+          logLine.style.marginBottom = '4px';
+          logLine.innerHTML = escapeHTML(data.log);
+          terminal.appendChild(logLine);
+          terminal.scrollTop = terminal.scrollHeight;
+        }
+
+        if (data.progress !== undefined) {
+          progressBar.style.width = `${data.progress}%`;
+          progressText.textContent = isBatch
+            ? `Progress: ${data.progress}% (${data.total_tasks - data.remaining_tasks}/${data.total_tasks} Tasks)`
+            : healingProgressText(data);
+        }
+        if (data.etr !== undefined) {
+          etrText.textContent = `ETR: ${data.etr}`;
+        }
+        if (data.passed_count !== undefined) {
+          countPassed.textContent = data.passed_count;
+        }
+        if (data.failed_count !== undefined) {
+          countFailed.textContent = data.failed_count;
+        }
+        if (data.skipped_count !== undefined) {
+          countSkipped.textContent = data.skipped_count;
+        }
+        if (data.current_state !== undefined) {
+          currentState.textContent = data.current_state;
+        }
+        if (data.next_required_state !== undefined) {
+          nextState.textContent = data.next_required_state;
+        }
+        if (data.navigation_decision !== undefined) {
+          navDecision.textContent = data.navigation_decision;
+        }
+        if (data.current_retry !== undefined) {
+          currentRetry.textContent = data.current_retry;
+        }
+        if (data.current_dataset_row !== undefined) {
+          datasetRow.textContent = data.current_dataset_row;
+        }
+
+        if (data.status === 'Completed' || data.status === 'Error') {
+          finished = true;
+          connBadge.className = "badge badge-approved";
+          connBadge.textContent = "Finished";
+          // A failed test is still a finished run; a run that broke has no result.
+          activity?.end(data.artifact ? 'done' : 'failed');
+          source.close();
+          this.refreshProjectData();
+          if (isBatch && (data.status === 'Completed' || data.untracked !== true)) {
+            showBatchReportButton();
+          }
+        }
+      };
     };
+    openStream(true);
   }
 
   renderHistoricalExecution(data) {
@@ -4193,7 +4256,7 @@ class App {
       if (id.startsWith('batch:')) {
         alert("PDF export is only supported for individual execution runs. Please use 'View HTML Report' to view the full batch details.");
       } else {
-        window.open(`/api/v1/projects/${this.currentProject.id}/executions/${id}/pdf`, '_blank');
+        openWithFreshLogin(`/api/v1/projects/${this.currentProject.id}/executions/${id}/pdf`);
       }
     };
 
@@ -4205,7 +4268,7 @@ class App {
         const projectId = this.currentProject.id;
         openAuthorizedReport(() => API.getBatchReportHtml(projectId, batchId));
       } else {
-        window.open(`/api/v1/projects/${this.currentProject.id}/executions/${id}/html`, '_blank');
+        openWithFreshLogin(`/api/v1/projects/${this.currentProject.id}/executions/${id}/html`);
       }
     };
 
@@ -4215,7 +4278,7 @@ class App {
       if (id.startsWith('batch:')) {
         alert("JUnit export is only supported for individual execution runs. Please use 'View HTML Report' to view the full batch details.");
       } else {
-        window.open(`/api/v1/projects/${this.currentProject.id}/executions/${id}/junit`, '_blank');
+        openWithFreshLogin(`/api/v1/projects/${this.currentProject.id}/executions/${id}/junit`);
       }
     };
     } catch (error) {
@@ -4615,7 +4678,9 @@ class App {
           console.error("Failed to load permissions:", err);
         }
 
-        await this.loadSettings();
+        // Spec 0020, AC-12: settings need Settings.view; without it the
+        // app neither loads them nor shows an error.
+        if (window.hasPermission?.('Settings', 'view')) await this.loadSettings();
         this.mountChat();
         await this.loadProjects();
 
@@ -4656,7 +4721,7 @@ class App {
 
   // Chat assistant (spec 0005): shown only when the server reports it enabled.
   mountChat() {
-    if (!this.settings || !this.settings.chat_enabled) {
+    if (!(this.settings?.chat_enabled ?? this.chatEnabled)) {
       if (this.chatPanel) this.chatPanel.unmount();
       this.chatPanel = null;
       return;
@@ -4802,6 +4867,8 @@ class App {
   async loadMyPermissions() {
     const me = await API.getMe();
     window.myPermissions = new Set((me.permissions || []).map(p => p.toLowerCase()));
+    // Every role learns whether chat is on, without Settings.view (spec 0020).
+    this.chatEnabled = me.chat_enabled === true;
   }
 
   async loadRolesAndPermissions() {

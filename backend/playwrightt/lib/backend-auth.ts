@@ -41,6 +41,33 @@ export async function checkRun(projectId: unknown, testCaseId: string, script: s
   return { allowed: false, status: response.ok ? 502 : response.status, error: detail };
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** True for a canonical UUID. The read proxies refuse anything else, so they never forward a crafted path. */
+export function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_PATTERN.test(value);
+}
+
+/**
+ * Forward a GET to FastAPI with the workspace secret, passing status and body
+ * back (spec 0020, AC-8). `path` must be a fixed backend path built by the
+ * caller from validated values, never a path taken from the request.
+ */
+export async function forwardGet(path: string): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(`${backendUrl()}${path}`, { headers: workspaceSecretHeaders(), cache: 'no-store' });
+  } catch (err) {
+    console.error('[Workspace proxy] Backend unreachable for GET:', err);
+    return Response.json({ detail: 'Backend unreachable' }, { status: 502 });
+  }
+  const text = await response.text();
+  return new Response(text, {
+    status: response.status,
+    headers: { 'Content-Type': response.headers.get('Content-Type') || 'application/json' },
+  });
+}
+
 /** Forward a JSON PUT to FastAPI with the workspace secret, passing status and body back. */
 export async function forwardPut(path: string, body: unknown): Promise<Response> {
   const response = await fetch(`${backendUrl()}${path}`, {

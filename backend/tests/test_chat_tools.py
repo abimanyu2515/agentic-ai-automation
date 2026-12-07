@@ -258,8 +258,12 @@ def test_dashboard_route_and_chat_tool_return_the_same_numbers(world, monkeypatc
 
     import backend.main as main
 
+    import backend.repository.project_repository as repo_module
+
     service = SimpleNamespace(repo=world.repo, get_project=lambda pid: world.project if pid == world.project.id else None)
     monkeypatch.setattr(main, "project_service", service)
+    # Spec 0020: the route checks the project through the active repository.
+    monkeypatch.setattr(repo_module, "_active_project_repo", service)
     http = TestClient(main.app)
     response = http.get(f"/api/v1/projects/{world.project.id}/dashboard-metrics")
     assert response.status_code == 200

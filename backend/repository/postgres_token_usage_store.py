@@ -40,6 +40,12 @@ class PostgresTokenUsageStore(TokenUsageStore):
             statement = statement.where(TokenUsageDB.created_at < filters.end)
         if filters.project_id:
             statement = statement.where(TokenUsageDB.project_id == filters.project_id)
+        if filters.exclude_unassigned:
+            statement = statement.where(TokenUsageDB.project_id.is_not(None))
+        if filters.project_ids is not None:
+            statement = statement.where(
+                TokenUsageDB.project_id.in_(filters.project_ids) | TokenUsageDB.project_id.is_(None)
+            )
         for field in ("agent", "model", "role", "provider", "status", "operation"):
             value = getattr(filters, field)
             if value:

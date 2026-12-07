@@ -59,6 +59,10 @@ class TokenUsageFilters(BaseModel):
     provider: str | None = None
     status: str | None = None
     operation: str | None = None
+    # Spec 0020, AC-6: a non admin without a project filter sees only these
+    # projects, and never rows with no project.
+    project_ids: list[UUID] | None = None
+    exclude_unassigned: bool = False
 
     def matches(self, record: TokenUsageRecord) -> bool:
         if self.start and record.created_at < self.start:
@@ -66,6 +70,10 @@ class TokenUsageFilters(BaseModel):
         if self.end and record.created_at >= self.end:
             return False
         if self.project_id and record.project_id != self.project_id:
+            return False
+        if self.exclude_unassigned and record.project_id is None:
+            return False
+        if self.project_ids is not None and record.project_id is not None and record.project_id not in self.project_ids:
             return False
         for field in ("agent", "model", "role", "provider", "status", "operation"):
             wanted = getattr(self, field)

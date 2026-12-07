@@ -1282,6 +1282,9 @@ class PostgresProjectRepository(ProjectRepository):
         ex = session.scalar(stmt)
         return self._to_execution_result(ex) if ex else None
 
+    def get_execution_project_id(self, execution_id: UUID) -> UUID | None:
+        return self.session.scalar(select(ExecutionDB.project_id).where(ExecutionDB.id == execution_id))
+
     def get_execution_results_for_batch(self, project_id: UUID, batch_id: UUID) -> list[ExecutionResult]:
         stmt = (
             select(ExecutionDB)

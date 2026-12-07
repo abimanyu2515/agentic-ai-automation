@@ -53,7 +53,7 @@ Spec 0012: the batch start takes an optional `?test_cycle_id=<uuid>`. Every run 
 
 `GET /projects/{id}/batches/{batch_id}/html` builds one HTML report from the runs saved with that `batch_id` in this project. It needs `Executions.view` and project access through the Bearer token or the login cookie. Another project's batch, or a batch with no runs, is `404` (`No executions found for this batch`). Any other failure is logged and returns `500` without the error text. Every value in the report is HTML escaped, and the report has no script. The executions UI fetches it with the token and opens it as a `blob:` page with a `<base>` tag and a `Content-Security-Policy` `<meta>` (`default-src 'none'`), so a reload or bookmark of that page doesn't work; you reopen it from the app.
 
-`GET /projects/{id}/batches/{batch_id}/stream` sends the batch's event log as server sent events, from its first event, and ends after `Completed` or `Error`. It has no auth (a browser `EventSource` can't send a Bearer token), so it streams only a backend batch whose log was started by this project. For anything else (an unknown id, an id that isn't a UUID, another project's batch, or a batch from before a server restart) it never answers with an HTTP error. It sends one event and ends:
+`GET /projects/{id}/batches/{batch_id}/stream` sends the batch's event log as server sent events, from its first event, and ends after `Completed` or `Error`. A browser `EventSource` can't send a Bearer token, so it signs in with the login cookie. Login, `Executions.view` and project access are checked before streaming starts and refuse with a plain `401`, `403` or `404` (spec 0020, AC-10); an open stream is never cut off when the token expires. It streams only a backend batch whose log was started by this project. For anything else (an unknown id, an id that isn't a UUID, another project's batch, or a batch from before a server restart) it sends one event and ends:
 
 ```json
 {"status": "Error", "untracked": true, "log": "This batch is not tracked on this server. It may belong to another project, or the server restarted."}
@@ -82,14 +82,50 @@ The approval is read again when a single run starts and before each case of a ba
 | `POST /projects/{id}/executions/webhook` | `WORKSPACE_WEBHOOK_SECRET` |
 | `GET /projects/{id}/credentials` | `WORKSPACE_WEBHOOK_SECRET` |
 | `PUT /playwright/freeze`, `PUT /playwright/script` | `WORKSPACE_WEBHOOK_SECRET`, or a signed in user |
+| `GET /projects`, `/projects/{id}/testcases`, `/projects/{id}/executions`, `/executions/{eid}`, `/playwright/workspace`, `/settings`, `/object-repository/harvest-settings` | `WORKSPACE_WEBHOOK_SECRET`, or a signed in user (spec 0020) |
 | `POST /playwright/run-check` | `WORKSPACE_WEBHOOK_SECRET` |
 | `POST /webhooks/jira` | `JIRA_WEBHOOK_SECRET`, from the header or the `secret` query parameter |
 
 A missing or wrong secret returns `401`. An empty secret variable returns `503` `Webhook secret not configured: <VAR>` (the routes stay closed), and startup logs one warning per empty variable. The access log masks `?secret=` as `secret=***`.
 
-**Refusal log**: every `401` from a bad secret and every `403` writes one warning: `Request refused reason=<no_permission|no_project_access|bad_secret> user_id=<id or machine> role=<role, workspace, or jira> method=<method> path=<path without query> module=<module> action=<action> project_id=<id>`. It never includes a secret, token, or request body.
+**Refusal log**: every `401` (a missing or bad login, or a bad secret) and every `403` writes one warning: `Request refused reason=<no_login|no_permission|no_project_access|bad_secret> user_id=<id, machine, or -> role=<role, workspace, jira, or anonymous> method=<method> path=<path without query> module=<module> action=<action> project_id=<id>`. It never includes a secret, token, cookie, or request body.
 
-**UI**: a `403` shows the backend's reason in a toast, and the view stays as it was. Buttons for generate, execute, approve and reject, scenario edit, delete and duplicate, requirement create and import, and release actions are hidden when the signed in role lacks their permission. The UI reads the role's permissions from `GET /api/v1/auth/me`, which any signed in user may call: it returns `id`, `email`, `full_name`, `role`, and `permissions`, a sorted list of `Module.action` strings for the user's global role (every permission for Superadmin). Hiding a button is only a convenience; the backend checks every request.
+**UI**: a `403` shows the backend's reason in a toast, and the view stays as it was. Buttons for generate, execute, approve and reject, scenario edit, delete and duplicate, requirement create and import, and release actions are hidden when the signed in role lacks their permission. The UI reads the role's permissions from `GET /api/v1/auth/me`, which any signed in user may call: it returns `id`, `email`, `full_name`, `role`, `chat_enabled` (so a role without `Settings.view` still finds the chat button), and `permissions`, a sorted list of `Module.action` strings for the user's global role (every permission for Superadmin). Hiding a button is only a convenience; the backend checks every request.
+
+## Access control on read routes
+
+Spec 0020. Every `GET` route checks its caller too: `401` without a login (a Bearer token, or the `agentic_access` cookie when no Bearer token is sent), except routes that accept the workspace secret instead. The route audit covers `GET` as well, and its `GET` allow list is empty. Project scoped reads run the same checks as writes (permission `403`, missing project `404`, no project access `403`), and every record named in the path or query must belong to the project (`404` otherwise, the same as a missing one).
+
+| Route | Permission | Extra checks |
+|---|---|---|
+| `/projects` | login or secret | only the projects the caller can access: all for Superadmin, Admin and the secret, else owned or assigned ones |
+| `/projects/{id}` | login | project access (no module permission) |
+| `/projects/{id}/dashboard-metrics` | `Dashboard.view` | access |
+| `/dashboard/all-metrics` | `Dashboard.view` | counts accessible projects only |
+| `/projects/{id}/requirements` | `Requirements.view` | access |
+| `/projects/{id}/scenarios`, `/scenarios/{sid}/notes` | `Scenarios.view` | access; notes resolve the project from the scenario |
+| `/projects/{id}/testcases` | `TestCases.view` | access; or the secret |
+| `/projects/{id}/testcases/{tid}`, `/testcases/script-heals`, `/testcases/{tid}/notes` | `TestCases.view` | access, owns the test case |
+| `/playwright/workspace?project_id=` | `TestCases.view` | project from the query; or the secret. In `test_case_ids` an unknown or foreign ID is skipped; a single foreign `test_case_id` is `404` |
+| `/projects/{id}/script-generation-jobs/{jid}` | `Playwright.view` | access, owns the job |
+| `/projects/{id}/releases`, `/cycles`, `/releases/{rid}/cycles` | `Executions.view` | access; release cycles resolve the project from the release |
+| `/projects/{id}/executions` | `Executions.view` | access; or the secret |
+| `/projects/{id}/executions/{eid}` and its `/screenshot`, `/screenshot(s)/{name}`, `/video`, `/trace`, `/pdf`, `/html`, `/junit` | `Executions.view` | access, owns the execution |
+| `/executions/{eid}` | `Executions.view` | project from the execution; or the secret. Returns the saved run plus `project_id` |
+| `/api/artifacts/{eid}/screenshot(s)/{name}` (no `/v1`) | `Executions.view` | project from the execution |
+| `/projects/{id}/traces` | `Executions.view` | access |
+| `/projects/{id}/testcases/{tid}/execution-stream`, `/batches/{bid}/stream` | `Executions.view` | access, owns the test case; checked before streaming |
+| Object repository `GET` routes | `ObjectRepository.view` | access, owns the page or scan |
+| `/token-usage/summary`, `/timeseries`, `/breakdown`, `/calls`, `/facets`, `/export.csv` | `TokenUsage.view` | a `project_id` filter needs access (`403`); without one, a non admin sees only accessible projects and never rows with no project |
+| `/token-usage/pricing`, `/token-usage/settings` | `TokenUsage.view` | none |
+| `/settings`, `/object-repository/harvest-settings` | `Settings.view` | or the secret |
+| `/external-tools` | `Settings.view` | none |
+
+Every other read route (accessibility, visual, gates, knowledge, healing runs, bug reports, chat, members and admin) already ran these checks. Artifact responses (screenshots, video, trace, PDF, HTML, JUnit) send `X-Frame-Options: DENY`. Reads use the cookie safely only while CORS keeps `allow_credentials` off with a `*` origin; a test fails if that changes.
+
+**Browser**: links, new tabs and the two live streams use the login cookie. Before opening a file in a new tab, and when the page becomes visible again, the UI refreshes the login if the access token expires within 60 seconds. When a live stream errors before its run finished, the UI asks the stream URL for its status: on `401` it refreshes once, clears the log and reopens the stream (which replays every event); on `403` or `404` it shows the reason; a network drop shows "Disconnected". A role without `Settings.view` doesn't load settings, and one without `Scenarios.view` or `TestCases.view` (the seeded Stakeholder) doesn't request them.
+
+**Workspace**: the workspace page never calls FastAPI from the browser. It calls its own server routes, `GET /api/backend/projects`, `/api/backend/projects/{projectId}/testcases` and `/api/backend/workspace`, which check every ID is a UUID, forward one fixed backend path with `X-Webhook-Secret`, and pass the answer back. The execution engine and `/api/status` send the secret on their reads too. Set the same `WORKSPACE_WEBHOOK_SECRET` for the backend and the workspace (`.env.local`); without it the workspace lists nothing and runs with harvesting off.
 
 ---
 
@@ -101,7 +137,7 @@ A missing or wrong secret returns `401`. An empty secret variable returns `503` 
 GET /api/v1/projects
 ```
 
-Returns all projects with decrypted credential usernames (passwords never exposed).
+Returns the projects the caller can access (spec 0020), with decrypted credential usernames (passwords never exposed). Accepts a signed in user or the workspace secret.
 
 **Response**: `200` — Array of `ProjectResponse`
 
@@ -786,7 +822,7 @@ Both `completed` payloads (passed and failed) carry an optional `harvest` list, 
 
 ### `GET /api/v1/object-repository/harvest-settings`
 
-No authentication (global settings, no secrets). The execution engine calls it at run start, before its credentials fetch (which needs the workspace secret).
+Needs `Settings.view`, or the workspace secret (spec 0020). The execution engine calls it with the secret at run start, before its credentials fetch; any failure turns harvesting off for that run.
 
 ```json
 {"enabled": true, "max_pages": 20, "budget_ms": 5000}

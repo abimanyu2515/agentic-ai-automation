@@ -186,6 +186,7 @@ from backend.dependencies.auth_dependencies import (
     authorize_project, check_permission, get_db, own_permissions, get_current_user, has_permission, install_access_log_filter,
     permitted_actions, require_jira_secret, require_project_access, require_project_permission,
     require_workspace_secret, warn_missing_webhook_secrets, workspace_or_user, workspace_or_project_permission, Caller,
+    accessible_project_ids, workspace_or_permission, workspace_or_signed_in,
     ACCESS_COOKIE, REFRESH_COOKIE, clear_login_cookies, refuse_cross_origin_write, set_login_cookie,
 )
 from backend.services.auth_service import REFRESH, hash_password, verify_password, create_access_token, create_refresh_token, decode_token, signing_key
@@ -672,9 +673,12 @@ class ProjectUpdate(BaseModel):
 
 
 @app.get("/api/v1/projects",response_model=list[ProjectResponse])
-def list_projects():
+def list_projects(caller: Caller = Depends(workspace_or_signed_in())):
+    # Spec 0020, AC-5: only the projects the caller can access.
     projects = project_service.list_projects()
-    return [resolve_project_response(p, projects) for p in projects]
+    allowed = accessible_project_ids(caller.user, caller.db, projects=project_service)
+    visible = projects if allowed is None else [p for p in projects if p.id in allowed]
+    return [resolve_project_response(p, projects) for p in visible]
 
 
 @app.post("/api/v1/projects", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
@@ -840,10 +844,15 @@ def update_project_settings(
 
 
 @app.get("/api/v1/projects/{project_id}", response_model=ProjectResponse)
-def get_project(project_id: UUID):
-    p = project_service.get_project(project_id)
-    if not p:
-        raise HTTPException(status_code=404, detail="Project not found")
+def get_project(
+    project_id: UUID,
+    request: Request,
+    user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    # Spec 0020: project access only. No seeded role but Superadmin and
+    # Admin has Projects.view, so requiring it would lock testers out.
+    p = require_project_access(user, project_id, db, projects=project_service, request=request)
     return resolve_project_response(p)
 class DashboardRecentExecution(BaseModel):
     id: UUID
@@ -923,7 +932,12 @@ class TestCycleResponse(BaseModel):
 
 
 @app.get("/api/v1/projects/{project_id}/dashboard-metrics", response_model=DashboardMetricsResponse)
-def get_dashboard_metrics(project_id: UUID, scope: str = "project", id: str | None = None):
+def get_dashboard_metrics(
+    project_id: UUID,
+    scope: str = "project",
+    id: str | None = None,
+    user: UserDB = Depends(require_project_permission("Dashboard", "view")),
+):
     from backend.services.dashboard_metrics import compute_dashboard_metrics
 
     if not project_service.get_project(project_id):
@@ -932,8 +946,16 @@ def get_dashboard_metrics(project_id: UUID, scope: str = "project", id: str | No
 
 
 @app.get("/api/v1/dashboard/all-metrics", response_model=DashboardMetricsResponse)
-def get_all_projects_dashboard_metrics():
+def get_all_projects_dashboard_metrics(
+    user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    authorized: bool = Depends(has_permission("Dashboard", "view")),
+):
+    # Spec 0020, AC-5: count only the projects the caller can access.
     all_projects = project_service.repo.list_projects()
+    allowed = accessible_project_ids(user, db, projects=project_service.repo)
+    if allowed is not None:
+        all_projects = [p for p in all_projects if p.id in allowed]
     if not all_projects:
         empty_resp = DashboardMetricsResponse(
             totalReqs=0, totalScenarios=0, totalTestCases=0, totalExecutions=0,
@@ -1111,9 +1133,12 @@ def get_all_projects_dashboard_metrics():
 @app.get("/api/v1/auth/me")
 def get_me(user: UserDB = Depends(get_current_user), db: Session = Depends(get_db)):
     # `permissions` lets the UI hide actions for any role (spec 0009, AC-10).
+    # `chat_enabled` lets any role find the chat button: GET /settings needs
+    # Settings.view since spec 0020.
     return {
         "id": str(user.id), "email": user.email, "full_name": user.full_name, "role": user.role,
         "permissions": own_permissions(db, user),
+        "chat_enabled": bool(get_settings().chat.enabled),
     }
 
 
@@ -1297,7 +1322,7 @@ def delete_external_tool_from_env(tool_id: str):
 
 
 @app.get("/api/v1/external-tools", response_model=list[ExternalToolResponse])
-def get_external_tools():
+def get_external_tools(authorized: bool = Depends(has_permission("Settings", "view"))):
     """Get all configured external tools."""
     try:
         tools = load_external_tools_from_env()
@@ -1342,7 +1367,7 @@ def delete_external_tool(
 
 
 @app.get("/api/v1/projects/{project_id}/releases", response_model=list[ReleaseResponse])
-def get_releases(project_id: UUID):
+def get_releases(project_id: UUID, user: UserDB = Depends(require_project_permission("Executions", "view"))):
     repo = project_service.repo
     return repo.list_releases(project_id)
 
@@ -1365,8 +1390,18 @@ def create_release(
 
 
 @app.get("/api/v1/releases/{release_id}/cycles", response_model=list[TestCycleResponse])
-def get_test_cycles(release_id: UUID):
+def get_test_cycles(
+    release_id: UUID,
+    request: Request,
+    user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     repo = project_service.repo
+    # Spec 0020, AC-4: the project comes from the release.
+    release = repo.get_release(release_id)
+    if release is None:
+        raise HTTPException(status_code=404, detail="Release not found")
+    authorize_project(user, db, release.project_id, "Executions", "view", request)
     return repo.list_test_cycles(release_id)
 
 
@@ -1393,7 +1428,7 @@ def create_test_cycle(
 
 
 @app.get("/api/v1/projects/{project_id}/cycles", response_model=list[TestCycleResponse])
-def get_project_cycles(project_id: UUID):
+def get_project_cycles(project_id: UUID, user: UserDB = Depends(require_project_permission("Executions", "view"))):
     repo = project_service.repo
     releases = repo.list_releases(project_id)
     all_cycles = []
@@ -1403,7 +1438,7 @@ def get_project_cycles(project_id: UUID):
 
 
 @app.get("/api/v1/projects/{project_id}/requirements", response_model=list[RequirementResponse])
-def get_requirements(project_id: UUID):
+def get_requirements(project_id: UUID, user: UserDB = Depends(require_project_permission("Requirements", "view"))):
     p = project_service.get_project(project_id)
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -1658,7 +1693,7 @@ def generate_backlog(
 
 
 @app.get("/api/v1/projects/{project_id}/scenarios", response_model=list[ScenarioResponse])
-def get_scenarios(project_id: UUID):
+def get_scenarios(project_id: UUID, user: UserDB = Depends(require_project_permission("Scenarios", "view"))):
     try:
         scenarios = project_service.get_scenarios_for_project(project_id)
         return [resolve_scenario_response(s) for s in scenarios]
@@ -1873,7 +1908,10 @@ def generate_test_data_script_for_test_case(
 
 
 @app.get("/api/v1/projects/{project_id}/testcases", response_model=list[TestCaseResponse])
-def get_test_cases(project_id: UUID):
+def get_test_cases(
+    project_id: UUID,
+    user: UserDB | None = Depends(workspace_or_project_permission("TestCases", "view")),
+):
     try:
         test_cases = project_service.get_test_cases_for_project(project_id)
         renderer = object_repository_service.renderer()
@@ -1897,7 +1935,7 @@ def _script_heal_audit(db: Session, user: UserDB, project_id: UUID):
 def list_script_heals(
     project_id: UUID,
     heal_status: Optional[str] = Query(None, alias="status"),
-    authorized: bool = Depends(has_permission("TestCases", "view")),
+    user: UserDB = Depends(require_project_permission("TestCases", "view")),
 ):
     if heal_status is not None and heal_status not in SCRIPT_HEAL_STATUSES:
         raise HTTPException(status_code=422, detail=f"status must be one of {', '.join(SCRIPT_HEAL_STATUSES)}")
@@ -1969,6 +2007,11 @@ def _project_of_test_case(test_case_id: UUID) -> UUID | None:
     if test_case is None:
         return None
     return _project_of_scenario(test_case.scenario_id)
+
+
+def _project_of_execution(execution_id: UUID) -> UUID | None:
+    """The project that owns an execution, or None (spec 0020, AC-4)."""
+    return get_project_repository().get_execution_project_id(execution_id)
 
 
 def _require_requirement_in_project(project_id: UUID, requirement_id: UUID) -> None:
@@ -2121,7 +2164,7 @@ def update_test_case_script(
 
 
 @app.get("/api/v1/settings")
-def read_settings():
+def read_settings(user: UserDB | None = Depends(workspace_or_permission("Settings", "view"))):
     settings = get_settings()
     return {
         "llm": {
@@ -2427,7 +2470,7 @@ def start_script_generation_job(
 def get_script_generation_job(
     project_id: UUID,
     job_id: UUID,
-    user: UserDB = Depends(get_current_user),
+    user: UserDB = Depends(require_project_permission("Playwright", "view")),
 ):
     job = script_generation_jobs.get(project_id, job_id)
     if job is None:
@@ -2512,7 +2555,14 @@ def execute_test_case(
 
 
 @app.get("/api/v1/projects/{project_id}/testcases/{test_case_id}/execution-stream")
-def get_execution_stream(project_id: UUID, test_case_id: UUID):
+def get_execution_stream(
+    project_id: UUID,
+    test_case_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+):
+    # Spec 0020, AC-10: every check runs before the stream starts, so a
+    # refusal is a plain HTTP error. An open stream is never cut off.
+    _require_test_case_in_project(project_id, test_case_id)
     tc_id_str = str(test_case_id)
     
     async def event_generator():
@@ -2585,7 +2635,11 @@ UNTRACKED_BATCH_EVENT = {
 
 
 @app.get("/api/v1/projects/{project_id}/batches/{batch_id}/stream")
-def get_batch_stream(project_id: UUID, batch_id: str):
+def get_batch_stream(
+    project_id: UUID,
+    batch_id: str,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+):
     from backend.services.execution_service import ExecutionService
 
     # Spec 0012, AC-17: only this project's tracked batch streams. Anything else
@@ -2646,12 +2700,19 @@ def get_healing_run(
 
 
 @app.get("/api/v1/projects/{project_id}/executions", response_model=list[ExecutionResult])
-def list_execution_results(project_id: UUID):
+def list_execution_results(
+    project_id: UUID,
+    user: UserDB | None = Depends(workspace_or_project_permission("Executions", "view")),
+):
     return project_service.get_execution_results(project_id)
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}")
-def get_execution_detail(project_id: UUID, execution_id: UUID):
+def get_execution_detail(
+    project_id: UUID,
+    execution_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+):
     result = project_service.get_execution_result(project_id, execution_id)
     if not result:
         raise HTTPException(status_code=404, detail="Execution not found")
@@ -2720,63 +2781,103 @@ def get_execution_detail(project_id: UUID, execution_id: UUID):
     }
 
 
+# Spec 0020: artifacts load with the login cookie, so another local page
+# must not be able to frame them.
+_ARTIFACT_HEADERS = {"X-Frame-Options": "DENY"}
+
+
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/screenshot")
-def get_execution_screenshot(project_id: UUID, execution_id: UUID):
+def get_execution_screenshot(
+    project_id: UUID,
+    execution_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+):
     # The file always comes from the saved execution, never from the caller.
     result = project_service.get_execution_result(project_id, execution_id)
     file_path = find_run_artifact(result.screenshot_path) if result else None
     if not file_path:
         raise HTTPException(status_code=404, detail="Screenshot not found")
-    return FileResponse(file_path)
+    return FileResponse(file_path, headers=_ARTIFACT_HEADERS)
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/screenshot/{filename}")
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/screenshots/{filename}")
-def get_execution_screenshot_by_filename(project_id: UUID, execution_id: UUID, filename: str):
+def get_execution_screenshot_by_filename(
+    project_id: UUID,
+    execution_id: UUID,
+    filename: str,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+):
+    _require_execution_in_project(project_id, execution_id)
     file_path = find_published_screenshot(execution_id, filename)
     if not file_path:
         raise HTTPException(status_code=404, detail="Screenshot does not exist")
-    return FileResponse(file_path)
+    return FileResponse(file_path, headers=_ARTIFACT_HEADERS)
 
 
 @app.get("/api/artifacts/{execution_id}/screenshot/{filename}")
 @app.get("/api/artifacts/{execution_id}/screenshots/{filename}")
-def get_execution_screenshot_alias(execution_id: UUID, filename: str):
+def get_execution_screenshot_alias(
+    execution_id: UUID,
+    filename: str,
+    request: Request,
+    user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    # Spec 0020, AC-4: the project comes from the execution.
+    project_id = _project_of_execution(execution_id)
+    if project_id is None:
+        raise HTTPException(status_code=404, detail="Execution not found")
+    authorize_project(user, db, project_id, "Executions", "view", request)
     file_path = find_published_screenshot(execution_id, filename)
     if not file_path:
         raise HTTPException(status_code=404, detail="Screenshot does not exist")
-    return FileResponse(file_path)
+    return FileResponse(file_path, headers=_ARTIFACT_HEADERS)
 
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/video")
-def get_execution_video(project_id: UUID, execution_id: UUID):
+def get_execution_video(
+    project_id: UUID,
+    execution_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+):
     # The file always comes from the saved execution, never from the caller.
     result = project_service.get_execution_result(project_id, execution_id)
     file_path = find_run_artifact(result.video_path) if result else None
     if not file_path:
         raise HTTPException(status_code=404, detail="Video not found")
-    return FileResponse(file_path)
+    return FileResponse(file_path, headers=_ARTIFACT_HEADERS)
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/trace")
-def get_execution_trace(project_id: UUID, execution_id: UUID):
+def get_execution_trace(
+    project_id: UUID,
+    execution_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+):
     # The file always comes from the saved execution, never from the caller.
     result = project_service.get_execution_result(project_id, execution_id)
     file_path = find_run_artifact(result.trace_path) if result else None
     if not file_path:
         raise HTTPException(status_code=404, detail="Trace not found")
-    return FileResponse(file_path, filename=file_path.name)
+    return FileResponse(file_path, filename=file_path.name, headers=_ARTIFACT_HEADERS)
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/pdf")
-def get_execution_pdf(project_id: UUID, execution_id: UUID):
+def get_execution_pdf(
+    project_id: UUID,
+    execution_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+):
+    # Reports are looked up by execution ID alone, so check ownership first.
+    _require_execution_in_project(project_id, execution_id)
     repo = project_service.repo
     report_info = repo.get_report_by_execution(execution_id)
     if report_info:
         pdf_path = report_info.get("pdf_path")
         if pdf_path and Path(pdf_path).exists():
-            return FileResponse(pdf_path, filename=Path(pdf_path).name)
+            return FileResponse(pdf_path, filename=Path(pdf_path).name, headers=_ARTIFACT_HEADERS)
                 
     # If not found, try to compile on the fly
     result = project_service.get_execution_result(project_id, execution_id)
@@ -2787,7 +2888,7 @@ def get_execution_pdf(project_id: UUID, execution_id: UUID):
             r_info = ReportService().compile_reports_with_engine_selection(project_id, result)
             pdf_path = r_info.get("pdf_path")
             if pdf_path and Path(pdf_path).exists():
-                return FileResponse(pdf_path, filename=Path(pdf_path).name)
+                return FileResponse(pdf_path, filename=Path(pdf_path).name, headers=_ARTIFACT_HEADERS)
         except Exception as compile_err:
             print(f"[On-the-fly PDF compile error]: {compile_err}")
             
@@ -2795,7 +2896,12 @@ def get_execution_pdf(project_id: UUID, execution_id: UUID):
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/html")
-def get_execution_html(project_id: UUID, execution_id: UUID):
+def get_execution_html(
+    project_id: UUID,
+    execution_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+):
+    _require_execution_in_project(project_id, execution_id)
     repo = project_service.repo
     report_info = repo.get_report_by_execution(execution_id)
     print(f"[API] get_execution_html called for execution {execution_id}")
@@ -2807,7 +2913,7 @@ def get_execution_html(project_id: UUID, execution_id: UUID):
         print(f"[API] engine: {engine}")
         if html_path and Path(html_path).exists():
             print(f"[API] Serving HTML from: {html_path}")
-            return FileResponse(html_path)
+            return FileResponse(html_path, headers=_ARTIFACT_HEADERS)
         else:
             print(f"[API] HTML path does not exist: {html_path}")
                 
@@ -2820,7 +2926,7 @@ def get_execution_html(project_id: UUID, execution_id: UUID):
             r_info = ReportService().compile_reports_with_engine_selection(project_id, result)
             html_path = r_info.get("html_path")
             if html_path and Path(html_path).exists():
-                return FileResponse(html_path)
+                return FileResponse(html_path, headers=_ARTIFACT_HEADERS)
         except Exception as compile_err:
             print(f"[On-the-fly HTML compile error]: {compile_err}")
             
@@ -2851,7 +2957,12 @@ def get_batch_html_report(
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/junit")
-def get_execution_junit(project_id: UUID, execution_id: UUID):
+def get_execution_junit(
+    project_id: UUID,
+    execution_id: UUID,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+):
+    _require_execution_in_project(project_id, execution_id)
     repo = project_service.repo
     report_info = repo.get_report_by_execution(execution_id)
     if report_info:
@@ -2865,13 +2976,13 @@ def get_execution_junit(project_id: UUID, execution_id: UUID):
             return Response(
                 content=content,
                 media_type="text/xml",
-                headers={"Content-Disposition": f'attachment; filename="{Path(junit_path).name}"'},
+                headers={"Content-Disposition": f'attachment; filename="{Path(junit_path).name}"', **_ARTIFACT_HEADERS},
             )
     raise HTTPException(status_code=404, detail="JUnit XML report not found")
 
 
 @app.get("/api/v1/projects/{project_id}/traces")
-def get_activity_traces(project_id: UUID):
+def get_activity_traces(project_id: UUID, user: UserDB = Depends(require_project_permission("Executions", "view"))):
     """LLM configuration plus the project's real recorded token usage."""
     settings = get_settings()
     filters = TokenUsageFilters(project_id=project_id)
@@ -2910,6 +3021,9 @@ def get_activity_traces(project_id: UUID):
 # ==========================================================
 
 def token_usage_filters(
+    request: Request,
+    user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
     start: datetime | None = Query(None, alias="from"),
     end: datetime | None = Query(None, alias="to"),
     project_id: UUID | None = None,
@@ -2925,9 +3039,21 @@ def token_usage_filters(
             return value.replace(tzinfo=timezone.utc)
         return value
 
+    # Spec 0020, AC-6: a project filter needs access to that project; without
+    # one, a non admin sees only accessible projects and no unassigned rows.
+    project_ids = None
+    exclude_unassigned = False
+    if project_id is not None:
+        require_project_access(user, project_id, db, request=request, module="TokenUsage", action="view")
+    else:
+        allowed = accessible_project_ids(user, db)
+        if allowed is not None:
+            project_ids, exclude_unassigned = sorted(allowed, key=str), True
+
     return TokenUsageFilters(
         start=aware(start), end=aware(end), project_id=project_id, agent=agent, model=model,
         role=role, provider=provider, status=status, operation=operation,
+        project_ids=project_ids, exclude_unassigned=exclude_unassigned,
     )
 
 
@@ -3017,7 +3143,17 @@ def update_token_usage_settings(
 
 
 @app.get("/api/v1/scenarios/{scenario_id}/notes")
-def get_scenario_notes(scenario_id: UUID):
+def get_scenario_notes(
+    scenario_id: UUID,
+    request: Request,
+    user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    # Spec 0020, AC-4: the project comes from the scenario.
+    project_id = _project_of_scenario(scenario_id)
+    if project_id is None:
+        raise HTTPException(status_code=404, detail="Scenario not found")
+    authorize_project(user, db, project_id, "Scenarios", "view", request)
     return project_service.get_scenario_notes(scenario_id)
 
 
@@ -3042,7 +3178,17 @@ def add_scenario_note(
 
 
 @app.get("/api/v1/testcases/{test_case_id}/notes")
-def get_test_case_notes(test_case_id: UUID):
+def get_test_case_notes(
+    test_case_id: UUID,
+    request: Request,
+    user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    # Spec 0020, AC-4: the project comes from the test case.
+    project_id = _project_of_test_case(test_case_id)
+    if project_id is None:
+        raise HTTPException(status_code=404, detail="Test case not found")
+    authorize_project(user, db, project_id, "TestCases", "view", request)
     return project_service.get_test_case_notes(test_case_id)
 
 
@@ -3067,7 +3213,12 @@ def add_test_case_note(
 
 
 @app.get("/api/v1/projects/{project_id}/testcases/{test_case_id}", response_model=TestCaseResponse)
-def get_test_case(project_id: UUID, test_case_id: UUID):
+def get_test_case(
+    project_id: UUID,
+    test_case_id: UUID,
+    user: UserDB = Depends(require_project_permission("TestCases", "view")),
+):
+    _require_test_case_in_project(project_id, test_case_id)
     tc = project_service.get_test_case(test_case_id)
     if not tc:
         raise HTTPException(status_code=404, detail="Test case not found")
@@ -3076,18 +3227,25 @@ def get_test_case(project_id: UUID, test_case_id: UUID):
 
 @app.get("/api/v1/playwright/workspace")
 def get_playwright_workspace(
-    project_id: UUID, 
-    test_case_id: Optional[UUID] = None, 
-    test_case_ids: Optional[str] = None
+    project_id: UUID,
+    test_case_id: Optional[UUID] = None,
+    test_case_ids: Optional[str] = None,
+    user: UserDB | None = Depends(workspace_or_project_permission("TestCases", "view")),
 ):
     settings = get_settings()
     
     # If test_case_ids is provided, query bulk test cases
     if test_case_ids:
-        tc_ids = [UUID(t.strip()) for t in test_case_ids.split(",") if t.strip()]
+        try:
+            tc_ids = [UUID(t.strip()) for t in test_case_ids.split(",") if t.strip()]
+        except ValueError:
+            raise HTTPException(status_code=422, detail="test_case_ids must be comma separated UUIDs")
         test_cases_data = []
         renderer = object_repository_service.renderer()
         for tc_id in tc_ids:
+            # Spec 0020, AC-3: an unknown or foreign ID is skipped silently.
+            if _project_of_test_case(tc_id) != project_id:
+                continue
             tc = project_service.get_test_case(tc_id)
             if tc:
                 test_cases_data.append({
@@ -3107,6 +3265,7 @@ def get_playwright_workspace(
     if not test_case_id:
         raise HTTPException(status_code=400, detail="Either test_case_id or test_case_ids must be provided")
 
+    _require_test_case_in_project(project_id, test_case_id)
     tc = project_service.get_test_case(test_case_id)
     if not tc:
         raise HTTPException(status_code=404, detail="Test case not found")
@@ -3285,15 +3444,22 @@ def process_execution_webhook(
 
 
 @app.get("/api/v1/executions/{execution_id}")
-def get_execution_result_agnostic(execution_id: UUID):
-    raw = project_service.repo._read_raw()
-    execs_raw = raw.get("execution_results", {})
-    ex_id_str = str(execution_id)
-    if ex_id_str in execs_raw:
-        ex_data = execs_raw[ex_id_str]
-        cleaned = dict(ex_data)
-        return cleaned
-    raise HTTPException(status_code=404, detail="Execution not found")
+def get_execution_result_agnostic(
+    execution_id: UUID,
+    request: Request,
+    caller: Caller = Depends(workspace_or_signed_in()),
+):
+    # Spec 0020, AC-4 and AC-8: the project comes from the execution; a user
+    # caller needs Executions.view and access to it.
+    project_id = _project_of_execution(execution_id)
+    if project_id is None:
+        raise HTTPException(status_code=404, detail="Execution not found")
+    if caller.user is not None:
+        authorize_project(caller.user, caller.db, project_id, "Executions", "view", request)
+    result = project_service.repo.get_execution_result(project_id, execution_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Execution not found")
+    return {**result.model_dump(mode="json"), "project_id": str(project_id)}
 
 
 class LoginRequest(BaseModel):
@@ -3334,7 +3500,9 @@ _OBJREPO = "/api/v1/projects/{project_id}/object-repository"
 
 
 @app.get("/api/v1/object-repository/harvest-settings")
-def get_object_repository_harvest_settings():
+def get_object_repository_harvest_settings(
+    user: UserDB | None = Depends(workspace_or_permission("Settings", "view")),
+):
     # Global settings, no secrets: the execution engine reads them at run start.
     config = get_settings().object_repository
     return {
@@ -3400,9 +3568,8 @@ def _element_response(page, element) -> ElementResponse:
 @app.get(f"{_OBJREPO}/permissions")
 def get_object_repository_permissions(
     project_id: UUID,
-    user: UserDB = Depends(get_current_user),
+    user: UserDB = Depends(require_project_permission("ObjectRepository", "view")),
     db: Session = Depends(get_db),
-    authorized: bool = Depends(has_permission("ObjectRepository", "view")),
 ):
     """The caller's ObjectRepository actions on this project, so the view shows only what works."""
     return {"actions": permitted_actions(db, user, "ObjectRepository", project_id, ["view", "create", "edit", "delete"])}
@@ -3413,7 +3580,7 @@ def list_object_pages(
     project_id: UUID,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    authorized: bool = Depends(has_permission("ObjectRepository", "view")),
+    user: UserDB = Depends(require_project_permission("ObjectRepository", "view")),
 ):
     try:
         pages, total = object_repository_service.list_pages(project_id, limit, offset)
@@ -3481,7 +3648,7 @@ def list_object_elements(
     health: Optional[str] = None,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    authorized: bool = Depends(has_permission("ObjectRepository", "view")),
+    user: UserDB = Depends(require_project_permission("ObjectRepository", "view")),
 ):
     try:
         page, elements, total = object_repository_service.list_elements(project_id, page_id, health, limit, offset)
@@ -3568,7 +3735,7 @@ def _queue_element_page(project_id: UUID, element_id: UUID) -> None:
 def list_object_heals(
     project_id: UUID,
     heal_status: Optional[str] = Query(None, alias="status"),
-    authorized: bool = Depends(has_permission("ObjectRepository", "view")),
+    user: UserDB = Depends(require_project_permission("ObjectRepository", "view")),
 ):
     if heal_status is not None and heal_status not in HEAL_STATUSES:
         raise HTTPException(status_code=422, detail=f"status must be one of {', '.join(HEAL_STATUSES)}")
@@ -3647,7 +3814,7 @@ def start_object_repository_scan(
 def get_object_repository_scan(
     project_id: UUID,
     scan_id: str,
-    authorized: bool = Depends(has_permission("ObjectRepository", "view")),
+    user: UserDB = Depends(require_project_permission("ObjectRepository", "view")),
 ):
     try:
         return ScanStatusResponse(**object_repository_scan_service.status(project_id, scan_id))
