@@ -36,6 +36,7 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/run_history.py` | Earlier runs of a test case, error signatures, and the deterministic `flaky_score` |
 | `backend/services/bug_report_service.py` | The only place bugs are drafted and filed in Jira: drafts, signature dedupe, redaction, Jira duplicate search, submit, auto-submit |
 | `backend/services/dashboard_metrics.py` | Dashboard metric computation, shared by the dashboard and chat tools |
+| `backend/services/golden_dataset_service.py` | Parses the golden dataset PDF and scores each test case against it (the Test Cases table's match column) |
 | `backend/services/object_repository_service.py` | Object repository rules: CRUD, recon and harvest ingest (`ingest_recon`), run markers, detection score |
 | `backend/services/object_repository_script.py` | Inserts (render) and removes (strip) the `orx` block in scripts, and rewrites recorded selectors to keys |
 | `backend/services/object_repository_harvest.py` | Shared extractor loading, harvest parsing, redaction, and path normalization |
@@ -89,6 +90,7 @@ Services contain backend business behavior that supports API routes and workflow
 * Every LLM call masks personal data and vault values (spec 0016), and the answer gets the real values back. Don't mask or unmask in agents. A test that captures `completion` messages sees `<EMAIL_1>` style placeholders and an added notice in the system message. A new `@traceable` span takes `process_inputs`/`process_outputs` from `mask_for_trace` (see `_masked_traceable` in `workflow.py`).
 * Stored AI content carries `ai_provenance` per part: `content` on scenarios, `steps`, `test_data` and `script` on test cases, `analysis` on executions, `draft` on bug reports, `new_script` and `old_script` on script heals (spec 0017). A new path that writes one of these stamps it inside `collect_provenance()`, and a hand edit passes `editor=` to `ProjectService`. A prompt that skips `load_prompt` calls `note_prompt`.
 * Get the retriever with `get_retriever()`. With RAG off it is a `NullRetriever`.
+* `GoldenDatasetService` reads one PDF, `Sample-TestCases_HotelApplication.pdf`, from the working directory for every project; golden datasets are not project data yet. With the file missing, every test case reports `match_found: false`.
 * Knowledge indexer queue items carry IDs only, and every remote RAGFlow delete is saved as a `KnowledgeRemoteDelete` row before it is sent (spec 0007).
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._
