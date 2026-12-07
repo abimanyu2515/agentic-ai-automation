@@ -46,6 +46,37 @@ def require_approved(test_cases) -> None:
         raise ApprovalRequiredError(unapproved)
 
 
+SCRIPT_REQUIRED = "SCRIPT_REQUIRED"
+
+
+class ScriptRequiredError(ValueError):
+    """A run was asked for a test case with no script. Checked before anything
+    is queued, so the run never starts and then fails out of sight."""
+
+    status_code = 409
+
+    def __init__(self, test_case):
+        self.test_case = test_case
+        super().__init__(f"'{test_case.title}' has no script to run. Generate one first")
+
+    def as_detail(self) -> dict:
+        return {
+            "code": SCRIPT_REQUIRED,
+            "detail": str(self),
+            "test_cases": [{"id": str(self.test_case.id), "title": self.test_case.title}],
+        }
+
+
+def has_script(test_case) -> bool:
+    """A script of only spaces or newlines is no script."""
+    return bool((getattr(test_case, "playwright_script", None) or "").strip())
+
+
+def require_script(test_case) -> None:
+    if not has_script(test_case):
+        raise ScriptRequiredError(test_case)
+
+
 def reviewer_name(user) -> str:
     """How an approver is shown. The audit log holds the exact user ID."""
     name = (getattr(user, "full_name", None) or "").strip() or (getattr(user, "email", None) or "").strip()

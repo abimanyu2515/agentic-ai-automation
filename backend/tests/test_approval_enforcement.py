@@ -450,6 +450,58 @@ def test_no_script_is_generated_before_approval(world, route):
     assert world.repo.get_test_case(case.id).playwright_script is None
 
 
+# ---------------------------------------------------------------- runs need a script
+# A single run of an approved case with no script used to answer "started",
+# then fail in the background with no execution saved.
+
+NO_SCRIPT = [None, "", "  \n\t\n"]
+
+
+@pytest.mark.parametrize("script", NO_SCRIPT)
+def test_a_single_run_without_a_script_is_refused_before_anything_is_saved(client, world, sign_in, runner, script):
+    from backend.services.healing_run_service import HealingRunService
+
+    case = world.case(EvaluationStatus.APPROVED, playwright_script=script)
+    manager = sign_in("Project Manager", projects=[world.project.id])
+
+    response = client.post(_case_url(world, case) + "/execute", headers=manager.headers)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "SCRIPT_REQUIRED"
+    assert response.json()["test_cases"] == [{"id": str(case.id), "title": case.title}]
+    assert runner.ran == []
+    assert world.repo.get_execution_results(world.project.id) == []
+    assert HealingRunService().list_runs(world.project.id) == []
+
+
+def test_an_unapproved_case_without_a_script_is_told_about_approval_first(client, world, sign_in, runner):
+    case = world.case(EvaluationStatus.NEEDS_REVIEW, playwright_script=None)
+    manager = sign_in("Project Manager", projects=[world.project.id])
+
+    response = client.post(_case_url(world, case) + "/execute", headers=manager.headers)
+
+    assert (response.status_code, response.json()["code"]) == (409, "APPROVAL_REQUIRED")
+
+
+def test_a_batch_of_only_blank_scripts_runs_nothing(client, world, sign_in, runner):
+    case = world.case(EvaluationStatus.APPROVED, playwright_script="   \n")
+    manager = sign_in("Project Manager", projects=[world.project.id])
+
+    response = client.post(f"/api/v1/projects/{world.project.id}/batches/execute",
+                           json=[str(case.id)], headers=manager.headers)
+
+    assert response.status_code == 400
+    assert runner.ran == []
+
+
+def test_the_workspace_may_not_run_a_blank_script(client, world, webhook_headers):
+    case = world.case(EvaluationStatus.APPROVED, playwright_script="  \n")
+
+    response = _run_check(client, world, case, "  \n", webhook_headers())
+
+    assert (response.status_code, response.json()["detail"]) == (409, "This test case has no script to run")
+
+
 # ---------------------------------------------------------------- workspace runs
 
 
