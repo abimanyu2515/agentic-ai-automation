@@ -11,6 +11,7 @@ model. The placeholder is therefore written column by column against the live
 table, never through the full `ProjectDB` model. Startup now adds the missing
 columns (spec 0019, `backend/database/sqlite_schema_sync.py`), but this stays
 as a guard for a file that has not been synced yet.
+table, never through the full `ProjectDB` model.
 """
 from datetime import datetime, timezone
 from uuid import UUID
