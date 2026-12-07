@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { executionQueue } from '@/lib/execution-queue';
 import * as fs from 'fs/promises';
 import { artifactPath } from '@/lib/artifact-path';
-import { isUuid, workspaceSecretHeaders } from '@/lib/backend-auth';
+import { backendUrl, isUuid, workspaceSecretHeaders } from '@/lib/backend-auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,9 +22,7 @@ export async function GET(request: NextRequest) {
 
       // If not in local queue, try to fetch from database
       try {
-        let hostname = new URL(request.url).hostname;
-        if (hostname === 'localhost') hostname = '127.0.0.1';
-        const dbResponse = await fetch(`http://${hostname}:8000/api/v1/executions/${encodeURIComponent(id)}`, { cache: 'no-store', headers: workspaceSecretHeaders() });
+        const dbResponse = await fetch(`${backendUrl()}/api/v1/executions/${encodeURIComponent(id)}`, { cache: 'no-store', headers: workspaceSecretHeaders() });
         if (dbResponse.ok) {
           const dbEx = await dbResponse.json();
           const getBasename = (p: string | null) => p ? p.split(/[\\/]/).pop() : undefined;
@@ -92,9 +90,7 @@ export async function GET(request: NextRequest) {
       let dbExecutions: any[] = [];
       if (isUuid(projectId)) {
         try {
-          let hostname = new URL(request.url).hostname;
-          if (hostname === 'localhost') hostname = '127.0.0.1';
-          const dbResponse = await fetch(`http://${hostname}:8000/api/v1/projects/${projectId}/executions`, { cache: 'no-store', headers: workspaceSecretHeaders() });
+          const dbResponse = await fetch(`${backendUrl()}/api/v1/projects/${projectId}/executions`, { cache: 'no-store', headers: workspaceSecretHeaders() });
           if (dbResponse.ok) {
             const dbData = await dbResponse.json();
             dbExecutions = dbData.map((dbEx: any) => {

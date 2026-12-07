@@ -297,6 +297,19 @@ def test_token_usage_is_limited_to_accessible_projects(client, full, sign_in, to
     assert foreign.status_code == 403
 
 
+# covers: AC-6 (permission before project access, spec 0009 AC-5)
+@pytest.mark.parametrize("which", ["real", "unknown"])
+def test_token_usage_checks_the_permission_before_the_project(client, full, sign_in, which):
+    tester = sign_in("Tester")  # the seeded Tester has no TokenUsage.view
+    project_id = full.b_project if which == "real" else uuid4()
+
+    response = client.get("/api/v1/token-usage/summary", params={"project_id": str(project_id)}, headers=tester.headers)
+
+    # Same answer whether the project exists or not, so IDs cannot be probed.
+    assert response.status_code == 403
+    assert "permission for 'TokenUsage'" in response.json()["detail"]
+
+
 # Read routes under /token-usage that return no usage rows, so they need no project scope.
 TOKEN_USAGE_GLOBAL_READS = {"/api/v1/token-usage/pricing", "/api/v1/token-usage/settings"}
 
@@ -460,3 +473,14 @@ def test_auth_me_reports_chat_enabled_to_any_role(client, sign_in, monkeypatch, 
 
     assert me.status_code == 200
     assert me.json()["chat_enabled"] is enabled
+
+
+# covers: AC-12 (a role without Settings.view still opens the configured workspace)
+def test_auth_me_reports_the_workspace_url_to_any_role(client, sign_in, monkeypatch):
+    monkeypatch.setattr(main_module.get_settings().playwright, "workspace_url", "http://127.0.0.1:3100")
+    tester = sign_in("Tester")
+
+    me = client.get("/api/v1/auth/me", headers=tester.headers)
+
+    assert me.status_code == 200
+    assert me.json()["workspace_url"] == "http://127.0.0.1:3100"

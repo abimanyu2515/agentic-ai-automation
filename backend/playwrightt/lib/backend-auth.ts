@@ -9,7 +9,11 @@ export function backendUrl(): string {
   return (process.env.BACKEND_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
 }
 
-/** The secret header, or no header when WORKSPACE_WEBHOOK_SECRET is unset (FastAPI then answers 503). */
+/**
+ * The secret header, or no header when WORKSPACE_WEBHOOK_SECRET is unset. FastAPI
+ * then answers 401 on the read routes (they also accept a login) and 503 on the
+ * routes that only take the secret. forwardGet answers 503 itself instead.
+ */
 export function workspaceSecretHeaders(): Record<string, string> {
   const secret = process.env.WORKSPACE_WEBHOOK_SECRET;
   return secret ? { [WORKSPACE_SECRET_HEADER]: secret } : {};
@@ -54,6 +58,13 @@ export function isUuid(value: unknown): value is string {
  * caller from validated values, never a path taken from the request.
  */
 export async function forwardGet(path: string): Promise<Response> {
+  if (!process.env.WORKSPACE_WEBHOOK_SECRET) {
+    // Without this, FastAPI's 401 "access token is missing" hides the real cause.
+    return Response.json(
+      { detail: 'WORKSPACE_WEBHOOK_SECRET is not set for the workspace. Set it in .env.local to the backend value and restart.' },
+      { status: 503 },
+    );
+  }
   let response: Response;
   try {
     response = await fetch(`${backendUrl()}${path}`, { headers: workspaceSecretHeaders(), cache: 'no-store' });

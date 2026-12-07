@@ -1,6 +1,6 @@
 // Bugs view: bug report drafts from the Bug Reporting Agent, reviewed and
 // edited here, then submitted to Jira.
-import { API } from './api.js?v=38';
+import { API } from './api.js?v=39';
 import { aiLabel, escapeHTML, showToast } from './components.js?v=15';
 
 const esc = (value) => escapeHTML(value === null || value === undefined ? '' : String(value));

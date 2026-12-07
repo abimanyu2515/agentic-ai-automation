@@ -1133,12 +1133,14 @@ def get_all_projects_dashboard_metrics(
 @app.get("/api/v1/auth/me")
 def get_me(user: UserDB = Depends(get_current_user), db: Session = Depends(get_db)):
     # `permissions` lets the UI hide actions for any role (spec 0009, AC-10).
-    # `chat_enabled` lets any role find the chat button: GET /settings needs
-    # Settings.view since spec 0020.
+    # `chat_enabled` and `workspace_url` let any role find the chat button and
+    # the workspace: GET /settings needs Settings.view since spec 0020.
+    settings = get_settings()
     return {
         "id": str(user.id), "email": user.email, "full_name": user.full_name, "role": user.role,
         "permissions": own_permissions(db, user),
-        "chat_enabled": bool(get_settings().chat.enabled),
+        "chat_enabled": bool(settings.chat.enabled),
+        "workspace_url": settings.playwright.workspace_url,
     }
 
 
@@ -3044,7 +3046,8 @@ def token_usage_filters(
     project_ids = None
     exclude_unassigned = False
     if project_id is not None:
-        require_project_access(user, project_id, db, request=request, module="TokenUsage", action="view")
+        # Permission before project access, as on every project route (spec 0009, AC-5).
+        authorize_project(user, db, project_id, "TokenUsage", "view", request)
     else:
         allowed = accessible_project_ids(user, db)
         if allowed is not None:

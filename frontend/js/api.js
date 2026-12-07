@@ -127,9 +127,10 @@ async function request(url, options = {}) {
       const error = new Error(errorMsg);
       error.status = response.status;
       error.detail = detail;
-      if (response.status === 403) {
+      if (response.status === 403 && !options.quietForbidden) {
         // Spec 0009, AC-10: the backend's reason in a toast. Callers check
-        // error.shown to skip their own alert.
+        // error.shown to skip their own alert. A caller that handles a 403
+        // itself passes quietForbidden.
         showToast(errorMsg, 'error');
         error.shown = true;
       }
@@ -526,8 +527,8 @@ export const API = {
   },
 
   // Scenarios
-  async getScenarios(projectId) {
-    return request(`/projects/${projectId}/scenarios`);
+  async getScenarios(projectId, options = {}) {
+    return request(`/projects/${projectId}/scenarios`, options);
   },
 
   async generateScenarios(projectId, requirementId, count, mode = 'append', activityId) {
@@ -572,8 +573,8 @@ export const API = {
   },
 
   // Test Cases
-  async getTestCases(projectId) {
-    return request(`/projects/${projectId}/testcases`);
+  async getTestCases(projectId, options = {}) {
+    return request(`/projects/${projectId}/testcases`, options);
   },
 
   async validateProjectScripts(projectId, testCaseIds, activityId) {
@@ -734,8 +735,8 @@ export const API = {
   },
 
   // Execution Results history
-  async getExecutionResults(projectId) {
-    return request(`/projects/${projectId}/executions`);
+  async getExecutionResults(projectId, options = {}) {
+    return request(`/projects/${projectId}/executions`, options);
   },
 
   // Spec 0011: saved self healing runs, running ones first. The run id is the execution id.
@@ -849,8 +850,8 @@ export const API = {
   },
 
   // Knowledge Base documents
-  async getDocuments(projectId) {
-    return request(`/projects/${projectId}/documents`);
+  async getDocuments(projectId, options = {}) {
+    return request(`/projects/${projectId}/documents`, options);
   },
 
   // Sends the real file; the shared request helper leaves the content type

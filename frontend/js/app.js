@@ -1,15 +1,15 @@
-import { API, ensureFreshLogin, needsFreshLogin, probeStreamStatus } from './api.js?v=38';
-import { ChatPanel } from './chat.js?v=18';
+import { API, ensureFreshLogin, needsFreshLogin, probeStreamStatus } from './api.js?v=39';
+import { ChatPanel } from './chat.js?v=19';
 import { OpenRows, ROW_VIEWS } from './chat-context.js?v=1';
-import { ObjectRepositoryView } from './object-repository.js?v=19';
-import { TokenUtilizationView } from './token-utilization.js?v=13';
+import { ObjectRepositoryView } from './object-repository.js?v=20';
+import { TokenUtilizationView } from './token-utilization.js?v=14';
 import { Components, aiLabel, escapeHTML, showToast } from './components.js?v=15';
 import { initSidebarToggle } from './sidebar-toggle.js?v=1';
-import { BugReportsView } from './bug-reports.js?v=11';
-import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=12';
-import { AgentActivityPanel } from './agent-activity.js?v=7';
-import { VisualScansPanel, renderVisualSection } from './visual.js?v=6';
-import { HealingRunsPanel, bindLiveHealingCard, healingProgressText, liveHealingCardHtml, savedHealingCardHtml } from './healing-runs.js?v=4';
+import { BugReportsView } from './bug-reports.js?v=12';
+import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=13';
+import { AgentActivityPanel } from './agent-activity.js?v=8';
+import { VisualScansPanel, renderVisualSection } from './visual.js?v=7';
+import { HealingRunsPanel, bindLiveHealingCard, healingProgressText, liveHealingCardHtml, savedHealingCardHtml } from './healing-runs.js?v=5';
 
 // Log analyser scores (0 to 1) shown as a percentage, or N/A when absent.
 function formatTriagePercent(value) {
@@ -40,9 +40,6 @@ function withReportGuards(html) {
   return guards + html;
 }
 
-// Spec 0012, AC-8: open a report that needs the Bearer token. The tab opens
-// synchronously (so popup blockers allow it), the HTML is fetched with the
-// token, and the tab is pointed at a blob page.
 // Spec 0020, AC-11: open a file the backend serves with the login cookie
 // (PDF, HTML, JUnit, video, screenshot). The tab opens synchronously, so
 // popup blockers allow it; the login is refreshed when it is about to
@@ -83,6 +80,9 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+// Spec 0012, AC-8: open a report that needs the Bearer token. The tab opens
+// synchronously (so popup blockers allow it), the HTML is fetched with the
+// token, and the tab is pointed at a blob page.
 async function openAuthorizedReport(fetchHtml) {
   const tab = window.open('', '_blank');
   if (!tab) {
@@ -1256,13 +1256,19 @@ class App {
         this.selectedRequirementId = freq[0].id;
       }
 
-      // Spec 0020, AC-12: skip what the role cannot read (the seeded
-      // Stakeholder has neither), so loading shows no 403 toast.
-      const canRead = (module) => typeof window.hasPermission !== 'function' || window.hasPermission(module, 'view');
-      this.scenarios = canRead('Scenarios') ? await API.getScenarios(this.currentProject.id) : [];
-      this.testCases = canRead('TestCases') ? await API.getTestCases(this.currentProject.id) : [];
-      this.documents = await API.getDocuments(this.currentProject.id);
-      this.executions = await API.getExecutionResults(this.currentProject.id);
+      // Spec 0020, AC-12: a list the role cannot read loads as empty, with no
+      // 403 toast and without stopping the rest of the load. The backend
+      // decides by the project role first, which the page does not know, so
+      // the page asks rather than guessing from the global role.
+      const readOrEmpty = (load) => load({ quietForbidden: true }).catch((error) => {
+        if (error.status === 403) return [];
+        throw error;
+      });
+      const projectId = this.currentProject.id;
+      this.scenarios = await readOrEmpty((options) => API.getScenarios(projectId, options));
+      this.testCases = await readOrEmpty((options) => API.getTestCases(projectId, options));
+      this.documents = await readOrEmpty((options) => API.getDocuments(projectId, options));
+      this.executions = await readOrEmpty((options) => API.getExecutionResults(projectId, options));
       
       // Fetch golden dataset comparison
       try {
@@ -2651,7 +2657,7 @@ class App {
             if (ids.length === 0) return alert("Please select at least one test case to execute.");
             if (this.refuseUnapproved(ids)) return;
 
-            const wsUrl = this.settings?.playwright?.workspace_url || 'http://localhost:3000';
+            const wsUrl = this.workspaceUrl;
             const workspace = window.open('about:blank', '_blank');
             if (!workspace) {
               alert('The Playwright workspace popup was blocked. Allow popups and try again.');
@@ -3313,7 +3319,7 @@ class App {
     const btn = document.getElementById('btn-launch-playwright-workspace');
     if (btn) {
       btn.onclick = () => {
-        const wsUrl = this.settings?.playwright?.workspace_url || 'http://localhost:3000';
+        const wsUrl = this.workspaceUrl;
         const url = `${wsUrl}/?project_id=${this.currentProject?.id || ''}`;
         window.open(url, '_blank');
       };
@@ -3322,7 +3328,7 @@ class App {
 
   // Playwright script viewer Workspace
   openPlaywrightScriptWorkspace(testCaseId) {
-    const wsUrl = this.settings?.playwright?.workspace_url || 'http://localhost:3000';
+    const wsUrl = this.workspaceUrl;
     const url = `${wsUrl}/?project_id=${this.currentProject?.id || ''}&test_case_id=${testCaseId}`;
     window.open(url, '_blank');
   }
@@ -4869,6 +4875,12 @@ class App {
     window.myPermissions = new Set((me.permissions || []).map(p => p.toLowerCase()));
     // Every role learns whether chat is on, without Settings.view (spec 0020).
     this.chatEnabled = me.chat_enabled === true;
+    this.myWorkspaceUrl = me.workspace_url || null;
+  }
+
+  // The configured workspace, also for roles that cannot read settings.
+  get workspaceUrl() {
+    return this.settings?.playwright?.workspace_url || this.myWorkspaceUrl || 'http://localhost:3000';
   }
 
   async loadRolesAndPermissions() {
