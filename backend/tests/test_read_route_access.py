@@ -297,6 +297,34 @@ def test_token_usage_is_limited_to_accessible_projects(client, full, sign_in, to
     assert foreign.status_code == 403
 
 
+# Read routes under /token-usage that return no usage rows, so they need no project scope.
+TOKEN_USAGE_GLOBAL_READS = {"/api/v1/token-usage/pricing", "/api/v1/token-usage/settings"}
+
+
+def _depends_on(dependant, target) -> bool:
+    return any(dep.call is target or _depends_on(dep, target) for dep in dependant.dependencies)
+
+
+# covers: AC-6
+def test_every_token_usage_read_is_scoped_by_token_usage_filters():
+    """Scoping lives only in token_usage_filters. A new usage route that builds
+    TokenUsageFilters by hand would show a non admin every project's usage."""
+    unscoped = sorted(
+        route.path
+        for route in app.routes
+        if isinstance(route, APIRoute)
+        and "GET" in route.methods
+        and route.path.startswith("/api/v1/token-usage/")
+        and route.path not in TOKEN_USAGE_GLOBAL_READS
+        and not _depends_on(route.dependant, main_module.token_usage_filters)
+    )
+
+    assert unscoped == [], (
+        f"These token usage reads skip token_usage_filters, so they are not limited to the caller's projects: "
+        f"{unscoped}. Depend on token_usage_filters, or add the path to TOKEN_USAGE_GLOBAL_READS if it returns no usage rows."
+    )
+
+
 # ---------------------------------------------------------------- AC-7, AC-8
 
 
