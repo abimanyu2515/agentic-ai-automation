@@ -7,6 +7,7 @@ Production's SQLite fallback enforces foreign keys, so these tests do too
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
@@ -499,3 +500,128 @@ def test_assign_user_checks_ids_before_adding_a_placeholder_project_row(fk_db, u
     rows = fk_db.execute(select(func.count()).select_from(ProjectDB).where(ProjectDB.id == project.id)).scalar()
     assert rows == 0
     fk_db.rollback()
+
+
+# ---------------------------------------------------------------- deleting a project
+# Regression: deleting a JSON store project left its SQL placeholder `projects`
+# row live and its `project_users` memberships behind.
+
+
+def _project_row(db, project_id):
+    from sqlalchemy import select
+
+    from backend.services.project_membership import _projects_table
+
+    projects = _projects_table(["id", "is_deleted", "deleted_at"])
+    return db.execute(select(projects.c.is_deleted, projects.c.deleted_at).where(projects.c.id == project_id)).one()
+
+
+def _delete(client, world, project_id=None):
+    return client.delete(f"/api/v1/projects/{project_id or world['project'].id}", headers=world["headers"])
+
+
+def test_deleting_a_json_project_removes_its_memberships(world):
+    client = TestClient(app)
+    _assign(client, world, world["user"]("Tester"), "Tester")
+    _assign(client, world, world["user"]("Tester"), "Tester")
+
+    response = _delete(client, world)
+
+    assert response.status_code == 200, response.text
+    assert _memberships(world) == 0
+
+
+def test_deleting_a_json_project_marks_its_placeholder_row_deleted(world):
+    client = TestClient(app)
+    _assign(client, world, world["user"]("Tester"), "Tester")
+
+    _delete(client, world)
+
+    is_deleted, deleted_at = _project_row(world["db"], world["project"].id)
+    assert is_deleted is True
+    assert deleted_at is not None
+
+
+def test_deleting_one_project_keeps_another_projects_memberships(world, tmp_path):
+    from backend.database.db_models import ProjectUserDB
+    from backend.repository.project_repository import get_project_repository
+
+    client = TestClient(app)
+    other = get_project_repository().create_project(name="Beta", description="d", target_url="https://beta.example.com")
+    member = world["user"]("Tester")
+    _assign(client, world, member, "Tester")
+    _assign_as(client, world, world["headers"], member, "Tester", project_id=other.id)
+
+    _delete(client, world)
+
+    remaining = world["db"].query(ProjectUserDB).filter(ProjectUserDB.user_id == member.id).all()
+    assert [row.project_id for row in remaining] == [other.id]
+    assert _project_row(world["db"], other.id)[0] is False
+
+
+def test_a_deleted_project_no_longer_counts_toward_a_members_projects(world):
+    from backend.dependencies.auth_dependencies import accessible_project_ids
+
+    client = TestClient(app)
+    member = world["user"]("Tester")
+    _assign(client, world, member, "Tester")
+
+    _delete(client, world)
+
+    assert world["project"].id not in accessible_project_ids(member, world["db"])
+
+
+def test_a_cleanup_failure_still_answers_that_the_project_was_deleted(world, monkeypatch, caplog):
+    import backend.main as main_module
+
+    def broken(db, project_id):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(main_module, "release_deleted_project", broken)
+
+    response = _delete(TestClient(app), world)
+
+    assert response.status_code == 200, response.text
+    assert "Project memberships were not removed" in caplog.text
+
+
+def test_release_keeps_the_first_deleted_at_of_a_row_already_marked(fk_db):
+    from types import SimpleNamespace
+
+    from sqlalchemy import update
+
+    from backend.services.project_membership import _projects_table, ensure_project_row, release_deleted_project
+
+    project = SimpleNamespace(id=uuid4(), name="Gamma", framework="playwright")
+    ensure_project_row(fk_db, project)
+    first = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    projects = _projects_table(["id", "is_deleted", "deleted_at"])
+    fk_db.execute(update(projects).where(projects.c.id == project.id).values(is_deleted=True, deleted_at=first))
+    fk_db.commit()
+
+    release_deleted_project(fk_db, project.id)
+
+    assert _project_row(fk_db, project.id)[1].replace(tzinfo=timezone.utc) == first
+
+
+def test_release_works_on_a_projects_table_without_deleted_at():
+    from sqlalchemy import text
+
+    import backend.database.db_models  # noqa: F401
+    from backend.database.db import Base
+    from backend.services.project_membership import release_deleted_project
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE projects (id CHAR(32) PRIMARY KEY, name VARCHAR(200), is_deleted BOOLEAN NOT NULL)"))
+    Base.metadata.create_all(engine, tables=[Base.metadata.tables[n] for n in ("users", "roles", "project_users")])
+    db = sessionmaker(bind=engine)()
+    project_id = uuid4()
+    db.execute(text("INSERT INTO projects (id, name, is_deleted) VALUES (:i, 'Old', 0)"), {"i": project_id.hex})
+    db.commit()
+
+    release_deleted_project(db, project_id)
+
+    assert db.execute(text("SELECT is_deleted FROM projects")).scalar() == 1
+    db.close()
+    engine.dispose()

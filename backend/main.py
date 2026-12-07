@@ -193,7 +193,7 @@ from backend.dependencies.auth_dependencies import (
 from backend.services.auth_service import REFRESH, hash_password, verify_password, create_access_token, create_refresh_token, decode_token, signing_key
 from backend.services.artifact_manager import find_published_screenshot, find_run_artifact
 from backend.services.audit_service import log_audit
-from backend.services.project_membership import assign_user
+from backend.services.project_membership import assign_user, release_deleted_project
 from backend.services.role_permissions import replace_role_permissions
 from backend.services.agent_activity import AgentActivityMiddleware, agent_activity_store, record_activity
 from backend.services.llm_context import LLMContextMiddleware
@@ -2300,6 +2300,11 @@ def delete_project(
     success = project_service.delete_project(project_id)
     if not success:
         raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        release_deleted_project(db, project_id)
+    except Exception:
+        # The project is already deleted; a cleanup failure must not undo that answer.
+        logger.exception("Project memberships were not removed: project_id=%s", project_id)
     if project is not None:
         knowledge_service.project_deleted(project)
     return {"detail": "Project deleted successfully"}
