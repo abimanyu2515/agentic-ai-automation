@@ -4,7 +4,7 @@
 // per project are kept in localStorage only as hints; the thread itself is
 // always loaded from the server.
 import { API } from './api.js?v=39';
-import { escapeHTML } from './components.js?v=15';
+import { escapeHTML } from './components.js?v=16';
 
 const OPEN_KEY = 'chat_panel_open';
 const EXPANDED_KEY = 'chat_panel_expanded';
