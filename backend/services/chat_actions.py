@@ -719,6 +719,8 @@ class ChatActionExecutor:
 
     def _resolve_run_test_case(self, project, params: RunTestCaseParams) -> dict:
         case, _ = self._test_case(project, params.test_case_id)
+        if not case.playwright_script:
+            raise ActionInvalid("the test case must have a script. Generate one first")
         self._require_approved([case])
         return {"params": params.model_dump(mode="json"), "targets": [self._target("test_case", case)], "danger": "change"}
 
