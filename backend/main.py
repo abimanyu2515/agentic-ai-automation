@@ -194,6 +194,7 @@ from backend.services.auth_service import REFRESH, hash_password, verify_passwor
 from backend.services.artifact_manager import find_published_screenshot, find_run_artifact
 from backend.services.audit_service import log_audit
 from backend.services.project_membership import assign_user
+from backend.services.role_permissions import replace_role_permissions
 from backend.services.agent_activity import AgentActivityMiddleware, agent_activity_store, record_activity
 from backend.services.llm_context import LLMContextMiddleware
 from backend.services.token_usage_service import get_token_usage_service
@@ -3502,8 +3503,8 @@ class RoleCreate(BaseModel):
     name: str
 
 class RolePermissionsUpdate(BaseModel):
-    role_id: str
-    permission_ids: list[str]
+    role_id: UUID
+    permission_ids: list[UUID]
 
 class ProjectUserAssign(BaseModel):
     user_id: UUID
@@ -4051,17 +4052,13 @@ def update_role_permissions(
     db: Session = Depends(get_db),
     authorized: bool = Depends(has_permission("Permissions", "edit"))
 ):
-    role_uuid = UUID(payload.role_id)
-    db.query(RolePermissionDB).filter(RolePermissionDB.role_id == role_uuid).delete()
-    for p_id in payload.permission_ids:
-        rp = RolePermissionDB(role_id=role_uuid, permission_id=UUID(p_id))
-        db.add(rp)
-    db.commit()
-    
-    role = db.query(RoleDB).filter(RoleDB.id == role_uuid).first()
+    try:
+        role = replace_role_permissions(db, payload.role_id, payload.permission_ids)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
     log_audit(db, user.id, None, "UPDATE", "PERMISSION", {
-        "role_name": role.name if role else str(role_uuid),
-        "permission_count": len(payload.permission_ids)
+        "role_name": role.name,
+        "permission_count": len(set(payload.permission_ids))
     })
     return {"status": "success"}
 
