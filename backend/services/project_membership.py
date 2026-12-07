@@ -18,7 +18,7 @@ from uuid import UUID
 
 from sqlalchemy import column, insert, inspect, select, table, update
 from sqlalchemy.dialects import postgresql, sqlite
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.database.db_models import ProjectDB, ProjectUserDB, RoleDB, UserDB
@@ -67,34 +67,52 @@ def ensure_project_row(db: Session, project) -> None:
         _insert_placeholder(db, project)
 
 
+def _membership(db: Session, project_id: UUID, user_id: UUID) -> ProjectUserDB | None:
+    return db.query(ProjectUserDB).filter(
+        ProjectUserDB.project_id == project_id,
+        ProjectUserDB.user_id == user_id,
+    ).first()
+
+
+def _change_role(db: Session, membership: ProjectUserDB, role_id: UUID) -> tuple[str, dict]:
+    old_role_id = membership.role_id
+    membership.role_id = role_id
+    db.commit()
+    return "UPDATE", {"role_id": {"old": str(old_role_id), "new": str(role_id)}}
+
+
 def assign_user(db: Session, project, user_id: UUID, role_id: UUID) -> tuple[str, dict]:
     """Add the user to the project with this role, or change their role.
     Returns the audit action and field changes. Raises `LookupError` when the
-    user or role does not exist. Rolls back on a database error."""
+    user or role does not exist. Rolls back on a database error.
+
+    A user has one membership per project (the unique index on `project_users`).
+    When another request adds the same user first, this one changes that
+    membership's role instead of failing."""
     try:
         if db.get(UserDB, user_id) is None:
             raise LookupError("User not found")
         if db.get(RoleDB, role_id) is None:
             raise LookupError("Role not found")
         ensure_project_row(db, project)
-        existing = db.query(ProjectUserDB).filter(
-            ProjectUserDB.project_id == project.id,
-            ProjectUserDB.user_id == user_id,
-        ).first()
+        existing = _membership(db, project.id, user_id)
         if existing:
-            old_role_id = existing.role_id
-            existing.role_id = role_id
-            action = "UPDATE"
-            changes = {"role_id": {"old": str(old_role_id), "new": str(role_id)}}
-        else:
-            db.add(ProjectUserDB(project_id=project.id, user_id=user_id, role_id=role_id))
-            action = "CREATE"
-            changes = {"user_id": str(user_id), "role_id": str(role_id)}
-        db.commit()
+            return _change_role(db, existing, role_id)
+        db.add(ProjectUserDB(project_id=project.id, user_id=user_id, role_id=role_id))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            # A membership added meanwhile means its project row exists too
+            # (the foreign key), so the rolled back placeholder is not needed.
+            added_meanwhile = _membership(db, project.id, user_id)
+            if added_meanwhile is None:
+                raise
+            return _change_role(db, added_meanwhile, role_id)
+        return "CREATE", {"user_id": str(user_id), "role_id": str(role_id)}
     except SQLAlchemyError:
         db.rollback()
         raise
-    return action, changes
 
 
 def release_deleted_project(db: Session, project_id: UUID) -> None:

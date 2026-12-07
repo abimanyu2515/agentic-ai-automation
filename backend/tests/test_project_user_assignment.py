@@ -502,6 +502,71 @@ def test_assign_user_checks_ids_before_adding_a_placeholder_project_row(fk_db, u
     fk_db.rollback()
 
 
+# ---------------------------------------------------------------- one membership per user and project
+
+
+def _member_and_roles(db):
+    from backend.database.db_models import RoleDB, UserDB
+
+    member = UserDB(id=uuid4(), email=f"{uuid4().hex}@example.com", full_name="m", role="Tester",
+                    password_hash="unused", is_active=True)
+    db.add(member)
+    db.commit()
+    role = lambda name: db.query(RoleDB).filter(RoleDB.name == name).one().id  # noqa: E731
+    return member, role("Tester"), role("Project Manager")
+
+
+def test_the_database_refuses_a_second_membership_for_the_same_user(fk_db):
+    from types import SimpleNamespace
+
+    from sqlalchemy.exc import IntegrityError
+
+    from backend.database.db_models import ProjectUserDB
+    from backend.services.project_membership import ensure_project_row
+
+    member, tester, manager = _member_and_roles(fk_db)
+    project = SimpleNamespace(id=uuid4(), name="Delta", framework="playwright")
+    ensure_project_row(fk_db, project)
+    fk_db.add(ProjectUserDB(project_id=project.id, user_id=member.id, role_id=tester))
+    fk_db.commit()
+
+    fk_db.add(ProjectUserDB(project_id=project.id, user_id=member.id, role_id=manager))
+    with pytest.raises(IntegrityError):
+        fk_db.commit()
+    fk_db.rollback()
+
+    assert fk_db.query(ProjectUserDB).filter(ProjectUserDB.user_id == member.id).count() == 1
+
+
+def test_a_membership_added_meanwhile_by_another_request_becomes_a_role_change(fk_db, monkeypatch):
+    """Two assignments of one user at once: both see no membership, one inserts
+    first, and the other must change that row's role instead of failing."""
+    from types import SimpleNamespace
+
+    import backend.services.project_membership as membership
+    from backend.database.db_models import ProjectUserDB
+
+    member, tester, manager = _member_and_roles(fk_db)
+    project = SimpleNamespace(id=uuid4(), name="Epsilon", framework="playwright")
+    membership.ensure_project_row(fk_db, project)
+    fk_db.add(ProjectUserDB(project_id=project.id, user_id=member.id, role_id=tester))
+    fk_db.commit()
+    real_lookup, calls = membership._membership, []
+
+    def lookup_that_missed_the_other_request(db, project_id, user_id):
+        calls.append(user_id)
+        return None if len(calls) == 1 else real_lookup(db, project_id, user_id)
+
+    monkeypatch.setattr(membership, "_membership", lookup_that_missed_the_other_request)
+
+    action, changes = membership.assign_user(fk_db, project, member.id, manager)
+
+    assert action == "UPDATE"
+    assert changes == {"role_id": {"old": str(tester), "new": str(manager)}}
+    rows = fk_db.query(ProjectUserDB).filter(ProjectUserDB.user_id == member.id).all()
+    assert [row.role_id for row in rows] == [manager]
+
+
 # ---------------------------------------------------------------- deleting a project
 # Regression: deleting a JSON store project left its SQL placeholder `projects`
 # row live and its `project_users` memberships behind.
