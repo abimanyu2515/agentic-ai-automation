@@ -239,7 +239,7 @@ def test_report_sections_show_the_live_gate_and_diffs(visual, world, tmp_path):
     assert section.visual_template_context(approved, service=visual)["gate_status"] == "PASS"
 
 
-def test_junit_download_shows_the_live_review_state(visual, world, tmp_path, monkeypatch):
+def test_junit_download_shows_the_live_review_state(visual, world, repo, tmp_path, monkeypatch):
     """AC-7, AC-11: a page approved after the run is no longer a JUnit failure."""
     from fastapi.testclient import TestClient
 
@@ -247,6 +247,8 @@ def test_junit_download_shows_the_live_review_state(visual, world, tmp_path, mon
     from backend.services import visual_report_section as section
 
     report = _changed_report(visual, world, tmp_path)
+    # Spec 0020, AC-3: the route serves only this project's own execution.
+    repo.save_execution_result(world.project.id, _result(world.case).model_copy(update={"id": report.execution_id}))
     root = ET.Element("testsuites")
     ET.SubElement(root, "testsuite", name="functional", tests="1", failures="0")
     section.append_visual_junit(root, report)

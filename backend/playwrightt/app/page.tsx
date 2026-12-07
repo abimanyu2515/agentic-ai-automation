@@ -77,15 +77,6 @@ addTimelineEvent('Test completed successfully', 'success');
 `;
 
 function PlaywrightWorkspaceContent() {
-  const getBackendUrl = () => {
-    if (typeof window !== 'undefined') {
-      let hostname = window.location.hostname;
-      if (hostname === 'localhost') hostname = '127.0.0.1';
-      return `http://${hostname}:8000`;
-    }
-    return 'http://127.0.0.1:8000';
-  };
-
   const [script, setScript] = useState(SAMPLE_SCRIPT);
   const [executions, setExecutions] = useState<Execution[]>([]);
   const [queue, setQueue] = useState<string[]>([]);
@@ -234,7 +225,7 @@ function PlaywrightWorkspaceContent() {
         // Step 1: If project ID is still missing, fetch the first project from FastAPI
         if (!pId) {
           try {
-            const projectsRes = await fetch(`${getBackendUrl()}/api/v1/projects`);
+            const projectsRes = await fetch('/api/backend/projects');
             if (projectsRes.ok) {
               const projects = await projectsRes.json();
               if (Array.isArray(projects) && projects.length > 0) {
@@ -253,7 +244,7 @@ function PlaywrightWorkspaceContent() {
         // If batch test case IDs are provided
         if (pId && tcIdsParam) {
           try {
-            const res = await fetch(`${getBackendUrl()}/api/v1/playwright/workspace?project_id=${pId}&test_case_ids=${tcIdsParam}`);
+            const res = await fetch(`/api/backend/workspace?project_id=${encodeURIComponent(pId)}&test_case_ids=${encodeURIComponent(tcIdsParam)}`);
             if (!res.ok) throw new Error("Batch workspace details not found");
             const data = await res.json();
             
@@ -276,7 +267,7 @@ function PlaywrightWorkspaceContent() {
         // Step 2: If we have a project ID but test case ID is still missing, fetch test cases for the project
         if (pId && !tcId) {
           try {
-            const testcasesRes = await fetch(`${getBackendUrl()}/api/v1/projects/${pId}/testcases`);
+            const testcasesRes = await fetch(`/api/backend/projects/${encodeURIComponent(pId)}/testcases`);
             if (testcasesRes.ok) {
               const testcases = await testcasesRes.json();
               if (Array.isArray(testcases) && testcases.length > 0) {
@@ -295,7 +286,7 @@ function PlaywrightWorkspaceContent() {
         // Step 3: Fetch workspace details if we have both IDs
         if (pId && tcId) {
           try {
-            const res = await fetch(`${getBackendUrl()}/api/v1/playwright/workspace?project_id=${pId}&test_case_id=${tcId}`);
+            const res = await fetch(`/api/backend/workspace?project_id=${encodeURIComponent(pId)}&test_case_id=${encodeURIComponent(tcId)}`);
             if (!res.ok) throw new Error("Workspace details not found");
             const data = await res.json();
             

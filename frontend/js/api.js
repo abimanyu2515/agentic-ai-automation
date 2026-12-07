@@ -127,9 +127,10 @@ async function request(url, options = {}) {
       const error = new Error(errorMsg);
       error.status = response.status;
       error.detail = detail;
-      if (response.status === 403) {
+      if (response.status === 403 && !options.quietForbidden) {
         // Spec 0009, AC-10: the backend's reason in a toast. Callers check
-        // error.shown to skip their own alert.
+        // error.shown to skip their own alert. A caller that handles a 403
+        // itself passes quietForbidden.
         showToast(errorMsg, 'error');
         error.shown = true;
       }
@@ -178,6 +179,59 @@ function refreshAccessToken() {
       });
   }
   return waiter;
+}
+
+// Seconds until the access token in sessionStorage expires, read from its
+// `exp` claim. Decoded, not verified: it only decides when to refresh.
+// Infinity when there is no token or it cannot be read.
+function accessTokenSecondsLeft() {
+  const token = sessionStorage.getItem('access_token');
+  if (!token) return Infinity;
+  try {
+    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const exp = JSON.parse(atob(part.padEnd(part.length + (4 - part.length % 4) % 4, '='))).exp;
+    return typeof exp === 'number' ? exp - Date.now() / 1000 : Infinity;
+  } catch (e) {
+    return Infinity;
+  }
+}
+
+const FRESH_LOGIN_MARGIN_S = 60;
+
+// Spec 0020, AC-11: links, new tabs and images load with the login cookie,
+// which carries the same access token. Refresh it (which also renews the
+// cookie) when it expires within a minute. Resolves true when the login is
+// usable, false when the refresh failed.
+function needsFreshLogin() {
+  return accessTokenSecondsLeft() < FRESH_LOGIN_MARGIN_S;
+}
+
+// `force` refreshes regardless, for when the backend already answered 401.
+async function ensureFreshLogin(force = false) {
+  if (!force && !needsFreshLogin()) return true;
+  return Boolean(await refreshAccessToken());
+}
+
+// Spec 0020, AC-10: why a stream failed, as the stream itself sees it: the
+// cookie only, as EventSource sends it. Aborts once the headers arrive, so a
+// live stream is not read. Resolves { status, reason }; status 0 means the
+// network failed.
+async function probeStreamStatus(url) {
+  const controller = new AbortController();
+  try {
+    const response = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+    let reason = null;
+    if (!response.ok) {
+      try {
+        const body = await response.json();
+        if (body && typeof body.detail === 'string') reason = body.detail;
+      } catch (e) {}
+    }
+    controller.abort();
+    return { status: response.status, reason };
+  } catch (e) {
+    return { status: 0, reason: null };
+  }
 }
 
 async function errorFromResponse(response) {
@@ -473,8 +527,8 @@ export const API = {
   },
 
   // Scenarios
-  async getScenarios(projectId) {
-    return request(`/projects/${projectId}/scenarios`);
+  async getScenarios(projectId, options = {}) {
+    return request(`/projects/${projectId}/scenarios`, options);
   },
 
   async generateScenarios(projectId, requirementId, count, mode = 'append', activityId) {
@@ -519,8 +573,8 @@ export const API = {
   },
 
   // Test Cases
-  async getTestCases(projectId) {
-    return request(`/projects/${projectId}/testcases`);
+  async getTestCases(projectId, options = {}) {
+    return request(`/projects/${projectId}/testcases`, options);
   },
 
   async validateProjectScripts(projectId, testCaseIds, activityId) {
@@ -681,8 +735,8 @@ export const API = {
   },
 
   // Execution Results history
-  async getExecutionResults(projectId) {
-    return request(`/projects/${projectId}/executions`);
+  async getExecutionResults(projectId, options = {}) {
+    return request(`/projects/${projectId}/executions`, options);
   },
 
   // Spec 0011: saved self healing runs, running ones first. The run id is the execution id.
@@ -796,8 +850,8 @@ export const API = {
   },
 
   // Knowledge Base documents
-  async getDocuments(projectId) {
-    return request(`/projects/${projectId}/documents`);
+  async getDocuments(projectId, options = {}) {
+    return request(`/projects/${projectId}/documents`, options);
   },
 
   // Sends the real file; the shared request helper leaves the content type
@@ -1070,4 +1124,4 @@ function tokenUsageQuery(filters = {}, extra = {}) {
   const query = params.toString();
   return query ? `?${query}` : '';
 }
-export { API_BASE };
+export { API_BASE, ensureFreshLogin, needsFreshLogin, probeStreamStatus, refreshAccessToken };

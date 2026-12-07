@@ -3,7 +3,7 @@
 // switching views never resets them. The open state and the active thread
 // per project are kept in localStorage only as hints; the thread itself is
 // always loaded from the server.
-import { API } from './api.js?v=37';
+import { API } from './api.js?v=39';
 import { escapeHTML } from './components.js?v=15';
 
 const OPEN_KEY = 'chat_panel_open';

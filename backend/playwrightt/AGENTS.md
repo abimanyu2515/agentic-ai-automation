@@ -20,6 +20,7 @@ This workspace is a Next.js application and a local Playwright test runner used 
 | `backend/playwrightt/lib/visual-capture.ts` / `visual-standalone-scan.ts` | Visual regression screenshots after a run, and standalone checks (spec 0013) |
 | `backend/playwrightt/lib/backend-auth.ts` | Webhook secret header for calls to FastAPI. Server side only: never import it from a client component |
 | `backend/playwrightt/proxy.ts` | Refuses requests for any host but localhost, and writes from other websites. The workspace has no login, so do not add a matcher or drop `--hostname 127.0.0.1` from the scripts |
+| `backend/playwrightt/app/api/backend/` | Read proxy to FastAPI (spec 0020). Adds the webhook secret on the server and needs no login, so anyone who reaches the workspace reads every project. Safe only while `proxy.ts` and the `127.0.0.1` bind keep it local |
 | `backend/playwrightt/lib/artifact-path.ts` | Safe paths under `public/artifacts/`. Every route that builds an artifact path from a request uses `artifactPath` |
 | `backend/services/playwright_runner.py` | Python side that creates and invokes generated Playwright tests |
 
@@ -44,6 +45,7 @@ pnpm build
 * Treat the Python runner as the owner of subprocess execution. Do not add a second direct subprocess path in the Next.js UI.
 * Keep project selection and project target configuration in the backend API. The runner should receive the selected project context rather than infer a demo application.
 * The execution queue is process local and allows one active execution at a time. Keep execution metadata scoped by execution ID.
+* The browser page never calls FastAPI directly (spec 0020). A new backend read goes through a route under `app/api/backend/` that checks every ID with `isUuid`, builds a fixed path, and calls `forwardGet`. Server code builds backend URLs with `backendUrl()` and sends `workspaceSecretHeaders()`.
 
 ## Gotchas
 

@@ -330,16 +330,23 @@ class TokenUsageService:
             "unpriced_models": unpriced_models,
             "first_call_at": records[0].created_at if records else None,
             "last_call_at": records[-1].created_at if records else None,
-            "budget": self.budget_status(filters.project_id),
+            "budget": self.budget_status(filters.project_id, scope=filters),
         }
 
-    def budget_status(self, project_id=None) -> dict[str, Any]:
+    def budget_status(self, project_id=None, scope: TokenUsageFilters | None = None) -> dict[str, Any]:
+        """Month to date spend against the budget. `scope` carries the
+        caller's project limits (spec 0020, AC-6), so a non admin's spend
+        counts only the projects they can access."""
         settings = self.get_settings()
         now = _utcnow()
         month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         next_month = (month_start + timedelta(days=32)).replace(day=1)
         spend = _totals(
-            self.store.query(TokenUsageFilters(start=month_start, end=next_month, project_id=project_id))
+            self.store.query(TokenUsageFilters(
+                start=month_start, end=next_month, project_id=project_id,
+                project_ids=scope.project_ids if scope else None,
+                exclude_unassigned=scope.exclude_unassigned if scope else False,
+            ))
         ).cost
         elapsed = max((now - month_start).total_seconds(), 1.0)
         month_seconds = (next_month - month_start).total_seconds()

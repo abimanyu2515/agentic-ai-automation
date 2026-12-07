@@ -26,6 +26,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 12 | Batch run identity | Quality checks | in-progress |
 | 17 | Compliance documents | Quality checks | done |
 | 18 | SQLite fallback schema sync | Platform reliability | done |
+| 19 | Read route access checks | Platform reliability | in-progress |
 
 ## Existing product
 
@@ -271,6 +272,19 @@ Bring an older `local_fallback.db` up to the current model when the app starts, 
   - [x] Workaround comments point at spec 0019 (AC-9)
 - [x] Verify it: `/check verify sqlite fallback schema sync`
 - [x] Test it: `/test sqlite fallback schema sync`
+
+### 19. Read Route Access Checks · in-progress · from spec 0009
+Require a login, the module's view permission and project access on every read route, so project data, run artifacts and reports are hidden from people outside the project. Follows spec 0009, which did the same for routes that change data.
+**Done when:** every `GET` route answers 401 without a login or the workspace secret, a user outside a project gets 403 or 404 on its data, links, streams and the workspace page keep working, and the route audit fails on a new open read route.
+- [x] Design it (spec): [0020](../specs/0020-read-route-access-checks/index.md)
+- Code: `backend/main.py`, `backend/dependencies/auth_dependencies.py`, `backend/services/token_usage_service.py`, `backend/tests/test_route_audit.py`, `frontend/js/app.js`, `frontend/js/api.js`, `backend/playwrightt/app/page.tsx`, `backend/playwrightt/app/api/backend/`, `backend/playwrightt/lib/execution-engine.ts`, `backend/playwrightt/app/api/status/route.ts`, `docs/api.md`
+- [x] Build it: `/develop read route access checks`
+  - [x] Test cases list end to end: the check, the `GET` route audit, the workspace proxy route, grid tests (AC-1, AC-2, AC-8, AC-13, AC-14)
+  - [x] Every other project scoped and record based read, the object repository reads, lists, dashboard totals and token usage (AC-2 to AC-6)
+  - [x] Global reads and the workspace: settings, external tools, harvest settings, the proxy routes, the secret on workspace calls (AC-7, AC-8)
+  - [x] Artifacts, streams and the main UI: cookie loads, checks before streaming, refresh before opening, stream reconnect, Stakeholder and settings views, empty `PENDING_GET` (AC-3, AC-4, AC-9 to AC-12, AC-14)
+- [ ] Verify it: `/check verify read route access checks`
+- [x] Test it: `/test read route access checks`
 
 ## Deferred
 

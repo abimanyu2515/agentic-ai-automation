@@ -338,12 +338,15 @@ def _stream_events(client, project_id, batch_id):
     return [json.loads(line[len("data: "):]) for line in response.text.splitlines() if line.startswith("data: ")]
 
 
-def test_stream_answers_only_for_a_tracked_batch(monkeypatch):
+def test_stream_answers_only_for_a_tracked_batch(monkeypatch, repo):
     # AC-17: a tracked batch streams to Completed; an unknown id, an id that
     # isn't a UUID, and another project's batch each get one untracked Error.
+    # Both projects exist: the stream checks the project first (spec 0020, AC-10).
     from backend.main import app
 
-    project, other, batch = uuid4(), uuid4(), str(uuid4())
+    project = repo.create_project("Shop", "", framework="playwright", target_url="https://shop.example.test").id
+    other = repo.create_project("Other", "", framework="playwright", target_url="https://other.example.test").id
+    batch = str(uuid4())
     monkeypatch.setitem(
         execution_service.active_batch_events, batch, _log(project, "Running", "Completed"),
     )
