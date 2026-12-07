@@ -25,6 +25,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 11 | AI accessibility testing agent | Quality checks | in-progress |
 | 12 | Batch run identity | Quality checks | in-progress |
 | 17 | Compliance documents | Quality checks | done |
+| 18 | SQLite fallback schema sync | Platform reliability | done |
 
 ## Existing product
 
@@ -217,22 +218,22 @@ Screenshot the pages each test visits, compare them with approved baselines, let
 - [ ] Verify it: `/check verify visual regression agent`
 - [x] Test it: `/test visual regression agent`
 
-### 14. Approval Enforcement · in-progress · from spec 0014
+### 14. Approval Enforcement · done · from spec 0014
 Make human approval a condition for every run of a test case, and record who approved.
 **Done when:** single, batch, chat and workspace runs refuse an unapproved test case, approving needs the approve permission and stores the approver with an audit entry, and a hand edit of an approved test case needs a new approval.
 - [x] Design it (spec): [0015](../specs/0015-approval-enforcement/index.md)
 - Code: `backend/services/approval_service.py`, `backend/services/project_service.py`, `backend/services/execution_service.py`, `backend/services/workflow_service.py`, `backend/services/chat_actions.py`, `backend/main.py`, `backend/playwrightt/lib/backend-auth.ts`, `backend/playwrightt/app/`, `frontend/js/app.js`, `frontend/js/components.js`
 - [x] Build it
-- [ ] Verify it: `/check verify approval enforcement`
+- [x] Verify it: `/check verify approval enforcement`
 - [x] Test it
 
-### 15. LLM Guardrails · in-progress · from spec 0016
+### 15. LLM Guardrails · done · from spec 0016
 Keep personal data out of what the LLM provider and LangSmith receive, without changing what users see.
 **Done when:** every LLM call masks personal data and vault values before sending, answers come back with the real values, LangSmith only holds placeholders, and the input checks refuse oversized prompts and strip hidden characters.
 - [x] Design it (spec): [0016](../specs/0016-llm-guardrails/index.md)
 - Code: `backend/services/llm_guardrails.py`, `backend/services/llm.py`, `backend/graph/workflow.py`, `backend/agents/knowledge_retrieval_agent.py`, `backend/services/langsmith_tracer.py`, `backend/config/settings.py`
 - [x] Build it
-- [ ] Verify it: `/check verify llm guardrails`
+- [x] Verify it: `/check verify llm guardrails`
 - [x] Test it
 
 ### 16. AI Transparency · done · from spec 0017
@@ -256,7 +257,26 @@ Write down what the system is, its risk class, where data goes, which outside se
 - [x] Verify it: `/check verify compliance documents`
 - [x] Test it: `/test compliance documents`
 
+## Platform reliability
+
+### 18. SQLite Fallback Schema Sync · done
+Bring an older `local_fallback.db` up to the current model when the app starts, so code that reads a full row stops failing or silently losing data (the audit bug fixed in `ce3d2f2`).
+**Done when:** startup on the JSON provider adds every missing column and index to the existing SQLite tables after a backup, keeps all data, stops with a clear error on a column SQLite can't add, and a test fails when a new column or table would break that.
+- [x] Design it (spec): [0019](../specs/0019-sqlite-fallback-schema-sync/index.md)
+- Code: `backend/database/sqlite_schema_sync.py`, `backend/database/sqlite_schema_baseline.json`, `backend/main.py`, `backend/tests/test_sqlite_schema_sync.py`, `.gitignore`
+- [x] Build it: `/develop sqlite fallback schema sync`
+  - [x] Column pass with backup, explicit transaction and the SQLite judged addable check, wired into startup (AC-1, AC-3, AC-4, AC-5, AC-6, AC-8, AC-10)
+  - [x] Index pass with the unique index skip (AC-2, AC-5)
+  - [x] Baseline file, `--write-baseline`, and the lint tests (AC-7)
+  - [x] Workaround comments point at spec 0019 (AC-9)
+- [x] Verify it: `/check verify sqlite fallback schema sync`
+- [x] Test it: `/test sqlite fallback schema sync`
+
 ## Deferred
+
+- SQLite fallback handling for renamed, retyped or dropped columns, or a reset command (from spec 0019)
+- Cleanup of old `local_fallback.db.bak-` backups (from spec 0019)
+- Wrap the final `create_all` retry failure in `SchemaSyncError` with a clearer message (from spec 0019)
 
 - Retention limits for executions, run artifacts and screenshots, token usage, and uploaded knowledge files (from spec 0018 gaps)
 - Region and DPA columns in the provider list (from spec 0018)

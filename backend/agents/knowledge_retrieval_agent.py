@@ -100,11 +100,13 @@ def _span_inputs(inputs: dict) -> dict:
 
 def _span(name: str, run_type: str):
     """A traceable decorator for one retrieval step. Older langsmith releases
-    have no process_inputs; tracing must never break the stage, so fall back."""
+    have no process_inputs; tracing must never break the stage, and never send
+    unmasked data, so the span is skipped."""
     try:
         return traceable(name=name, run_type=run_type, process_inputs=_span_inputs)
     except TypeError:
-        return traceable(name=name, run_type=run_type)
+        logger.error("LangSmith span %s skipped: this langsmith release cannot mask it", name)
+        return lambda f: f
 
 
 def _annotate(**metadata) -> None:

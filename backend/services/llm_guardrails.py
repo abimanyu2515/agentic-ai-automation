@@ -48,9 +48,14 @@ _IPV6 = re.compile(r"(?<![\w:])(?=[0-9A-Fa-f:]*:[0-9A-Fa-f]*:)[0-9A-Fa-f:]{3,39}
 _PHONE = re.compile(
     r"(?<![\w+.-])(?:"
     r"\+\d{8,15}"
-    r"|(?:\+\d{1,3}[ .-]?)?(?:\(\d{1,4}\)[ .-]?)?\d{2,5}(?:[ .-]\d{2,4}){1,4}"
+    # Grouped: +44 7911 123456, +33 6 12 34 56 78, +49 30 1234567, (555) 123-4567.
+    # After a country code the first group may be one digit.
+    r"|(?:\+\d{1,3}[ .-]?(?:\(\d{1,4}\)[ .-]?)?\d{1,5}|(?:\(\d{1,4}\)[ .-]?)?\d{2,5})(?:[ .-]\d{2,8}){1,5}"
+    # No separators: 9876543210, 07911123456. A 10 digit Unix time starts with 1.
+    r"|0?[6-9]\d{9}|0\d{10}"
     r")(?![\w-]|\.\d)"
 )
+_DOTTED_QUAD = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 _DATE_LIKE = re.compile(r"^(\d{4})[ .-](\d{1,2})[ .-](\d{1,2})|^(\d{1,2})[ .-](\d{1,2})[ .-](\d{4})")
 
 # Vault values shorter than this are not masked: a username such as "admin" is
@@ -307,6 +312,13 @@ class PromptGuard:
     def _phone(candidate: str) -> bool:
         digits = re.sub(r"\D", "", candidate)
         if not 9 <= len(digits) <= 15 or len(set(digits)) == 1:
+            return False
+        if not candidate.startswith("+") and not 10 <= len(digits) <= 11:
+            # A national number has 10 or 11 digits. Longer runs of grouped
+            # numbers, such as "30000 60000 90000", are values, not phones.
+            return False
+        if _DOTTED_QUAD.match(candidate):
+            # An IPv4 address the IP check left readable (private, or the target host).
             return False
         return not _looks_like_date(candidate.lstrip("+"))
 

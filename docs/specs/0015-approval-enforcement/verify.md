@@ -19,5 +19,5 @@ Done on a throwaway copy of the app with its own database and a small local page
 - [x] The workspace page names the unapproved test cases and disables Run, also with `auto_run=1`. The editor of an approved test case is read only. → AC-4
 
 ## UI / manual
-- [ ] Run TestDataAgent with a real requirement, approve some of the 20 test cases, generate their scripts, and run them. → AC-5, AC-10
-- [ ] Approve and run a test case from chat with a real LLM. → AC-2, AC-6
+- [x] Run TestDataAgent with a real requirement, approve some of the 20 test cases, generate their scripts, and run them. → AC-5, AC-10
+- [x] Approve and run a test case from chat with a real LLM. → AC-2, AC-6

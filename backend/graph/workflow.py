@@ -73,6 +73,7 @@ LangSmith Integration:
     Gracefully degrades if langsmith is not installed.
 """
 
+import logging
 from uuid import UUID
 
 from langgraph.graph import END, START, StateGraph
@@ -101,6 +102,8 @@ from backend.agents.knowledge_retrieval_agent import STAGE_NODES, KnowledgeRetri
 from backend.models.requirement import Requirement
 from backend.models.state import WorkflowState
 
+logger = logging.getLogger(__name__)
+
 try:
     # Configure LangSmith environment variables before importing
     import os
@@ -119,7 +122,13 @@ try:
         if settings.langsmith.project_name:
             os.environ['LANGSMITH_PROJECT'] = settings.langsmith.project_name
             os.environ['LANGCHAIN_PROJECT'] = settings.langsmith.project_name  # Alternative variable name
-    
+    # LangGraph traces the graph and every node with the raw state; the shared
+    # client masks what it sends (spec 0016, AC-4). Installed even when the
+    # settings leave tracing off, because LANGCHAIN_TRACING_V2 can still turn it on.
+    from backend.services.langsmith_tracer import install_masked_client
+
+    install_masked_client(settings.langsmith)
+
     from langsmith import traceable
 except ImportError:
     # Graceful degradation if langsmith is not installed
@@ -137,11 +146,12 @@ def _trace_outputs(outputs) -> dict:
 def _masked_traceable(*, name: str):
     """An agent span whose inputs and outputs go to LangSmith with personal data
     masked (spec 0016). Older langsmith releases have no process_inputs; tracing
-    must never break a node, so fall back."""
+    must never break a node, and never send unmasked data, so the span is skipped."""
     try:
         return traceable(name=name, process_inputs=mask_for_trace, process_outputs=_trace_outputs)
     except TypeError:
-        return traceable(name=name)
+        logger.error("LangSmith span %s skipped: this langsmith release cannot mask it", name)
+        return lambda f: f
 
 
 # ==========================================================

@@ -30,6 +30,62 @@ from backend.services.llm_guardrails import mask_for_trace
 logger = logging.getLogger(__name__)
 
 
+def anonymize_for_trace(data: dict) -> dict:
+    """The LangSmith client's anonymizer (spec 0016, AC-4). The client runs it on
+    the inputs, outputs, metadata and error of every run it sends, so the runs
+    LangGraph traces on its own (the graph and each node, holding the whole
+    WorkflowState) are masked like the @traceable spans."""
+    masked = mask_for_trace(data)
+    if isinstance(masked, dict) and set(data) <= set(masked):
+        return masked
+    # mask_for_trace could not read the data: send nothing readable under any key.
+    return {key: "trace data could not be masked" for key in data}
+
+
+def masked_client(**kwargs):
+    """A LangSmith client that masks personal data in everything it sends."""
+    from langsmith import Client
+
+    return Client(anonymizer=anonymize_for_trace, **kwargs)
+
+
+def install_masked_client(config: LangSmithConfig) -> None:
+    """Make the masked client LangSmith's shared client. LangGraph's tracer,
+    @traceable and RunTree all send through it. Called whether or not the
+    settings turn tracing on, because LangChain also reads its own environment
+    variables. Fails closed: if the client cannot be installed, tracing is
+    turned off, so nothing is sent unmasked. Never raises."""
+    try:
+        import langsmith
+
+        langsmith.configure(client=masked_client(api_key=config.api_key, api_url=config.endpoint))
+    except Exception as exc:
+        logger.error("LangSmith masked client setup failed, tracing is turned off: %s", exc)
+        disable_tracing()
+
+
+def disable_tracing() -> None:
+    """Turn LangSmith tracing off for this process. Never raises."""
+    import os
+
+    for name in ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2"):
+        os.environ[name] = "false"
+    try:
+        from langsmith import utils
+
+        # langsmith caches environment lookups.
+        getattr(utils.get_env_var, "cache_clear", lambda: None)()
+    except Exception:
+        pass
+    try:
+        import langsmith
+
+        # The global switch wins over the environment.
+        langsmith.configure(enabled=False)
+    except Exception:
+        pass
+
+
 class LangSmithTracer:
     """Centralized LangSmith tracing manager with isolated SDK access.
     
@@ -112,9 +168,7 @@ class LangSmithTracer:
         """
         # Import LangSmith SDK (only when needed)
         try:
-            from langsmith import Client
-            
-            self.client = Client(
+            self.client = masked_client(
                 api_key=self.config.api_key,
                 api_url=self.config.endpoint
             )

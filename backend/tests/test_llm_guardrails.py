@@ -26,6 +26,13 @@ def guard(**kwargs) -> PromptGuard:
     ("Call (555) 123-4567 now", "PHONE"),
     ("Call 555-123-4567", "PHONE"),
     ("Mobile +919876543210", "PHONE"),
+    ("Mobile +44 7911 123456", "PHONE"),
+    ("Mobile 07911 123456", "PHONE"),
+    ("Mobile 07911123456", "PHONE"),
+    ("Mobile +91 98765 43210", "PHONE"),
+    ("Mobile 9876543210", "PHONE"),
+    ("Office +49 30 1234567", "PHONE"),
+    ("Mobile +33 6 12 34 56 78", "PHONE"),
     ("Card 4111 1111 1111 1111 expires", "CARD"),
     ("Card 5500-0000-0000-0004", "CARD"),
     ("IBAN GB82 WEST 1234 5698 7654 32", "IBAN"),
@@ -51,6 +58,10 @@ def test_personal_data_is_masked(text, kind):
     "Times 10:30:00 and 23:59",
     "IBAN-like GB00WEST12345698765432 fails its check",
     "Phone 000-000-0000 is a dummy",
+    "Created at 1764931200 and private host 192.168.100.200",
+    "Build 1.2.3.4567 and port 8080 1234",
+    "Timeouts 30000 60000 90000 in milliseconds",
+    "Limits 10000 20000 30000 40000 50000",
     "Selector #login > .btn:nth-child(2) and @media (max-width: 600px)",
 ])
 def test_ordinary_test_text_stays_readable(text):
@@ -221,6 +232,184 @@ def test_trace_data_is_masked_for_good():
 def test_trace_data_that_cannot_be_masked_is_not_sent(monkeypatch):
     monkeypatch.setattr(llm_guardrails, "_walk", lambda value, g: 1 / 0)
     assert mask_for_trace({"secret": "a@acme.io"}) == {"unavailable": "trace data could not be masked"}
+
+
+class _RecordingSession:
+    """Stands in for the LangSmith client's HTTP session and keeps every body."""
+
+    def __init__(self):
+        import requests
+
+        self._requests = requests
+        self.bodies: list[str] = []
+
+    def request(self, method, url, *args, **kwargs):
+        body = kwargs.get("data") or kwargs.get("json") or b""
+        if isinstance(body, bytes):
+            body = body.decode("utf-8", "replace")
+        self.bodies.append(body if isinstance(body, str) else json.dumps(body))
+        response = self._requests.Response()
+        response.status_code, response._content, response.url = 200, b"{}", url
+        return response
+
+    def mount(self, *args, **kwargs):
+        pass
+
+    def close(self):
+        pass
+
+
+# covers: AC-4 (regression: LangGraph traced the graph and its nodes with the raw state)
+def test_graph_runs_traced_by_langgraph_reach_langsmith_masked(stub_llm_service):
+    from langsmith import tracing_context
+
+    from backend.agents.scenario_agent import ScenarioAgent
+    from backend.graph.workflow import build_graph
+    from backend.models.operation import WorkflowOperation
+    from backend.models.requirement import Requirement
+    from backend.models.state import WorkflowState
+    from backend.services.langsmith_tracer import masked_client
+
+    session = _RecordingSession()
+    client = masked_client(api_url="http://langsmith.test", api_key="x", session=session, auto_batch_tracing=False)
+    state = WorkflowState(
+        requirement=Requirement(title="Login for priya@acme.io", description="Priya (+44 20 7946 0958) signs in"),
+        operation=WorkflowOperation.GENERATE_SCENARIOS,
+    )
+
+    with tracing_context(enabled=True, client=client):
+        build_graph(scenario_agent=ScenarioAgent(llm_service=stub_llm_service)).invoke(state)
+    client.flush()
+
+    sent = "\n".join(session.bodies)
+    assert '"LangGraph"' in sent and '"scenario_agent"' in sent  # LangGraph's own runs were traced
+    assert "priya@acme.io" not in sent and "7946 0958" not in sent
+    assert "<EMAIL_1>" in sent
+
+
+# covers: AC-4
+def test_trace_anonymizer_masks_errors_and_never_drops_a_key(monkeypatch):
+    from backend.services.langsmith_tracer import anonymize_for_trace
+
+    assert anonymize_for_trace({"error": "ValueError: no user priya@acme.io"}) == {
+        "error": "ValueError: no user <EMAIL_1>",
+    }
+    monkeypatch.setattr(llm_guardrails, "_walk", lambda value, g: 1 / 0)
+    assert anonymize_for_trace({"error": "priya@acme.io"}) == {"error": "trace data could not be masked"}
+
+
+# covers: AC-4
+def test_installed_shared_client_masks(monkeypatch):
+    import langsmith.run_trees as run_trees
+
+    from backend.config.settings import LangSmithConfig
+    from backend.services.langsmith_tracer import anonymize_for_trace, install_masked_client
+
+    monkeypatch.setattr(run_trees, "_CLIENT", None)
+    install_masked_client(LangSmithConfig(api_key="x", endpoint="http://langsmith.test"))
+    assert run_trees.get_cached_client()._anonymizer is anonymize_for_trace
+
+
+@pytest.fixture
+def langsmith_switches(monkeypatch):
+    """Restores LangSmith's global tracing switch, which disable_tracing changes."""
+    import langsmith._internal._context as ls_context
+    import langsmith.run_trees as run_trees
+    from langsmith import utils
+
+    import os
+
+    names = ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2")
+    # Saved by hand: monkeypatch.delenv records nothing for an unset variable,
+    # so a value disable_tracing sets later would outlive the test.
+    saved_env = {name: os.environ.pop(name, None) for name in names}
+    os.environ["LANGSMITH_TRACING"] = "true"
+    monkeypatch.setattr(run_trees, "_CLIENT", None)
+    saved = ls_context._TRACING_ENABLED.get(), ls_context._GLOBAL_TRACING_ENABLED
+    utils.get_env_var.cache_clear()
+    yield
+    for name, value in saved_env.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+    ls_context._TRACING_ENABLED.set(saved[0])
+    ls_context._GLOBAL_TRACING_ENABLED = saved[1]
+    utils.get_env_var.cache_clear()
+
+
+# covers: AC-4 (regression: a failed install left tracing on with an unmasked client)
+def test_failed_masked_client_install_turns_tracing_off(langsmith_switches, monkeypatch, caplog):
+    from langchain_core.tracers.context import _tracing_v2_is_enabled
+
+    from backend.config.settings import LangSmithConfig
+    from backend.services import langsmith_tracer
+
+    def older_langsmith(**kwargs):
+        raise TypeError("Client() got an unexpected keyword argument 'anonymizer'")
+
+    monkeypatch.setattr(langsmith_tracer, "masked_client", older_langsmith)
+    assert _tracing_v2_is_enabled()
+
+    langsmith_tracer.install_masked_client(LangSmithConfig(api_key="x", endpoint="http://langsmith.test"))
+
+    assert not _tracing_v2_is_enabled()
+    assert "tracing is turned off" in caplog.text
+
+
+# covers: AC-4 (regression: LANGCHAIN_TRACING_V2 traced unmasked while the settings said off)
+def test_masked_client_is_installed_when_only_langchain_env_turns_tracing_on():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    probe = (
+        "import backend.graph.workflow, langsmith.run_trees as rt\n"
+        "from langchain_core.tracers.context import _tracing_v2_is_enabled\n"
+        "print(bool(_tracing_v2_is_enabled()), getattr(rt._CLIENT, '_anonymizer', None) is not None)\n"
+    )
+    env = {**os.environ, "LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING_V2": "true"}
+    result = subprocess.run(
+        [sys.executable, "-c", probe], cwd=Path(__file__).resolve().parents[2],
+        env=env, capture_output=True, text=True, timeout=180,
+    )
+    tracing_env = {k: v for k, v in env.items() if "TRACING" in k}
+    assert result.stdout.strip().splitlines()[-1] == "True True", (tracing_env, result.stderr[-2000:])
+
+
+# covers: AC-4
+def test_agent_span_is_skipped_when_langsmith_cannot_mask_it(monkeypatch):
+    from backend.graph import workflow
+
+    def old_traceable(*, name, **kwargs):
+        if kwargs:
+            raise TypeError("unexpected keyword argument 'process_inputs'")
+        raise AssertionError("an unmasked span was created")
+
+    monkeypatch.setattr(workflow, "traceable", old_traceable)
+
+    def node(state):
+        return state
+
+    assert workflow._masked_traceable(name="ScenarioAgent")(node) is node
+
+
+# covers: AC-4
+def test_retrieval_span_is_skipped_when_langsmith_cannot_mask_it(monkeypatch):
+    from backend.agents import knowledge_retrieval_agent
+
+    def old_traceable(*, name, run_type, **kwargs):
+        if kwargs:
+            raise TypeError("unexpected keyword argument 'process_inputs'")
+        raise AssertionError("an unmasked span was created")
+
+    monkeypatch.setattr(knowledge_retrieval_agent, "traceable", old_traceable)
+
+    def step():
+        return None
+
+    assert knowledge_retrieval_agent._span("retrieval.search", "retriever")(step) is step
 
 
 # ---------------------------------------------------------------- through LLMService

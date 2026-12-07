@@ -1,3 +1,4 @@
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from datetime import datetime, timezone
 from backend.database.db_models import AuditLogDB, ProjectDB
@@ -17,7 +18,12 @@ def log_audit(
     Modules: PROJECT, REQUIREMENT, SCENARIO, TESTCASE, PLAYWRIGHT, EXECUTION, REPORT, USER, ROLE, PERMISSION
     """
     try:
-        if project_id is not None and db.get(ProjectDB, project_id) is None:
+        # Select only the id: an older SQLite `projects` table lacks newer model
+        # columns, and loading the full ProjectDB row would fail and drop the entry.
+        # Startup syncs those columns (spec 0019); this stays as a guard.
+        if project_id is not None and db.execute(
+            select(ProjectDB.id).where(ProjectDB.id == project_id)
+        ).first() is None:
             # The JSON store keeps no project row, and the foreign key would lose the entry.
             field_changes = {**(field_changes or {}), "project_id": str(project_id)}
             project_id = None
