@@ -218,13 +218,13 @@ Screenshot the pages each test visits, compare them with approved baselines, let
 - [ ] Verify it: `/check verify visual regression agent`
 - [x] Test it: `/test visual regression agent`
 
-### 14. Approval Enforcement · in-progress · from spec 0014
+### 14. Approval Enforcement · done · from spec 0014
 Make human approval a condition for every run of a test case, and record who approved.
 **Done when:** single, batch, chat and workspace runs refuse an unapproved test case, approving needs the approve permission and stores the approver with an audit entry, and a hand edit of an approved test case needs a new approval.
 - [x] Design it (spec): [0015](../specs/0015-approval-enforcement/index.md)
 - Code: `backend/services/approval_service.py`, `backend/services/project_service.py`, `backend/services/execution_service.py`, `backend/services/workflow_service.py`, `backend/services/chat_actions.py`, `backend/main.py`, `backend/playwrightt/lib/backend-auth.ts`, `backend/playwrightt/app/`, `frontend/js/app.js`, `frontend/js/components.js`
 - [x] Build it
-- [ ] Verify it: `/check verify approval enforcement`
+- [x] Verify it: `/check verify approval enforcement`
 - [x] Test it
 
 ### 15. LLM Guardrails · done · from spec 0016
