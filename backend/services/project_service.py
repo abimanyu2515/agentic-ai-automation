@@ -10,8 +10,17 @@ from backend.models.test_case import TestCaseStatus, EvaluationStatus
 from backend.models.document import Document
 from backend.models.execution_result import ExecutionResult
 from backend.repository.project_repository import get_project_repository
+from backend.services.ai_provenance import mark_edited
+from backend.services.approval_service import approve, clear_approval, normalized_script, reset_approval
 logger = logging.getLogger(__name__)
 
+
+def _content_text(value) -> str:
+    """Text as compared for an approval reset (spec 0015, AC-8): without blank lines and
+    outer spaces, because the edit form sends every field back on each save."""
+    if isinstance(value, list):
+        value = "\n".join(str(line) for line in value)
+    return "\n".join(line.strip() for line in str(value or "").splitlines() if line.strip())
 
 
 class ProjectService:
@@ -132,11 +141,24 @@ class ProjectService:
         description: str | None = None,
         priority: Priority | None = None,
         approved: bool | None = None,
-        rejected: bool | None = None
+        rejected: bool | None = None,
+        *,
+        reviewer: str | None = None,
+        editor: str | None = None,
+        audit=None,
     ) -> Scenario | None:
+        """`reviewer` names who approves and is required with `approved=True`.
+        `audit(action, changes)` records a decision (spec 0015, AC-7). `editor`
+        names who changed the text, for its AI label (spec 0017)."""
         scenario = self.repo.get_scenario(scenario_id)
         if not scenario:
             return None
+        old_status = self._scenario_status(scenario)
+        if any(
+            new is not None and new != old
+            for new, old in ((scenario_name, scenario.scenario_name), (description, scenario.description))
+        ):
+            mark_edited(scenario, "content", editor)
         if scenario_name is not None:
             scenario.scenario_name = scenario_name
         if description is not None:
@@ -144,22 +166,32 @@ class ProjectService:
         if priority is not None:
             scenario.priority = priority
         if approved is not None:
-            scenario.approved = approved
+            if not approved:
+                clear_approval(scenario)
+            elif not scenario.approved:
+                approve(scenario, reviewer)
             if approved:
                 scenario.rejected = False
-                scenario.reviewer = getattr(scenario, "reviewer", None) or "System"
-                scenario.approved_at = datetime.now(timezone.utc)
-            else:
-                scenario.reviewer = None
-                scenario.approved_at = None
+            scenario.approved = approved
+            if not approved:
                 self.repo.delete_test_cases_for_scenario(scenario_id)
         if rejected is not None:
             scenario.rejected = rejected
             if rejected:
                 scenario.approved = False
+                clear_approval(scenario)
                 self.repo.delete_test_cases_for_scenario(scenario_id)
 
-        return self.repo.update_scenario(scenario)
+        updated = self.repo.update_scenario(scenario)
+        new_status = self._scenario_status(scenario)
+        if audit and updated is not None and new_status != old_status:
+            action = {"approved": "APPROVE", "rejected": "REJECT"}.get(new_status, "APPROVAL_RESET")
+            audit(action, {"scenario_id": str(scenario_id), "old_status": old_status, "new_status": new_status})
+        return updated
+
+    @staticmethod
+    def _scenario_status(scenario: Scenario) -> str:
+        return "approved" if scenario.approved else "rejected" if scenario.rejected else "pending"
 
     def delete_scenario(self, scenario_id: UUID) -> bool:
         return self.repo.delete_scenario(scenario_id)
@@ -176,7 +208,6 @@ class ProjectService:
             priority=orig.priority,
             path_type=orig.path_type,
             confidence=orig.confidence,
-            approved=orig.approved,
             generated_at=datetime.now(timezone.utc)
         )
         self.repo.save_scenarios([dup])
@@ -208,11 +239,39 @@ class ProjectService:
         status: TestCaseStatus | None = None,
         confidence: float | None = None,
         evaluation_status: EvaluationStatus | None = None,
-        evaluation_reason: str | None = None
+        evaluation_reason: str | None = None,
+        *,
+        test_data: dict[str, str] | None = None,
+        reviewer: str | None = None,
+        editor: str | None = None,
+        audit=None,
     ) -> TestCase | None:
+        """A person's edit or review decision. `reviewer` names who approves and is
+        required when the status changes to approved. Changing what was approved
+        sends the case back to review (spec 0015, AC-7 and AC-8)."""
         tc = self.repo.get_test_case(test_case_id)
         if not tc:
             return None
+        old_status = EvaluationStatus(tc.evaluation_status)
+        content_changed = any(
+            new is not None and _content_text(new) != _content_text(old)
+            for new, old in (
+                (preconditions, tc.preconditions), (steps, tc.steps), (expected_result, tc.expected_result),
+            )
+        ) or (test_data is not None and test_data != tc.test_data)
+        # Spec 0017: an AI-written part changed by a person keeps its label, with the editor.
+        if any(
+            new is not None and _content_text(new) != _content_text(old)
+            for new, old in (
+                (title, tc.title), (preconditions, tc.preconditions), (steps, tc.steps),
+                (expected_result, tc.expected_result),
+            )
+        ):
+            mark_edited(tc, "steps", editor)
+        if test_data is not None and test_data != tc.test_data:
+            mark_edited(tc, "test_data", editor)
+        if test_data is not None:
+            tc.test_data = test_data
         if title is not None:
             tc.title = title
         if preconditions is not None:
@@ -227,12 +286,37 @@ class ProjectService:
             tc.status = status
         if confidence is not None:
             tc.confidence = confidence
-        if evaluation_status is not None:
-            tc.evaluation_status = evaluation_status
+        # The edit form sends the current status back, so only a new one is a decision.
+        if evaluation_status is not None and EvaluationStatus(evaluation_status) != old_status:
+            if evaluation_status == EvaluationStatus.APPROVED:
+                approve(tc, reviewer)
+            else:
+                clear_approval(tc)
+            tc.evaluation_status = EvaluationStatus(evaluation_status)
+        elif content_changed:
+            reset_approval(tc)
         if evaluation_reason is not None:
             tc.evaluation_reason = evaluation_reason
 
-        return self.repo.update_test_case(tc)
+        updated = self.repo.update_test_case(tc)
+        if updated is not None:
+            self._audit_test_case_status(audit, tc, old_status)
+        return updated
+
+    @staticmethod
+    def _audit_test_case_status(audit, tc: TestCase, old_status: EvaluationStatus) -> None:
+        new_status = EvaluationStatus(tc.evaluation_status)
+        if audit is None or new_status == old_status:
+            return
+        if new_status == EvaluationStatus.APPROVED:
+            action = "APPROVE"
+        elif new_status == EvaluationStatus.REJECTED:
+            action = "REJECT"
+        elif old_status == EvaluationStatus.APPROVED:
+            action = "APPROVAL_RESET"
+        else:
+            return
+        audit(action, {"test_case_id": str(tc.id), "old_status": old_status.value, "new_status": new_status.value})
 
     def delete_test_case(self, test_case_id: UUID) -> bool:
         return self.repo.delete_test_case(test_case_id)
@@ -293,7 +377,9 @@ class ProjectService:
     def add_test_case_note(self, test_case_id: UUID, note: str) -> None:
         self.repo.add_test_case_note(test_case_id, note)
 
-    def update_test_case_script(self, test_case_id: UUID, script: str) -> TestCase | None:
+    def update_test_case_script(
+        self, test_case_id: UUID, script: str, *, editor: str | None = None, audit=None,
+    ) -> TestCase | None:
         tc = self.repo.get_test_case(test_case_id)
         if not tc:
             print(f"[DEBUG] test case not found in database: {str(test_case_id)}")
@@ -301,8 +387,20 @@ class ProjectService:
         # Stored scripts hold object repository keys only, never the injected
         # block (spec 0004, AC-8). Every script save goes through here.
         from backend.services.object_repository_script import strip_block
-        tc.playwright_script = strip_block(script)
-        return self.repo.update_test_case(tc)
+        from backend.services.script_safety import require_safe_to_save
+
+        stripped = strip_block(script)
+        require_safe_to_save(stripped)
+        old_status = EvaluationStatus(tc.evaluation_status)
+        # Spec 0015, AC-8: a script changed by hand needs approval again.
+        if normalized_script(stripped) != normalized_script(tc.playwright_script):
+            reset_approval(tc)
+            mark_edited(tc, "script", editor)
+        tc.playwright_script = stripped
+        updated = self.repo.update_test_case(tc)
+        if updated is not None:
+            self._audit_test_case_status(audit, tc, old_status)
+        return updated
 
     def get_execution_result(self, project_id: UUID, execution_id: UUID) -> ExecutionResult | None:
         return self.repo.get_execution_result(project_id, execution_id)

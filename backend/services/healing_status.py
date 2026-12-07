@@ -12,6 +12,7 @@ A pure function of the state and the healing settings. Never raises.
 from __future__ import annotations
 
 from backend.models.state import WorkflowState
+from backend.services.script_safety import BLOCKED_SCRIPT
 
 ENVIRONMENT_ISSUE = "Test Environment Issue"
 PRODUCT_BUG = "Product Bug"
@@ -66,6 +67,8 @@ def _skip_reason(state: WorkflowState, result, settings) -> str:
             "Test Environment Issue and self healing was skipped. Check the analysis LLM settings "
             "and the backend log, then run it again."
         )
+    if category == BLOCKED_SCRIPT:
+        return "The script was blocked by the safety check before it ran. Fix or regenerate the script, then run it again."
     if category == ENVIRONMENT_ISSUE:
         return (
             "The failure analysis classified this run as a Test Environment Issue. "

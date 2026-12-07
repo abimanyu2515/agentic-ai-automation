@@ -103,6 +103,8 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
   const [testCaseTitle, setTestCaseTitle] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isFrozen, setIsFrozen] = useState(false);
+  // Spec 0015: a test case runs only after a person approved it. The backend decides; this only explains.
+  const [isApproved, setIsApproved] = useState(false);
   const [scenario, setScenario] = useState<WorkspaceScenario | null>(null);
   const [uploadTestData, setUploadTestData] = useState(false);
   const [testDataText, setTestDataText] = useState("");
@@ -134,6 +136,7 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
     setTestCaseId(testCase.id);
     setTestCaseTitle(`${label}: ${testCase.title}`);
     setIsFrozen(testCase.is_frozen);
+    setIsApproved(testCase.is_approved);
   };
 
   // Load the batch, the chosen test case, or the cases to choose from. The page
@@ -157,6 +160,7 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
           if (left) return;
           setScript(data.playwright_script ?? '');
           setIsFrozen(data.is_frozen ?? false);
+          setIsApproved(data.is_approved === true);
           setScenario(data.scenario ?? null);
           setTestCaseTitle(`Test case ${initialTestCaseId.substring(0, 8)}`);
         }
@@ -208,8 +212,21 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
     }
   };
 
+  const unapprovedInBatch = batchTestCases.filter((tc) => !tc.is_approved);
+  const blockedReason =
+    unapprovedInBatch.length > 0
+      ? `Not approved yet: ${unapprovedInBatch.map((tc) => tc.title).join(', ')}. Approve them, then reload this page.`
+      : batchTestCases.length === 0 && testCaseId && !isApproved
+        ? 'This test case is not approved yet. Approve it, then reload this page.'
+        : null;
+
   const runBatchSequentially = async () => {
     if (batchTestCases.length === 0 || isBatchRunning) return;
+    // One unapproved case stops the whole batch, as in the backend.
+    if (unapprovedInBatch.length > 0) {
+      setError(blockedReason);
+      return;
+    }
     setIsBatchRunning(true);
     setBatchResults({});
     setError(null);
@@ -366,7 +383,7 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
             <CardDescription>The cases run one after the other in this workspace, in one shared browser session.</CardDescription>
             {canRun && (
               <CardAction>
-                <Button onClick={() => void runBatchSequentially()} disabled={isBatchRunning}>
+                <Button onClick={() => void runBatchSequentially()} disabled={isBatchRunning || blockedReason !== null}>
                   {isBatchRunning ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
                   {isBatchRunning ? 'Running the batch' : 'Run selected batch'}
                 </Button>
@@ -397,9 +414,13 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
                         <span className="block truncate font-medium">{tc.title}</span>
                         <span className="block truncate font-mono text-xs text-muted-foreground">{tc.id.substring(0, 8)}</span>
                       </span>
-                      <Badge variant={result === undefined && !isActive ? 'outline' : look.badge}>
-                        {result === undefined && !isActive ? 'Waiting' : look.label}
-                      </Badge>
+                      {result === undefined && !isActive && !tc.is_approved ? (
+                        <Badge variant="outline">Needs approval</Badge>
+                      ) : (
+                        <Badge variant={result === undefined && !isActive ? 'outline' : look.badge}>
+                          {result === undefined && !isActive ? 'Waiting' : look.label}
+                        </Badge>
+                      )}
                     </button>
                   </li>
                 );
@@ -416,6 +437,7 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
             {isFrozen ? 'This script is frozen. It runs as it is and cannot be saved.' : 'Saved to the test case before each run.'}
           </CardDescription>
           <CardAction>
+            {testCaseId && !isApproved && <Badge variant="outline">Needs approval</Badge>}
             {isFrozen && <Badge variant="outline"><LockIcon />Frozen</Badge>}
             {!isFrozen && testCaseId && canEdit && (
               <Button variant="outline" size="sm" onClick={() => void handleFreeze()}>
@@ -469,7 +491,7 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
                 lineNumbers: 'on',
                 automaticLayout: true,
                 tabSize: 2,
-                readOnly: false,
+                readOnly: isFrozen,
                 ariaLabel: 'Playwright script',
               }}
             />
@@ -504,11 +526,14 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
           </div>
 
           {canRun && (
-            <div>
-              <Button onClick={() => void handleExecute()} disabled={isBusy || !script.trim()}>
+            <div className="flex flex-col gap-2">
+              <Button className="self-start" onClick={() => void handleExecute()} disabled={isBusy || !script.trim() || blockedReason !== null}>
                 {isBusy ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
                 {isBusy ? 'Running' : isBatch ? 'Run selected batch' : 'Execute Script'}
               </Button>
+              {blockedReason && blockedReason !== error && (
+                <p className="text-sm text-muted-foreground">{blockedReason}</p>
+              )}
             </div>
           )}
         </CardContent>

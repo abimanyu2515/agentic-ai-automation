@@ -426,7 +426,7 @@ The server sends six `link_view` values back. `requirements`, `executions`, and 
 
 Ordered for the project's Tracer Bullet approach (carry one working flow through every layer first, then widen). The risky folder move comes first, then one thin thread from login to requirements, then the QA flow view by view. Each task leaves both apps working.
 
-1. Move the folders in one commit: old UI to `frontend-legacy/` with its static mount, `backend/playwrightt` to `frontend/`, engine files to `lib/playwright/`. Add `workspace_paths.py` and use it everywhere. Update `visual.storage_dir`, `.gitignore` (including an exception so images in `docs/specs/0014-nextjs-frontend/design/` are tracked), and the tests that name the old paths. Copy the visual baselines and compare them. Protect `visual/`, `sessions/`, and active runs in the demo reset. Run every path in AC-2, satisfies **AC-1**, **AC-2**, **AC-3**, **AC-4**
+1. Move the folders in one commit: old UI to `frontend-legacy/` with its static mount, `backend/playwrightt` to `frontend/`, engine files to `lib/playwright/`. Add `workspace_paths.py` and use it everywhere. Update `visual.storage_dir`, `.gitignore` (including an exception so images in `docs/specs/nextjs-frontend/design/` are tracked), and the tests that name the old paths. Copy the visual baselines and compare them. Protect `visual/`, `sessions/`, and active runs in the demo reset. Run every path in AC-2, satisfies **AC-1**, **AC-2**, **AC-3**, **AC-4**
 2. Guard the execution routes: `/auth/authorize` and `get_execution_project_id` on both stores, `run-guard.ts`, the new `proxy.ts` rules, the session file move, `projectId` required, and `report_service.py` sending the secret. Move the workspace pages to their project addresses with today's look, with a plain `/login` page, the `?project_id=` redirect, and the confirm dialog for `auto_run=1`, so links from the old UI still work, satisfies **AC-4**, **AC-7**, **AC-8**, **AC-15**
 3. Set up the proxy and the build: rewrites, time limit, body limit, compression off, type errors on, queue on `globalThis`, `backendUrl()` everywhere, stream heartbeat and reconnect. Add Vitest and move the browser tests to `frontend/e2e` with their own config. Test long requests, uploads, and streams, satisfies **AC-18**, **AC-23**
 4. [x] Design tokens: read the images in `design/`, propose tokens for both themes on one sample page (buttons, form, table, card, dialog, badges, chart), and **stop for the engineer's approval** before building any view, satisfies **AC-20**, **AC-21**
@@ -490,7 +490,7 @@ Ordered for the project's Tracer Bullet approach (carry one working flow through
 
 ## Follow-up
 
-- [x] Add the sample images to `docs/specs/0014-nextjs-frontend/design/` (done 2026-12-04. Git ignores PNG files until task 1 adds the exception, so they are only on this machine for now)
+- [x] Add the sample images to `docs/specs/nextjs-frontend/design/` (done 2026-12-04. Git ignores PNG files until task 1 adds the exception, so they are only on this machine for now)
 - [ ] Close the 33 FastAPI read routes that answer without login, in their own spec, after cutover (they include the execution streams and evidence files)
 - [ ] The rule in `frontend/AGENTS.md` against introducing a second frontend framework contradicts this spec. The context files need rewriting after task 1
 - [ ] The five installed skills are not in an `## Agent skills` section yet. They belong in `frontend/AGENTS.md`, because they apply only there. Record `shadcn MCP` as declined in the root file

@@ -19,3 +19,43 @@ export function workspaceSecretHeaders(): Record<string, string> {
 export function oldAppUrl(view: string): string {
   return `${backendUrl().replace('//127.0.0.1', '//localhost')}/#/${view}`;
 }
+
+export type RunCheck = { allowed: true; script: string } | { allowed: false; status: number; error: string };
+
+/**
+ * Ask FastAPI whether this script may run for this test case (spec 0015, AC-4).
+ * The answer holds the approved script, and the caller runs that one. When the
+ * check cannot be made, the script does not run.
+ */
+export async function checkRun(projectId: unknown, testCaseId: string, script: string): Promise<RunCheck> {
+  let response: Response;
+  try {
+    response = await fetch(`${backendUrl()}/api/v1/playwright/run-check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...workspaceSecretHeaders() },
+      body: JSON.stringify({ project_id: projectId, test_case_id: testCaseId, script }),
+    });
+  } catch {
+    return { allowed: false, status: 502, error: 'Approval could not be checked because the backend is unreachable' };
+  }
+  const data = await response.json().catch(() => null);
+  if (response.ok && typeof data?.script === 'string') {
+    return { allowed: true, script: data.script };
+  }
+  const detail = typeof data?.detail === 'string' ? data.detail : `Approval could not be checked (status ${response.status})`;
+  return { allowed: false, status: response.ok ? 502 : response.status, error: detail };
+}
+
+/** Forward a JSON PUT to FastAPI with the workspace secret, passing status and body back. */
+export async function forwardPut(path: string, body: unknown): Promise<Response> {
+  const response = await fetch(`${backendUrl()}${path}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...workspaceSecretHeaders() },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  return new Response(text, {
+    status: response.status,
+    headers: { 'Content-Type': response.headers.get('Content-Type') || 'application/json' },
+  });
+}

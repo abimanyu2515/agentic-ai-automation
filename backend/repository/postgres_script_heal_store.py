@@ -30,7 +30,13 @@ _FIELDS = (
 
 
 def _heal(row: TestCaseScriptHealDB) -> ScriptHeal:
-    return ScriptHeal(id=row.id, **{name: getattr(row, name) for name in _FIELDS})
+    return ScriptHeal(id=row.id, ai_provenance=row.ai_provenance or {}, **{name: getattr(row, name) for name in _FIELDS})
+
+
+def _values(heal: ScriptHeal) -> dict:
+    values = {name: getattr(heal, name) for name in _FIELDS}
+    values["ai_provenance"] = {key: value.model_dump(mode="json") for key, value in heal.ai_provenance.items()}
+    return values
 
 
 class PostgresScriptHealStore(ScriptHealStore):
@@ -91,12 +97,12 @@ class PostgresScriptHealStore(ScriptHealStore):
                 for heal in heals:
                     row = rows.get(heal.id)
                     if row is not None:
-                        for name in _FIELDS:
-                            setattr(row, name, getattr(heal, name))
+                        for name, value in _values(heal).items():
+                            setattr(row, name, value)
                 session.flush()
                 for heal in heals:
                     if heal.id not in rows:
-                        session.add(TestCaseScriptHealDB(id=heal.id, **{name: getattr(heal, name) for name in _FIELDS}))
+                        session.add(TestCaseScriptHealDB(id=heal.id, **_values(heal)))
                 session.flush()
                 return result
         except IntegrityError as exc:

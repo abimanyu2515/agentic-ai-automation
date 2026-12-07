@@ -43,6 +43,7 @@ from backend.models.state import WorkflowState
 from backend.services.agent_activity import record_activity
 from backend.services.llm import LLMService
 from backend.services.log_analysis_service import ANALYSIS_FAILED_PREFIX, LogAnalysisService
+from backend.services.script_safety import BLOCKED_SCRIPT
 
 
 class ExecutionAnalysisAgent(BaseAgent):
@@ -113,6 +114,9 @@ class ExecutionAnalysisAgent(BaseAgent):
     def _report_triage(self, state: WorkflowState, result, seconds: float) -> None:
         """The triage in numbers. The root cause text can quote page data, so it stays in the report."""
         title = self.case_title(state, result.test_case_id)
+        if result.failure_category == BLOCKED_SCRIPT:
+            record_activity(self.display_name, f"{title}: the script was blocked before it ran, so there was nothing to analyse")
+            return
         if (result.root_cause_summary or "").startswith(ANALYSIS_FAILED_PREFIX):
             record_activity(
                 self.display_name, f"{title}: the LLM analysis failed · defaulted to {result.failure_category}"

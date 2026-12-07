@@ -10,8 +10,8 @@
 // The project page has a "Run visual check" dialog, past checks, and the list of
 // baselines with revert. Images load as blobs with the user's token, so they never
 // sit at a public URL. Native controls only, so it all works by keyboard.
-import { API } from './api.js?v=35';
-import { escapeHTML, showToast } from './components.js?v=14';
+import { API } from './api.js?v=37';
+import { escapeHTML, showToast } from './components.js?v=15';
 
 const esc = (value) => escapeHTML(value === null || value === undefined ? '' : String(value));
 

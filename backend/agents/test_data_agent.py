@@ -44,6 +44,7 @@ from backend.models.requirement import Requirement
 from backend.models.state import WorkflowState
 from backend.models.scenario import Scenario
 from backend.models.test_case import TestCase
+from backend.services.ai_provenance import collect_provenance, stamp
 from backend.services.llm import LLMService, LLMServiceError
 from backend.utils.prompts import load_prompt
 
@@ -436,7 +437,11 @@ class TestDataAgent(BaseAgent):
         state.add_log(f"{self.name} started")
 
         if len(state.generated_test_cases) == 1:
-            return self._run_for_test_case(state)
+            with collect_provenance() as provenance:
+                state = self._run_for_test_case(state)
+            # Rule based data (no LLM call succeeded) drops an older AI label (spec 0017).
+            stamp(state.generated_test_cases[0], "test_data", provenance.result())
+            return state
 
         report = self._generate_report(state.requirement)
         state.test_data_report = report.model_dump(mode="python")

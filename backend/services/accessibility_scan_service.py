@@ -176,7 +176,7 @@ class AccessibilityScanService:
         # Two axe passes at most (public, then signed in), plus browser and login time.
         timeout = 2 * self.config.page_budget_ms // 1000 + _SCAN_TIMEOUT_MARGIN_SECONDS
         # The template scans on its own; the per test execution scan hook stays off.
-        return PlaywrightRunner(timeout_seconds=timeout, a11y_scan=False)
+        return PlaywrightRunner(timeout_seconds=timeout, a11y_scan=False, trusted_script=True)
 
     def _project(self, project_id: UUID):
         project = self.project_repo.get_project(project_id)

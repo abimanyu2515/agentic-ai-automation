@@ -24,7 +24,11 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 11 | Self healing locators | Locator reliability | in-progress |
 | 11 | AI accessibility testing agent | Quality checks | in-progress |
 | 12 | Batch run identity | Quality checks | in-progress |
-| 14 | Next.js frontend and workspace | Frontend platform | in-progress |
+| 13 | Visual Regression Agent | Quality checks | in-progress |
+| 14 | Approval Enforcement | Quality checks | in-progress |
+| 15 | LLM Guardrails | Quality checks | in-progress |
+| 16 | AI Transparency | Quality checks | done |
+| 17 | Next.js frontend and workspace | Frontend platform | in-progress |
 
 ## Existing product
 
@@ -217,13 +221,40 @@ Screenshot the pages each test visits, compare them with approved baselines, let
 - [ ] Verify it: `/check verify visual regression agent`
 - [x] Test it: `/test visual regression agent`
 
+### 14. Approval Enforcement · in-progress · from spec 0014
+Make human approval a condition for every run of a test case, and record who approved.
+**Done when:** single, batch, chat and workspace runs refuse an unapproved test case, approving needs the approve permission and stores the approver with an audit entry, and a hand edit of an approved test case needs a new approval.
+- [x] Design it (spec): [0015](../specs/0015-approval-enforcement/index.md)
+- Code: `backend/services/approval_service.py`, `backend/services/project_service.py`, `backend/services/execution_service.py`, `backend/services/workflow_service.py`, `backend/services/chat_actions.py`, `backend/main.py`, `backend/playwrightt/lib/backend-auth.ts`, `backend/playwrightt/app/`, `frontend/js/app.js`, `frontend/js/components.js`
+- [x] Build it
+- [ ] Verify it: `/check verify approval enforcement`
+- [x] Test it
+
+### 15. LLM Guardrails · in-progress · from spec 0016
+Keep personal data out of what the LLM provider and LangSmith receive, without changing what users see.
+**Done when:** every LLM call masks personal data and vault values before sending, answers come back with the real values, LangSmith only holds placeholders, and the input checks refuse oversized prompts and strip hidden characters.
+- [x] Design it (spec): [0016](../specs/0016-llm-guardrails/index.md)
+- Code: `backend/services/llm_guardrails.py`, `backend/services/llm.py`, `backend/graph/workflow.py`, `backend/agents/knowledge_retrieval_agent.py`, `backend/services/langsmith_tracer.py`, `backend/config/settings.py`
+- [x] Build it
+- [ ] Verify it: `/check verify llm guardrails`
+- [x] Test it
+
+### 16. AI Transparency · done · from spec 0017
+Tell users when they talk to an AI and which content an AI wrote, and record which model and prompt wrote it.
+**Done when:** the chat says it is an AI, AI-written items show a label with model, prompt and editor, Jira bugs and stories and the report say what AI wrote, and the provenance is stored.
+- [x] Design it (spec): [0017](../specs/0017-ai-transparency/index.md)
+- Code: `backend/services/ai_provenance.py`, `backend/models/ai_provenance.py`, the generating agents and services, `backend/services/project_service.py`, `frontend/js/components.js`, `frontend/js/chat.js`
+- [x] Build it
+- [x] Verify it: `/check verify ai transparency`
+- [x] Test it
+
 ## Frontend platform
 
-### 14. Next.js frontend and workspace · in-progress
+### 17. Next.js frontend and workspace · in-progress
 Move the whole user interface from the HTML and JavaScript served on port 8000 to one Next.js app on port 3000, and move the Playwright execution workspace out of `backend/playwrightt` into that same app. FastAPI keeps login, the database, the agents, and the other backend work.
 **Done when:** every old view works as a React page on port 3000 with cookie login, every run path works from `frontend/`, running a script needs a login and a permission, approved visual baselines still apply, and the old UI is deleted with port 8000 redirecting to the new app.
 - [x] Design it (spec): `/architect Next.js frontend and workspace`
-- Spec: [0014](../specs/0014-nextjs-frontend/index.md)
+- Spec: [nextjs-frontend](../specs/nextjs-frontend/index.md)
 - Code: `frontend/`, `frontend-legacy/` (until cutover), `backend/services/workspace_paths.py`, `backend/services/playwright_runner.py`, `backend/services/report_service.py`, `backend/dependencies/auth_dependencies.py`, `backend/main.py`
 - [ ] Build it: `/develop Next.js frontend and workspace`
   - [x] Move the folders, guard the run routes, and set up the proxy and tests (tasks 1 to 3), covering AC-1 to AC-4, AC-7, AC-8, AC-15, AC-18, and AC-23
@@ -236,6 +267,11 @@ Move the whole user interface from the HTML and JavaScript served on port 8000 t
 - [ ] Test it: `/test Next.js frontend and workspace`
 
 ## Deferred
+
+- AI label in the Next.js workspace script editor, and a stored model for accessibility and visual results (from spec 0017)
+- Name and address detection in LLM prompts, and masking of screenshots sent for visual triage (from spec 0016)
+
+- A second person rule, so nobody approves their own work (from spec 0015)
 
 - Accessibility keyboard and focus walk, Phase 2 (from spec 0011)
 - Visual regression tablet and mobile viewports, bug drafts from rejected changes, and baseline retention (from spec 0013)

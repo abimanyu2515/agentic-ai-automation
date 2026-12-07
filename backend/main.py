@@ -150,6 +150,7 @@ from backend.services.object_repository_scan import ObjectRepositoryScanService
 from backend.models.object_repository import HEAL_STATUSES
 from backend.services.object_repository_healing import LocatorHealingService
 from backend.services.script_repair_service import ScriptRepairService
+from backend.services.script_safety import UnsafeScriptError
 from backend.services.healing_run_service import HealingRunService
 from backend.repository.healing_run_store import HealingRunStoreCorrupt
 from backend.schemas.healing_run_dto import HealingRunResponse
@@ -162,6 +163,9 @@ from backend.services.knowledge_service import (
 from backend.services.knowledge_indexer import queue_defect_keys, queue_knowledge_source, queue_test_case_removals
 from backend.services.retrieval import set_retriever
 from backend.services.chat_service import ChatError, ChatService, allowed_action_types, guard_disconnect
+from backend.services.approval_service import (
+    ApprovalRequiredError, is_approved, normalized_script, require_approved, reviewer_name,
+)
 from backend.services.chat_actions import ChatActionExecutor, action_audit_fields
 from backend.schemas.chat_dto import (
     ChatActionConfirm,
@@ -174,6 +178,7 @@ from backend.schemas.chat_dto import (
 )
 from backend.models.document import Document
 from backend.models.execution_result import ExecutionResult, ExecutionStatus
+from backend.models.test_case import EvaluationStatus
 import backend.services.report_service
 
 from sqlalchemy.orm import Session
@@ -187,6 +192,7 @@ from backend.services.auth_service import REFRESH, hash_password, verify_passwor
 from backend.services.artifact_manager import find_published_screenshot, find_run_artifact, remove_orphaned_run_folders
 from backend.services.audit_service import log_audit
 from backend.services.golden_dataset_service import GoldenDatasetError, GoldenDatasetService, summary as golden_dataset_summary
+from backend.services.project_membership import assign_user
 from backend.services.agent_activity import AgentActivityMiddleware, agent_activity_store, record_activity
 from backend.services.llm_context import LLMContextMiddleware
 from backend.services.token_usage_service import get_token_usage_service
@@ -311,6 +317,12 @@ async def disable_frontend_asset_caching(request: Request, call_next):
     if request.url.path in {"/", "/index.html"} or request.url.path.startswith("/js/"):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@app.exception_handler(UnsafeScriptError)
+async def unsafe_script_handler(request: Request, exc: UnsafeScriptError):
+    """A script save that breaks the safety rules (spec 0014, AC-8)."""
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 
 @app.exception_handler(RequestValidationError)
@@ -501,6 +513,9 @@ def _test_case_response(tc, renderer: ScriptRenderer | None = None, latest_heals
         groundedness_score=getattr(tc, "groundedness_score", None),
         unsupported_claims=list(getattr(tc, "unsupported_claims", None) or []),
         generated_at=tc.generated_at,
+        ai_provenance=getattr(tc, "ai_provenance", None) or {},
+        reviewer=getattr(tc, "reviewer", None),
+        approved_at=getattr(tc, "approved_at", None),
         jira_issue_key=getattr(tc, "jira_issue_key", None),
         jira_issue_url=getattr(tc, "jira_issue_url", None),
         jira_sync_status=getattr(tc, "jira_sync_status", None),
@@ -523,6 +538,7 @@ def resolve_scenario_response(s) -> ScenarioResponse:
         approved=s.approved,
         rejected=s.rejected,
         generated_at=s.generated_at,
+        ai_provenance=getattr(s, "ai_provenance", None) or {},
         reviewer=s.reviewer,
         approved_at=s.approved_at,
         jira_issue_key=getattr(s, "jira_issue_key", None),
@@ -1710,14 +1726,24 @@ def get_scenarios(project_id: UUID):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+def _approval_audit(db: Session, user_id: UUID, project_id: UUID, module: str):
+    """Who approved, rejected, or reset an approval (spec 0015, AC-7)."""
+    return lambda action, changes: log_audit(db, user_id, project_id, action, module, changes)
+
+
 @app.put("/api/v1/projects/{project_id}/scenarios/{scenario_id}", response_model=ScenarioResponse)
 def update_scenario(
     project_id: UUID,
     scenario_id: UUID,
     data: ScenarioUpdate,
     background_tasks: BackgroundTasks,
+    request: Request,
     user: UserDB = Depends(require_project_permission("Scenarios", "edit")),
+    db: Session = Depends(get_db),
 ):
+    # Spec 0015, AC-6: a review decision needs the approve permission too.
+    if data.approved is not None or data.rejected is not None:
+        authorize_project(user, db, project_id, "Scenarios", "approve", request)
     _require_scenario_in_project(project_id, scenario_id)
     original = project_service.repo.get_scenario(scenario_id)
     updated = project_service.update_scenario(
@@ -1726,7 +1752,10 @@ def update_scenario(
         description=data.description,
         priority=data.priority,
         approved=data.approved,
-        rejected=data.rejected
+        rejected=data.rejected,
+        reviewer=reviewer_name(user),
+        editor=reviewer_name(user),
+        audit=_approval_audit(db, user.id, project_id, "SCENARIO"),
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Scenario not found")
@@ -1822,6 +1851,11 @@ def generate_test_data_tests(
         return {
             "test_data_report": report,
             "test_case_ids": [str(test_case.id) for test_case in test_cases],
+            # Spec 0015, AC-10: these wait for a person before they can run.
+            "needs_review_ids": [
+                str(test_case.id) for test_case in test_cases
+                if test_case.evaluation_status == EvaluationStatus.NEEDS_REVIEW
+            ],
         }
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2057,12 +2091,19 @@ def update_test_case(
     project_id: UUID,
     test_case_id: UUID,
     data: TestCaseUpdate,
+    request: Request,
     user: UserDB = Depends(get_current_user),
     db: Session = Depends(get_db),
     authorized: bool = Depends(has_permission("TestCases", "edit")),
 ):
     require_project_access(user, project_id, db, projects=project_service)
     _require_test_case_in_project(project_id, test_case_id)
+    # Spec 0015, AC-6: a new review decision needs the approve permission too.
+    # The edit form sends the current status back, which is not a decision.
+    if data.evaluation_status in (EvaluationStatus.APPROVED, EvaluationStatus.REJECTED):
+        current = project_service.get_test_case(test_case_id)
+        if current is None or current.evaluation_status != data.evaluation_status:
+            authorize_project(user, db, project_id, "TestCases", "approve", request)
     updated = project_service.update_test_case(
         test_case_id=test_case_id,
         title=data.title,
@@ -2073,7 +2114,10 @@ def update_test_case(
         status=data.status,
         confidence=data.confidence,
         evaluation_status=data.evaluation_status,
-        evaluation_reason=data.evaluation_reason
+        evaluation_reason=data.evaluation_reason,
+        reviewer=reviewer_name(user),
+        editor=reviewer_name(user),
+        audit=_approval_audit(db, user.id, project_id, "TESTCASE"),
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Test case not found")
@@ -2159,9 +2203,14 @@ def update_test_case_script(
 ):
     require_project_access(user, project_id, db, projects=project_service)
     _require_test_case_in_project(project_id, test_case_id)
-    updated = project_service.update_test_case_script(test_case_id, payload.script)
+    updated = project_service.update_test_case_script(
+        test_case_id, payload.script, editor=reviewer_name(user),
+        audit=_approval_audit(db, user.id, project_id, "TESTCASE"),
+    )
     if not updated:
         raise HTTPException(status_code=404, detail="Test case not found")
+    # An approval reset removes the case from the knowledge index.
+    queue_knowledge_source(project_id, "test_case", updated.id)
     return _test_case_response(updated)
 
 
@@ -2549,6 +2598,8 @@ def execute_test_case(
     except ProjectConfigurationError as exc:
         # Spec 0001, AC-3: an unready project is refused before anything is queued.
         return JSONResponse(status_code=exc.status_code, content=exc.as_detail())
+    except ApprovalRequiredError as exc:
+        return JSONResponse(status_code=exc.status_code, content=exc.as_detail())
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     return {"status": "started", "execution_id": str(execution_id)}
@@ -2612,6 +2663,8 @@ def execute_batch(
             test_cycle_id=test_cycle_id,
         )
     except ProjectConfigurationError as exc:
+        return JSONResponse(status_code=exc.status_code, content=exc.as_detail())
+    except ApprovalRequiredError as exc:
         return JSONResponse(status_code=exc.status_code, content=exc.as_detail())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -3140,7 +3193,8 @@ def get_playwright_workspace(
                     "id": str(tc.id),
                     "title": tc.title,
                     "playwright_script": renderer.render(tc),
-                    "is_frozen": tc.is_frozen or tc.evaluation_status == "approved",
+                    "is_frozen": tc.is_frozen or is_approved(tc),
+                    "is_approved": is_approved(tc),
                 })
         return {
             "project_id": str(project_id),
@@ -3173,7 +3227,8 @@ def get_playwright_workspace(
         "playwright_script": object_repository_service.render_for_test_case(tc),
         "base_url": settings.playwright.base_url,
         "browser": settings.playwright.browser,
-        "is_frozen": tc.is_frozen or tc.evaluation_status == "approved",
+        "is_frozen": tc.is_frozen or is_approved(tc),
+        "is_approved": is_approved(tc),
         "scenario": scenario_info
     }
 
@@ -3187,6 +3242,34 @@ class SaveScriptBody(BaseModel):
     project_id: UUID
     test_case_id: UUID
     script: str
+
+
+class RunCheckBody(BaseModel):
+    project_id: UUID
+    test_case_id: UUID
+    script: str
+
+
+@app.post("/api/v1/playwright/run-check")
+def check_workspace_run(payload: RunCheckBody, caller: str = Depends(require_workspace_secret)):
+    """Spec 0015, AC-4: may the workspace run this script for this test case? The
+    answer holds the stored script, and the workspace runs that one, so nothing in
+    the text the browser sent reaches the runner."""
+    if _project_of_test_case(payload.test_case_id) != payload.project_id:
+        raise HTTPException(status_code=404, detail="Test case not found")
+    tc = project_service.get_test_case(payload.test_case_id)
+    try:
+        require_approved([tc])
+    except ApprovalRequiredError as exc:
+        return JSONResponse(status_code=exc.status_code, content=exc.as_detail())
+    if not tc.playwright_script:
+        raise HTTPException(status_code=409, detail="This test case has no script to run")
+    if normalized_script(payload.script) != normalized_script(tc.playwright_script):
+        raise HTTPException(
+            status_code=409,
+            detail="This script is not the approved one. Reload the test case, or save the change and have it approved",
+        )
+    return {"script": object_repository_service.render_for_test_case(tc)}
 
 
 @app.put("/api/v1/playwright/freeze")
@@ -3226,7 +3309,10 @@ def save_playwright_script(
     if tc and (tc.is_frozen or tc.evaluation_status == "approved"):
         raise HTTPException(status_code=403, detail="Cannot modify script because it is frozen or approved")
 
-    updated = project_service.update_test_case_script(payload.test_case_id, payload.script)
+    updated = project_service.update_test_case_script(
+        payload.test_case_id, payload.script,
+        editor=reviewer_name(caller.user) if caller.user is not None else "Playwright Workspace",
+    )
     if not updated:
         raise HTTPException(status_code=404, detail="Test case not found")
     return {"status": "success"}
@@ -3903,29 +3989,10 @@ def assign_user_to_project(
     db: Session = Depends(get_db),
     authorized: bool = Depends(has_permission("Users", "edit"))
 ):
-    require_project_access(
+    project = require_project_access(
         user, project_id, db, projects=project_service, request=request, module="Users", action="edit",
     )
-    user_uuid = UUID(payload.user_id)
-    role_uuid = UUID(payload.role_id)
-    
-    exists = db.query(ProjectUserDB).filter(
-        ProjectUserDB.project_id == project_id,
-        ProjectUserDB.user_id == user_uuid
-    ).first()
-    
-    if exists:
-        old_role_id = exists.role_id
-        exists.role_id = role_uuid
-        action_name = "UPDATE"
-        field_changes = {"role_id": {"old": str(old_role_id), "new": str(role_uuid)}}
-    else:
-        mapping = ProjectUserDB(project_id=project_id, user_id=user_uuid, role_id=role_uuid)
-        db.add(mapping)
-        action_name = "CREATE"
-        field_changes = {"user_id": str(user_uuid), "role_id": str(role_uuid)}
-        
-    db.commit()
+    action_name, field_changes = assign_user(db, project, UUID(payload.user_id), UUID(payload.role_id))
     log_audit(db, user.id, project_id, action_name, "USER", field_changes)
     return {"status": "success"}
 
@@ -4168,7 +4235,9 @@ def update_bug_report(
     service: BugReportService = Depends(get_bug_report_service),
 ):
     patch = data.model_dump(exclude_unset=True)
-    return _run_bug_report_action(lambda: service.update(project_id, report_id, patch, actor=str(user.id)))
+    return _run_bug_report_action(lambda: service.update(
+        project_id, report_id, patch, actor=str(user.id), editor=reviewer_name(user),
+    ))
 
 
 @app.post("/api/v1/projects/{project_id}/bug-reports/{report_id}/submit", response_model=BugReport)
@@ -4179,7 +4248,9 @@ def submit_bug_report(
     service: BugReportService = Depends(get_bug_report_service),
 ):
     """File the report in Jira. A Jira failure returns the report with status submit_failed."""
-    return _run_bug_report_action(lambda: service.submit(project_id, report_id, actor=str(user.id)))
+    return _run_bug_report_action(lambda: service.submit(
+        project_id, report_id, actor=str(user.id), reviewer=reviewer_name(user),
+    ))
 
 
 @app.post("/api/v1/projects/{project_id}/bug-reports/{report_id}/dismiss", response_model=BugReport)
@@ -4644,6 +4715,17 @@ def reset_demo_data(
 # Chat assistant (spec 0005)
 # ==========================================================
 
+def _chat_approval_audit(user_id, project_id, action: str, module: str, changes: dict) -> None:
+    """Chat decisions get the same audit entries as the review screens (spec 0015, AC-7)."""
+    from backend.database.db import SessionLocal
+
+    db = SessionLocal()
+    try:
+        log_audit(db, UUID(str(user_id)) if user_id else None, project_id, action, module, changes)
+    finally:
+        db.close()
+
+
 def _chat_action_audit(event: str, *, user_id, project_id, action: dict) -> None:
     """AC-22: one audit entry per confirm, cancel, and final result. Runs in
     worker threads too, so it opens its own session."""
@@ -4674,6 +4756,7 @@ chat_service = ChatService(
             "backend.services.execution_service", fromlist=["ExecutionService"]
         ).ExecutionService(),
         audit=_chat_action_audit,
+        approval_audit=_chat_approval_audit,
     ),
 )
 

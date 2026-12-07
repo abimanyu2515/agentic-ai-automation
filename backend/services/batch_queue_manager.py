@@ -24,6 +24,8 @@ class BatchQueueManager:
         self.on_log = on_log
         # Spec 0011, AC-9: a heal rerun runs once, with RecoveryManager retries off.
         self.retries = retries
+        # Set by the caller: returns why a queued test case must not run, or None (spec 0015, AC-3).
+        self.refuse_item = None
         self.recovery_manager = RecoveryManager()
         self.state_resolver = ApplicationStateResolver()
         self.navigation_planner = NavigationPlanner()
@@ -39,6 +41,15 @@ class BatchQueueManager:
         # We will loop through the queue items sequentially
         for item in context.queue:
             if item.status != "queued":
+                continue
+
+            refusal = self.refuse_item(item.testcase_id) if self.refuse_item else None
+            if refusal:
+                item.status = "skipped"
+                item.error_message = refusal
+                context.skipped += 1
+                if self.on_log:
+                    self.on_log(f"[QueueManager] Skipped item {item.task_id} ({refusal})")
                 continue
 
             # Fetch the test case script to execute
@@ -206,6 +217,10 @@ class BatchQueueManager:
                         error_msg,
                         context.current_retry_count
                     )
+                    if getattr(raw_result, "blocked", False) is True:
+                        # Spec 0014, AC-6: the same script is refused on every attempt.
+                        item.script_blocked = True
+                        action = RecoveryAction.FAIL
                     if not self.retries:
                         action = RecoveryAction.FAIL
                     

@@ -18,6 +18,7 @@ from backend.models.state import WorkflowState
 from backend.models.test_case import EvaluationStatus, ScriptValidationStatus, TestCase
 from backend.repository.project_repository import get_project_repository
 from backend.services.agent_activity import record_activity
+from backend.services.approval_service import keep_current_approval, require_approved
 from backend.services.object_repository_service import ObjectRepositoryService
 from backend.services.playwright_runner import PlaywrightRunner
 from backend.services.playwright_script_validation import validate_playwright_script
@@ -66,7 +67,7 @@ class GroundedPlaywrightScriptService:
                 test_case.script_validation_attempts = 0
                 test_case.script_validation_completed_at = None
                 test_case.script_validation_diagnostic = None
-                self.repo.update_test_case(test_case)
+                self._save(test_case)
         except Exception:
             with self._active_projects_lock:
                 self._active_projects.discard(project_id)
@@ -100,6 +101,11 @@ class GroundedPlaywrightScriptService:
         finally:
             with self._active_projects_lock:
                 self._active_projects.discard(project_id)
+
+    def _save(self, test_case: TestCase) -> None:
+        # Validation takes minutes, so an approval withdrawn meanwhile must stay withdrawn (spec 0015).
+        keep_current_approval(self.repo, test_case)
+        self.repo.update_test_case(test_case)
 
     def _load_approved_cases(
         self,
@@ -174,7 +180,7 @@ class GroundedPlaywrightScriptService:
                 latest_case.script_validation_diagnostic = (
                     f"Script validation could not complete ({type(exc).__name__})."
                 )
-                self.repo.update_test_case(latest_case)
+                self._save(latest_case)
                 _report(latest_case, f"validation stopped ({type(exc).__name__})")
 
     def _validate_and_run_case(self, project_id, requirement, test_case, evidence) -> None:
@@ -182,7 +188,7 @@ class GroundedPlaywrightScriptService:
         latest_issues: list[str] = []
         for attempt in (1, 2):
             test_case.script_validation_attempts = attempt
-            self.repo.update_test_case(test_case)
+            self._save(test_case)
             state = WorkflowState(
                 project_id=project_id,
                 requirement=requirement,
@@ -197,7 +203,7 @@ class GroundedPlaywrightScriptService:
             if not test_case.playwright_script:
                 latest_issues = ["No script was generated"]
             else:
-                self.repo.update_test_case(test_case)
+                self._save(test_case)
                 unknown_keys = self.object_repository.unknown_keys(project_id, test_case.playwright_script)
                 # Validate and run what the runner really receives: the script
                 # with the current object repository locators injected.
@@ -214,7 +220,7 @@ class GroundedPlaywrightScriptService:
                     test_case.script_validation_diagnostic = (
                         "The local TypeScript validator is unavailable."
                     )
-                    self.repo.update_test_case(test_case)
+                    self._save(test_case)
                     _report(test_case, "left unverified: the local TypeScript compiler is unavailable")
                     return
 
@@ -228,6 +234,7 @@ class GroundedPlaywrightScriptService:
                     _report(test_case, f"attempt {attempt}/2: static checks found {len(latest_issues)} issue(s)")
                 else:
                     _report(test_case, f"attempt {attempt}/2: static checks passed · running it in Playwright")
+                    require_approved([test_case])
                     started = time.perf_counter()
                     result = self.runner.run(
                         rendered,
@@ -245,7 +252,7 @@ class GroundedPlaywrightScriptService:
                 test_case.script_validation_status = ScriptValidationStatus.VALIDATED
                 test_case.script_validation_completed_at = datetime.now(timezone.utc)
                 test_case.script_validation_diagnostic = None
-                self.repo.update_test_case(test_case)
+                self._save(test_case)
                 _report(test_case, f"validated on attempt {attempt}/2")
                 return
 
@@ -275,7 +282,7 @@ class GroundedPlaywrightScriptService:
             else "; ".join(latest_issues[:3]) or "Script validation failed.",
             test_case,
         )
-        self.repo.update_test_case(test_case)
+        self._save(test_case)
         _report(
             test_case,
             f"failed validation after {test_case.script_validation_attempts} attempt(s) · "
@@ -309,7 +316,7 @@ class GroundedPlaywrightScriptService:
             test_case.script_validation_status = ScriptValidationStatus.UNVERIFIED
             test_case.script_validation_completed_at = completed_at
             test_case.script_validation_diagnostic = diagnostic
-            self.repo.update_test_case(test_case)
+            self._save(test_case)
 
     @staticmethod
     def _safe_diagnostic(diagnostic: str, test_case: TestCase) -> str:

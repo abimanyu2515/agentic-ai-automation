@@ -3,6 +3,7 @@ import { executionQueue } from '@/lib/playwright/execution-queue';
 import { ExecutionEngine } from '@/lib/playwright/execution-engine';
 import { artifactPath } from '@/lib/playwright/artifact-path';
 import { guardProject } from '@/lib/server/run-guard';
+import { checkRun } from '@/lib/server/backend';
 
 export async function POST(request: NextRequest) {
   let body: any;
@@ -16,12 +17,27 @@ export async function POST(request: NextRequest) {
   if (!guard.ok) return guard.response;
 
   try {
-    const { script, requirementId, scenarioIds, testCaseIds, browser, testCycleId, batchId } = body;
+    const { script: requestedScript, requirementId, scenarioIds, testCaseIds, browser, testCycleId, batchId } = body;
     const { projectId } = guard;
     console.log(`[API Execute] Received script run request. projectId: "${projectId}", testCaseIds: ${JSON.stringify(testCaseIds)}, browser: "${browser}", testCycleId: "${testCycleId}", batchId: "${batchId}"`);
 
-    if (!script || typeof script !== 'string') {
+    if (!requestedScript || typeof requestedScript !== 'string') {
       return NextResponse.json({ error: 'Script is required' }, { status: 400 });
+    }
+
+    // Spec 0015, AC-4: a run for a test case needs an approval, and runs the
+    // stored script. A script with no test case is a draft and runs as sent.
+    const ids: unknown = testCaseIds ?? [];
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !id)) {
+      return NextResponse.json({ error: 'testCaseIds must be a list of IDs' }, { status: 400 });
+    }
+    let script: string = requestedScript;
+    for (const id of ids) {
+      const check = await checkRun(projectId, id, requestedScript);
+      if (!check.allowed) {
+        return NextResponse.json({ error: check.error }, { status: check.status });
+      }
+      script = check.script;
     }
 
     // Create execution in queue with metadata

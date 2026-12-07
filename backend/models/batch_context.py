@@ -16,6 +16,8 @@ class QueueItem(BaseModel):
     status: str = "queued"  # queued, running, passed, failed, blocked
     duration: float = 0.0
     error_message: Optional[str] = None
+    # Spec 0014: the script was refused before it started.
+    script_blocked: bool = False
 
 
 

@@ -30,7 +30,7 @@ def test_batch_run_uses_queue_manager_and_persists_each_result(monkeypatch):
 
     case = SimpleNamespace(
         id=uuid4(), title="Search for a product", playwright_script="saved script",
-        scenario_id=uuid4(), status=None,
+        scenario_id=uuid4(), status=None, evaluation_status="approved",
     )
 
     project_id = uuid4()
@@ -46,6 +46,9 @@ def test_batch_run_uses_queue_manager_and_persists_each_result(monkeypatch):
 
         def get_test_cases_for_project(self, project_id):
             return [case]
+
+        def get_test_case(self, test_case_id):
+            return next((item for item in [case] if item.id == test_case_id), None)
 
         def update_test_case(self, test_case):
             self.updated.append(test_case)
@@ -130,7 +133,7 @@ def test_batch_run_saved_copy_carries_batch_id_on_postgres_like_store(monkeypatc
 
     case = SimpleNamespace(
         id=uuid4(), title="Search for a product", playwright_script="saved script",
-        scenario_id=uuid4(), status=None,
+        scenario_id=uuid4(), status=None, evaluation_status="approved",
     )
     project_id = uuid4()
     project = SimpleNamespace(id=project_id, target_url="https://shop.example.com/", framework="playwright")
@@ -144,6 +147,9 @@ def test_batch_run_saved_copy_carries_batch_id_on_postgres_like_store(monkeypatc
 
         def get_test_cases_for_project(self, project_id):
             return [case]
+
+        def get_test_case(self, test_case_id):
+            return next((item for item in [case] if item.id == test_case_id), None)
 
         def update_test_case(self, test_case):
             pass
@@ -307,7 +313,8 @@ def test_batch_run_queues_each_failed_item_for_knowledge(monkeypatch):
     project_id = uuid4()
     project = SimpleNamespace(id=project_id, target_url="https://shop.example.com/", framework="playwright")
     cases = [
-        SimpleNamespace(id=uuid4(), title=title, playwright_script="script", scenario_id=uuid4(), status=None)
+        SimpleNamespace(id=uuid4(), title=title, playwright_script="script", scenario_id=uuid4(), status=None,
+                        evaluation_status="approved")
         for title in ("Checkout fails", "Login passes", "Search errors")
     ]
 
@@ -320,6 +327,9 @@ def test_batch_run_queues_each_failed_item_for_knowledge(monkeypatch):
 
         def get_test_cases_for_project(self, project_id):
             return cases
+
+        def get_test_case(self, test_case_id):
+            return next((item for item in cases if item.id == test_case_id), None)
 
         def update_test_case(self, test_case):
             pass

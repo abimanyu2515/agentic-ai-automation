@@ -242,6 +242,7 @@ class JiraSyncAgent(BaseAgent):
         """Manual "sync bug": draft a bug report for each failed run if it has none,
         then submit it. All bug rules live in BugReportService."""
         from backend.models.bug_report import EDITABLE_STATUSES
+        from backend.services.approval_service import reviewer_name_for_id
         from backend.services.bug_report_service import BugReportService
 
         project_id = state.project_id or project_id
@@ -259,7 +260,10 @@ class JiraSyncAgent(BaseAgent):
                 continue
             repo.save_execution_result(project_id, res)
             if report.status in EDITABLE_STATUSES:
-                report = service.submit(project_id, report.id, actor=actor)
+                report = service.submit(
+                    project_id, report.id, actor=actor,
+                    reviewer=reviewer_name_for_id(user_id) if user_id else None,
+                )
             key = report.jira_key or report.duplicate_of_jira_key
             if not key:
                 state.add_log(f"{self.name}: bug report {report.id} not filed: {report.submit_error or report.status.value}")

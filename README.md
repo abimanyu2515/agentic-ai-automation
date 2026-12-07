@@ -54,7 +54,7 @@ The platform is built on a **LangGraph state machine** where each agent owns a s
 - **AI Scenario Generation** — Generate test scenarios from requirements with configurable count
 - **AI Test Case Generation** — Create detailed test cases with steps, preconditions, expected results
 - **Quality Evaluation** — Duplicate detection (Jaccard similarity), relevance scoring, confidence ranking
-- **Human Review Gates** — Approve/reject scenarios and test cases before automation
+- **Human Review Gates** — Approve/reject scenarios and test cases before automation. No test case runs until a person approved it
 - **Playwright Script Generation** — Auto-generate TypeScript Playwright scripts for approved test cases
 - **Test Execution** — Run Playwright tests with real-time streaming logs, screenshots, video, traces
 - **Execution Analysis** — Root cause analysis, flakiness detection, failure categorization
@@ -64,7 +64,8 @@ The platform is built on a **LangGraph state machine** where each agent owns a s
 - **Encrypted Vault** — Secure credential storage for target application logins
 - **RAG Support** — Optional RAGFlow / Chroma knowledge base for context-aware processing
 - **LangSmith Tracing** — Full observability of LLM calls, agent decisions, and execution paths
-- **Audit Logging** — All mutations logged with user, action, and timestamp
+- **AI Transparency** — AI-written scenarios, test cases, scripts, bug drafts and analyses are labelled with the model and prompt that wrote them, and the chat says it is an AI (spec 0017)
+- **Audit Logging** — Sign ins, user and role changes, approvals, script and locator healing decisions, and chat actions logged with user, action, and timestamp
 
 ---
 
@@ -180,6 +181,9 @@ Key environment variables (`.env`):
 | `ANALYSIS_LLM_PROVIDER` / `ANALYSIS_LLM_MODEL` | Provider and model for every other agent | `LLM_PROVIDER` / `LLM_MODEL` |
 | `ANALYSIS_LLM_API_KEY` / `ANALYSIS_LLM_API_BASE` | Key and base URL for analysis | as for generation |
 | `ANALYSIS_LLM_MAX_CONCURRENT` / `_COOLDOWN_SECONDS` / `_MAX_WAIT_SECONDS` | Analysis limits | 2 / 60 / 180 |
+| `LLM_PII_MASKING` | Replace personal data with placeholders before LLM calls and LangSmith traces, and put it back in answers (spec 0016) | true |
+| `LLM_PII_ALLOWED_EMAIL_DOMAINS` | Comma separated email domains that stay readable, such as test account domains | — |
+| `LLM_MAX_PROMPT_CHARS` | Refuse a prompt longer than this; 0 turns the limit off | 500000 |
 | `LANGSMITH_TRACING` | Enable LangSmith tracing | false |
 | `LANGSMITH_API_KEY` | LangSmith API key | — |
 | `RAG_ENABLED` | Enable RAG knowledge base | false |

@@ -38,6 +38,7 @@ You are in the workflow agent area when you change how requirements become scena
 * You may keep prompt text in `backend/prompts/agents/` separate from logic, so wording changes stay small and safe
 * You may route through `SupervisorAgent` and `backend/graph/workflow.py` instead of calling the next agent directly, so order stays in one place
 * You may keep project URL, framework, and credentials as project data from the repository and vault, never as fixed values in prompts
+* Wrap a step whose LLM output is stored in `collect_provenance()` from `backend/services/ai_provenance.py`, with the prompt loading inside it, then `stamp(item, "<key>", record.result())` (spec 0017). A rule based result stamps `None`, which drops an older AI label
 
 ## Gotchas
 
@@ -53,5 +54,6 @@ You are in the workflow agent area when you change how requirements become scena
 * [0002 project creation target URL](../../docs/specs/0002-project-creation-target-url/index.md)
 * [0010 bug reporting agent](../../docs/specs/0010-bug-reporting-agent/index.md)
 * [0011 self healing locators and script repair](../../docs/specs/0011-self-healing-locators/index.md)
+* [0017 AI transparency](../../docs/specs/0017-ai-transparency/index.md)
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

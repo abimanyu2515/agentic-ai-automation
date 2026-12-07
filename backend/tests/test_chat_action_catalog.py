@@ -163,6 +163,7 @@ def world(tmp_path):
     cases = [
         SimpleNamespace(
             id=uuid4(), scenario_id=scenario.id, title=f"Case {i}", playwright_script="script", is_deleted=False,
+            evaluation_status="approved",
         )
         for i in range(2)
     ]
@@ -182,6 +183,7 @@ def world(tmp_path):
         batch_events=batch_events,
         execution_events=execution_events,
         scenario_sync=lambda scenario_id, created: jira_syncs.append((scenario_id, created)),
+        reviewer_name=lambda user_id: "Priya Reviewer",
     )
     chats = JsonChatRepository(tmp_path / "chat_store.json")
     service = ChatService(
@@ -331,7 +333,8 @@ def test_a_scenario_is_approved_through_the_button_service_and_synced_to_jira(wo
     action = world.confirm(message_id)
     assert action["status"] == "succeeded"
     (call,) = world.executor.project_service.added
-    assert call == {"scenario_id": world.scenario.id, "approved": True}
+    # Spec 0015, AC-7: the approval carries the name of the user who confirmed it.
+    assert call == {"scenario_id": world.scenario.id, "approved": True, "reviewer": "Priya Reviewer", "audit": None}
     assert world.jira_syncs == [(world.scenario.id, True)]
     assert action["result"]["summary"] == "Approved 'Valid sign in'"
     assert action["result"]["link_view"] == "scenarios"
@@ -341,7 +344,7 @@ def test_a_rejected_scenario_without_a_jira_issue_is_not_synced(world):
     action = world.confirm(world.card("review_scenario", {"scenario_id": str(world.scenario.id), "decision": "rejected"}))
     assert action["status"] == "succeeded"
     (call,) = world.executor.project_service.added
-    assert call == {"scenario_id": world.scenario.id, "rejected": True}
+    assert call == {"scenario_id": world.scenario.id, "rejected": True, "reviewer": "Priya Reviewer", "audit": None}
     assert world.jira_syncs == []
     assert action["result"]["summary"].startswith("Rejected")
 
@@ -522,3 +525,22 @@ def test_restart_recovery_fails_job_backed_work_unless_its_result_was_saved(worl
     script = world.chats.get_message(script_id).action
     assert (script["status"], script["error"]) == ("failed", RESTART_ERROR)
     assert world.chats.get_message(run_id).action["status"] == "succeeded"
+
+
+# covers: AC-2 (spec 0015)
+@pytest.mark.parametrize("status", ["pending", "needs_review", "rejected"])
+def test_chat_cannot_run_an_unapproved_test_case(world, status):
+    approved, case = world.cases
+    proposals = [("run_test_case", {"test_case_id": str(case.id)}),
+                 ("run_batch", {"test_case_ids": [str(approved.id), str(case.id)]})]
+    cards = [world.card(action_type, arguments) for action_type, arguments in proposals]
+
+    case.evaluation_status = status
+    for action_type, arguments in proposals:
+        with pytest.raises(ActionInvalid, match="Approval required before running: 'Case 1'"):
+            world.executor.propose(world.project, action_type, arguments)
+    # A card proposed while the case was approved does not run either.
+    for card in cards:
+        with pytest.raises(ChatInvalid):
+            world.confirm(card)
+    assert world.executor.execution_service.runs == []

@@ -24,6 +24,18 @@ All agents:
 
 ---
 
+## AI Labels and Provenance
+
+Spec 0017. Content an agent writes with an LLM is stored with `ai_provenance`: the model that answered (after any 429 failover), its role, the prompt versions (`<prompt name>@<first 8 hex of sha256>`), and the time. Scenarios use the key `content`; test cases use `steps` (TestCaseAgent), `test_data` (TestDataAgent) and `script` (PlaywrightAgent, the script recorder and script repair); executions use `analysis` (ExecutionAnalysisAgent through the log analyser); bug reports use `draft` (BugReportingAgent). A rule based result has no provenance and no AI label. A person's edit keeps the label and adds `edited_by` and `edited_at`.
+
+---
+
+## Personal Data in LLM Calls
+
+Agents never mask anything themselves. Every LLM call goes through `LLMService`, which runs `PromptGuard` from `backend/services/llm_guardrails.py` (spec 0016). Emails, phone numbers, card numbers, IBANs, public IP addresses and the project's vault username and password become placeholders such as `<EMAIL_1>` before the prompt leaves the server, and the answer gets the real values back. An agent therefore sees real values in its results, and a prompt may tell the model to copy a placeholder as written. The agent spans in LangSmith are masked one way: they keep the placeholders.
+
+---
+
 ## Live Agent Activity
 
 The "What the agents are doing" panel shows what each agent is working on: its name, the time, one sentence with real numbers, and a ✦ when the step came from an LLM. The logic is in `backend/services/agent_activity.py`.
@@ -201,7 +213,7 @@ A gate agent used twice in the pipeline:
 | **Gate 1** (after scenarios) | `generated_scenarios` | Approved scenarios → TestCaseAgent. Rejected → END |
 | **Gate 2** (after evaluation) | `generated_test_cases` | Approved TCs → PlaywrightAgent. Rejected → END |
 
-In `human_review_enabled=false` mode, auto-approves everything above threshold. Otherwise, records pending approvals for human decision via API.
+In `human_review_enabled=false` mode, auto-approves everything above threshold. Otherwise, records pending approvals for human decision via API. It never sets the stored approval: only a person does, and a run needs it (spec 0015, see [workflow.md](workflow.md#approval-before-every-run)).
 
 **State reads**: `state.pending_approval_ids`
 **State writes**: `state.selected_scenario_ids`, `state.human_approved_test_case_ids`

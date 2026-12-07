@@ -3,8 +3,8 @@
 // switching views never resets them. The open state and the active thread
 // per project are kept in localStorage only as hints; the thread itself is
 // always loaded from the server.
-import { API } from './api.js?v=35';
-import { escapeHTML } from './components.js?v=14';
+import { API } from './api.js?v=37';
+import { escapeHTML } from './components.js?v=15';
 
 const OPEN_KEY = 'chat_panel_open';
 const EXPANDED_KEY = 'chat_panel_expanded';
@@ -208,12 +208,13 @@ export class ChatPanel {
     const root = document.createElement('div');
     root.className = 'chat-root';
     root.innerHTML = `
-      <button type="button" class="chat-fab" title="Ask the assistant">${ICON_CHAT}</button>
+      <button type="button" class="chat-fab" title="Ask the AI assistant" aria-label="Ask the AI assistant">${ICON_CHAT}</button>
       <section class="chat-panel" hidden>
         <header class="chat-header">
           <button type="button" class="chat-icon-btn" data-chat="threads" title="Conversations">${ICON_LIST}</button>
           <div class="chat-title">
-            <span class="chat-title-main">Assistant</span>
+            <span class="chat-title-main">AI Assistant</span>
+            <span class="chat-subtitle">AI can make mistakes. Check important results.</span>
           </div>
           <button type="button" class="chat-icon-btn" data-chat="new" title="New chat">${ICON_PLUS}</button>
           <button type="button" class="chat-icon-btn chat-expand-btn" data-chat="expand" title="Expand">${ICON_EXPAND}</button>

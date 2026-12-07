@@ -61,7 +61,7 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Tokens of spec 0014, from the images in docs/specs/0014-nextjs-frontend/design/.
+/* Tokens of spec 0014, from the images in docs/specs/nextjs-frontend/design/.
    design.md says how to use them. tests/tokens.test.ts measures their contrast. */
 :root {
   color-scheme: light;

@@ -10,6 +10,8 @@ export interface WorkspaceScenario {
 export interface WorkspaceTestCase {
   playwright_script: string | null;
   is_frozen?: boolean;
+  /** Spec 0015: a test case runs only after a person approved it. */
+  is_approved?: boolean;
   scenario?: WorkspaceScenario | null;
 }
 
@@ -18,6 +20,7 @@ export interface BatchTestCase {
   title: string;
   playwright_script: string | null;
   is_frozen: boolean;
+  is_approved: boolean;
 }
 
 export interface TestCaseSummary {

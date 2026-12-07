@@ -10,13 +10,18 @@ Services contain backend business behavior that supports API routes and workflow
 |---|---|
 | `backend/services/workflow_service.py` | Workflow operations and project and requirement ownership checks |
 | `backend/services/playwright_runner.py` | Playwright subprocess execution |
+| `backend/services/script_safety.py` | Runs the script safety rules in Node (spec 0014); raises when the check is unavailable, never passes the script |
+| `backend/services/approval_service.py` | The approval rule for runs (spec 0015), and the only code that sets or clears `reviewer` and `approved_at` |
+| `backend/services/script_environment.py` | The environment variables a script process may see |
 | `backend/services/batch_queue_manager.py` | Batch execution queue behavior |
 | `backend/services/recovery_manager.py` | Execution recovery behavior |
 | `backend/services/vault_service.py` | Encrypted project credential storage |
 | `backend/services/grounded_playwright_service.py` | Inspects the target app, generates scripts from that evidence, and validates them |
 | `backend/services/playwright_script_validation.py` | Checks generated script locators against inspected page evidence |
 | `backend/services/locator_resolver.py` | Fallback locator strategy, used only when the primary locator fails |
-| `backend/services/llm.py` | The only litellm importer; reports every completion attempt for token usage |
+| `backend/services/llm.py` | The only litellm importer; reports every completion attempt for token usage; runs the guard on every call |
+| `backend/services/ai_provenance.py` | Which model and prompt wrote stored content (spec 0017): `collect_provenance`, `stamp`, `mark_edited`; `LLMService` and `load_prompt` feed it |
+| `backend/services/llm_guardrails.py` | `PromptGuard` (spec 0016): masks personal data and vault values before an LLM call and restores them in the answer; `mask_for_trace` for LangSmith spans |
 | `backend/services/token_usage_service.py` | Token usage recording (background writer), pricing, aggregation, budget and UI settings |
 | `backend/services/llm_context.py` | Attribution context (agent, operation, project, run) for token usage records |
 | `backend/services/agent_activity.py` | Live steps for the "What the agents are doing" panel: `record_activity`, the sink context, the in memory store, and the `X-Activity-Id` middleware |
@@ -70,7 +75,10 @@ Services contain backend business behavior that supports API routes and workflow
 ## Gotchas
 
 * `playwright_runner.py` is the only direct Playwright subprocess integration.
+* The runner refuses an unsafe script with `blocked=True`, and the result gets the category `Blocked Script`. Pass `trusted_script=True` only for the platform's own scan templates. Call `require_safe_to_save` before saving a script from a new path.
+* `script-safety.js` holds a hash of `_JS_HELPER` from `object_repository_script.py`. Update both together; `test_script_safety.py` fails otherwise.
 * The Python runner's folder is per test case and the next run overwrites it. `artifact_manager.publish_screenshots` copies each run's screenshots to its own `public/artifacts/<execution id>/` folder and fills `ExecutionResult.screenshots`, which the HTML report reads. A result that takes the caller's execution id needs `relink_screenshots`.
+* Hand edits and review decisions go through `ProjectService.update_test_case`, `update_test_case_script`, or `update_scenario`, which reset approvals and write the audit entry. Code that loads a test case, works for minutes, and saves it calls `keep_current_approval` first, so it can't restore a withdrawn approval.
 * Never persist passwords or use a global application URL in place of the selected project's target URL.
 * The chat assistant is a service level loop, not a `WorkflowState` agent. Pass every dependency through its constructor so tests inject an LLM stub and an in memory store.
 * The chat model can only propose an action through a `propose_<type>` tool. Nothing runs until the user confirms, and confirm runs the saved `params`, never values the browser sends.
@@ -83,6 +91,8 @@ Services contain backend business behavior that supports API routes and workflow
 * Self healing runs only on the backend run of one test case (`run_execution_and_stream`, started by **Run with self healing** or chat). Workspace and batch runs never heal; the automatic saved run path (spec 0011, AC-25 to AC-28) was reverted.
 * Self healing changes a stored script only through `ScriptRepairService`, and only after an automation issue RCA. A `Product Bug` RCA never changes a script. A saved repair holds keys only, and a script whose rerun fails is restored. The LLM never sees or edits the dataset rows of a data driven script. Script heals live in their own store (`script_heal_store.py`), never inside the test case record, so a test case save can't drop them. `WorkflowService` takes the script fields from the store before its post run test case save (spec 0011 amendment).
 * The `orx` strategy mapping exists in three places that must agree: the injected block in `object_repository_script.py`, `playwright_locator` in `object_repository_matcher.py`, and the in page match table in `frontend/lib/playwright/object-harvest.js`.
+* Every LLM call masks personal data and vault values (spec 0016), and the answer gets the real values back. Don't mask or unmask in agents. A test that captures `completion` messages sees `<EMAIL_1>` style placeholders and an added notice in the system message. A new `@traceable` span takes `process_inputs`/`process_outputs` from `mask_for_trace` (see `_masked_traceable` in `workflow.py`).
+* Stored AI content carries `ai_provenance` per part: `content` on scenarios, `steps`, `test_data` and `script` on test cases, `analysis` on executions, `draft` on bug reports, `new_script` and `old_script` on script heals (spec 0017). A new path that writes one of these stamps it inside `collect_provenance()`, and a hand edit passes `editor=` to `ProjectService`. A prompt that skips `load_prompt` calls `note_prompt`.
 * Get the retriever with `get_retriever()`. With RAG off it is a `NullRetriever`.
 * Knowledge indexer queue items carry IDs only, and every remote RAGFlow delete is saved as a `KnowledgeRemoteDelete` row before it is sent (spec 0007).
 

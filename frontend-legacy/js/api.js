@@ -1,4 +1,4 @@
-import { showToast } from './components.js?v=14';
+import { showToast } from './components.js?v=15';
 
 const API_BASE = '/api/v1';
 const TEST_CASE_GENERATION_TIMEOUT_MS = 20 * 60 * 1000;
@@ -551,12 +551,6 @@ export const API = {
     });
   },
 
-  async generateTestDataTests(projectId, requirementId) {
-    return request(`/projects/${projectId}/requirements/${requirementId}/generate-testdata-tests`, {
-      method: 'POST',
-      signal: AbortSignal.timeout(300000)
-    });
-  },
 
   async generateTestDataCases(projectId, requirementId, activityId) {
     return request(`/projects/${projectId}/requirements/${requirementId}/generate-testdata-tests?generate_scripts=false`, {
@@ -577,15 +571,6 @@ export const API = {
     );
   },
 
-  async generateTestDataScriptForTestCase(projectId, requirementId, testCaseId) {
-    return request(
-      `/projects/${projectId}/requirements/${requirementId}/testcases/${testCaseId}/generate-testdata-script`,
-      {
-        method: 'POST',
-        signal: AbortSignal.timeout(300000)
-      }
-    );
-  },
 
   async updateTestCase(projectId, testCaseId, data) {
     return request(`/projects/${projectId}/testcases/${testCaseId}`, {

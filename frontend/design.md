@@ -1,7 +1,7 @@
 ---
 name: agentic-ai-automation
 status: approved 2026-12-05 (spec 0014, task 4)
-source: image (docs/specs/0014-nextjs-frontend/design/Des_1.png and Des_2.png)
+source: image (docs/specs/nextjs-frontend/design/Des_1.png and Des_2.png)
 character: "A calm, dark control room. Near black page, warm brown black cards, one periwinkle main color, and status colors that stand out because little else is bright."
 tokens: "The values live in app/globals.css and only there. See them all at /design"
 contrast: "tests/tokens.test.ts checks every pair in both themes: text 4.5:1, field borders, focus ring, and chart marks 3:1"

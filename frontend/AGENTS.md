@@ -11,6 +11,7 @@ This workspace is a Next.js application and a local Playwright test runner used 
 | `frontend/package.json` | Next.js, React, TypeScript, and Playwright dependencies and scripts |
 | `frontend/app/` | Next.js pages and API routes for execution and artifacts |
 | `frontend/lib/playwright/execution-engine.ts` | Browser execution coordination |
+| `frontend/lib/playwright/script-safety.js` | The only copy of the script safety rules (spec 0014). Plain CommonJS, because Python runs it through `script-safety-cli.js` |
 | `frontend/lib/playwright/execution-queue.ts` | Execution queue behavior |
 | `frontend/components/` | Execution results and artifact presentation |
 | `frontend/lib/playwright/object-harvest.js` | Shared element extractor used by reconnaissance, the engine, and the Python runner |
@@ -64,6 +65,8 @@ pnpm test:e2e
 * Both `completed` webhook payloads carry `logs` (only `[OBJREPO]` lines) and `harvest`. The harvest listener is attached per execution on the shared page and removed in `finally`.
 * `lib/execution-engine.ts` runs scripts with its own `test()` shim on one shared page, not the Playwright test runner. Declared tests are queued and run one at a time, with cookies and storage cleared between them; running them concurrently made every `page.goto` abort the others (`net::ERR_ABORTED`). After two consecutive tests fail with the same error, the rest are skipped. `slowMo` applies only to headed runs, and strict mode violations are not retried. `expect` is Playwright's own, from `playwright/test`, wrapped in `lib/engine-expect.ts`, so a script gets the same verdict here as in the Python runner; never hand write matchers. Web-first assertions wait `EXPECT_TIMEOUT_MS` (15000 ms) unless the script passes its own `timeout`, so a page that confirms after a server-side delay still passes.
 * The engine's `expect(...).toBeVisible()` treats a hidden radio or checkbox input as visible once one of its `<label>`s is visible, because styled choices (such as Tricentis price options) hide the native input permanently.
+* Scripts run inside the server process. They get a stand-in `process` with only `TARGET_*` values; never put credentials in the real `process.env`, and never compile script text that did not go through `requireSafeScript`.
+* `POST /api/execute` calls `checkRun` for every test case ID and runs the script the backend returns, never the one the browser sent (spec 0015). A failed check means no run. Only a script with no test case ID runs as sent.
 * The execution API returns before the browser work finishes. Queue metadata is written to `public/artifacts/active_executions.json` for local recovery, and the active index is pruned.
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

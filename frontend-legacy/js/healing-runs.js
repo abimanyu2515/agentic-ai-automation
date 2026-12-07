@@ -1,8 +1,8 @@
 // Self healing runs (spec 0011): the section on the Execution Workspace page that
 // lists running and finished runs, and the healing card shared by the live and the
 // finished run view.
-import { API } from './api.js?v=35';
-import { escapeHTML } from './components.js?v=14';
+import { API } from './api.js?v=37';
+import { escapeHTML } from './components.js?v=15';
 
 const esc = (value) => escapeHTML(value === null || value === undefined ? '' : String(value));
 
@@ -52,7 +52,7 @@ function describeChange(status, verified) {
 function changesHtml(healing) {
   return [
     ...(healing.locator_heals || []).map(h => `<li><strong>Locator</strong> <code>${esc(h.key)}</code>${h.new_main_locator ? ` → <code>${esc(h.new_main_locator)}</code>` : ''} <span class="heal-indicator-muted">${esc(describeChange(h.status, h.verified))}</span></li>`),
-    ...(healing.script_heals || []).map(h => `<li><strong>Script</strong> repaired from the failure analysis <span class="heal-indicator-muted">${esc(describeChange(h.status, h.verified))}</span></li>`),
+    ...(healing.script_heals || []).map(h => `<li><strong>Script</strong> repaired from the failure analysis <span class="badge badge-ai" title="The repaired script was written by AI">AI</span> <span class="heal-indicator-muted">${esc(describeChange(h.status, h.verified))}</span></li>`),
   ].join('');
 }
 

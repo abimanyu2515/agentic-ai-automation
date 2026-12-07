@@ -54,6 +54,7 @@ from backend.config.settings import get_settings
 from backend.models.common import Priority
 from backend.models.scenario import Scenario
 from backend.models.state import WorkflowState
+from backend.services.ai_provenance import collect_provenance, provenance_field
 from backend.services.llm import LLMService
 from backend.utils.prompts import load_prompt
 from backend.agents.knowledge_context import with_project_knowledge
@@ -153,31 +154,32 @@ class ScenarioAgent(BaseAgent):
 
         state.add_log(f"{self.name} started")
 
-        prompt = load_prompt(
-            "scenario_prompt.txt",
-            title=state.requirement.title,
-            description=state.requirement.description,
-            count=str(self.scenario_count),
-        )
-        prompt = with_project_knowledge(prompt, state.retrieved_context)
-        max_tokens = max(4096, self.scenario_count * 512)
-        context = f" · {len(state.retrieved_context)} knowledge chunk(s)" if state.retrieved_context else ""
-        self.report(
-            state,
-            f'Generating {self.scenario_count} scenario(s) from "{state.requirement.title}": '
-            f"{len(prompt):,}-character prompt · up to {max_tokens:,} output tokens{context}",
-        )
+        with collect_provenance() as provenance:
+            prompt = load_prompt(
+                "scenario_prompt.txt",
+                title=state.requirement.title,
+                description=state.requirement.description,
+                count=str(self.scenario_count),
+            )
+            prompt = with_project_knowledge(prompt, state.retrieved_context)
+            max_tokens = max(4096, self.scenario_count * 512)
+            context = f" · {len(state.retrieved_context)} knowledge chunk(s)" if state.retrieved_context else ""
+            self.report(
+                state,
+                f'Generating {self.scenario_count} scenario(s) from "{state.requirement.title}": '
+                f"{len(prompt):,}-character prompt · up to {max_tokens:,} output tokens{context}",
+            )
 
-        started = time.perf_counter()
-        batch = self.llm_service.structured_generate(
-            user=prompt,
-            response_model=_GeneratedScenarioBatch,
-            timeout=300,
-            max_retries=1,
-            num_retries=0,
-            max_tokens=max_tokens,
-        )
-        seconds = time.perf_counter() - started
+            started = time.perf_counter()
+            batch = self.llm_service.structured_generate(
+                user=prompt,
+                response_model=_GeneratedScenarioBatch,
+                timeout=300,
+                max_retries=1,
+                num_retries=0,
+                max_tokens=max_tokens,
+            )
+            seconds = time.perf_counter() - started
 
         # The prompt asks for scenario_count, but the model may return more.
         # Keep the requested number so callers (and chat cards) get what they asked for.
@@ -185,6 +187,7 @@ class ScenarioAgent(BaseAgent):
             state.add_log(
                 f"{self.name} kept the first {self.scenario_count} of {len(batch.scenarios)} scenarios returned"
             )
+        ai_provenance = provenance_field("content", provenance.result())
         for item in batch.scenarios[: self.scenario_count]:
             state.generated_scenarios.append(
                 Scenario(
@@ -195,6 +198,7 @@ class ScenarioAgent(BaseAgent):
                     confidence=item.confidence,
                     path_type=item.path_type,
                     tags=item.tags,
+                    ai_provenance=dict(ai_provenance),
                 )
             )
 

@@ -59,6 +59,7 @@ from backend.services.artifact_manager import publish_screenshots
 from backend.services.playwright_runner import PlaywrightRunner, PlaywrightRunnerError
 from backend.models.batch_context import BatchContext, QueueItem
 from backend.services.batch_queue_manager import BatchQueueManager
+from backend.services.script_safety import BLOCKED_SCRIPT
 
 # ==========================================================
 # Status Mapping Configuration
@@ -279,6 +280,7 @@ class ExecutionAgent(BaseAgent):
                 status=ExecutionStatus(item.status) if item.status in ["passed", "failed"] else ExecutionStatus.ERROR,
                 duration_seconds=item.duration,
                 error_message=error_message,
+                failure_category=BLOCKED_SCRIPT if item.script_blocked else None,
                 screenshot_path=screenshot_path,
                 video_path=video_path,
                 trace_path=trace_path,

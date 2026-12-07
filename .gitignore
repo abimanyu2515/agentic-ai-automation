@@ -28,7 +28,7 @@ npm-debug.log*
 *.gif
 *.mp4
 # The design source of spec 0014
-!docs/specs/0014-nextjs-frontend/design/*.png
+!docs/specs/nextjs-frontend/design/*.png
 trace/
 # The workspace route that serves traces is source code
 !frontend/app/**/trace/

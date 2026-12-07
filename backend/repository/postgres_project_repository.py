@@ -66,6 +66,14 @@ def _is_target_url_conflict(exc: IntegrityError) -> bool:
     return TARGET_URL_UNIQUE_INDEX in str(getattr(exc, "orig", exc))
 
 
+def _provenance_out(item) -> dict:
+    """ai_provenance as plain JSON for the column (spec 0017)."""
+    return {
+        key: value.model_dump(mode="json") if hasattr(value, "model_dump") else value
+        for key, value in (getattr(item, "ai_provenance", None) or {}).items()
+    }
+
+
 def _get_val(x):
     if x is None:
         return None
@@ -656,6 +664,7 @@ class PostgresProjectRepository(ProjectRepository):
                     description=s.description,
                     priority=_get_val(s.priority),
                     confidence=s.confidence,
+                    ai_provenance=_provenance_out(s),
                     approved=s.approved,
                     rejected=s.rejected,
                     path_type=s.path_type,
@@ -677,6 +686,7 @@ class PostgresProjectRepository(ProjectRepository):
                 db_sc.description = s.description
                 db_sc.priority = _get_val(s.priority)
                 db_sc.confidence = s.confidence
+                db_sc.ai_provenance = _provenance_out(s)
                 db_sc.approved = s.approved
                 db_sc.rejected = s.rejected
                 db_sc.path_type = s.path_type
@@ -732,6 +742,7 @@ class PostgresProjectRepository(ProjectRepository):
         db_sc.description = scenario.description
         db_sc.priority = _get_val(scenario.priority)
         db_sc.confidence = scenario.confidence
+        db_sc.ai_provenance = _provenance_out(scenario)
         db_sc.approved = scenario.approved
         db_sc.rejected = scenario.rejected
         db_sc.path_type = scenario.path_type
@@ -839,6 +850,7 @@ class PostgresProjectRepository(ProjectRepository):
                     script_validation_diagnostic=tc.script_validation_diagnostic,
                     groundedness_score=tc.groundedness_score,
                     unsupported_claims=tc.unsupported_claims,
+                    ai_provenance=_provenance_out(tc),
                 )
                 session.add(db_tc)
             else:
@@ -869,6 +881,7 @@ class PostgresProjectRepository(ProjectRepository):
                 db_tc.script_validation_diagnostic = tc.script_validation_diagnostic
                 db_tc.groundedness_score = tc.groundedness_score
                 db_tc.unsupported_claims = tc.unsupported_claims
+                db_tc.ai_provenance = _provenance_out(tc)
                 db_tc.is_deleted = False
         self._flush_or_commit()
 
@@ -905,6 +918,7 @@ class PostgresProjectRepository(ProjectRepository):
         db_tc.script_validation_diagnostic = test_case.script_validation_diagnostic
         db_tc.groundedness_score = test_case.groundedness_score
         db_tc.unsupported_claims = test_case.unsupported_claims
+        db_tc.ai_provenance = _provenance_out(test_case)
         self._flush_or_commit()
         return test_case
 
@@ -1268,6 +1282,7 @@ class PostgresProjectRepository(ProjectRepository):
             screenshots=ex.screenshots,
             project_config_snapshot=ex.project_config_snapshot,
             heal_ids=getattr(ex, "heal_ids", None),
+            ai_provenance=getattr(ex, "ai_provenance", None) or {},
             **{field: getattr(ex, field) for field in self._EXECUTION_TRIAGE_FIELDS},
         )
 
@@ -1327,6 +1342,7 @@ class PostgresProjectRepository(ProjectRepository):
                 screenshots=result.screenshots,
                 project_config_snapshot=result.project_config_snapshot,
                 heal_ids=self._heal_ids_out(result),
+                ai_provenance=_provenance_out(result),
                 **{field: getattr(result, field) for field in self._EXECUTION_TRIAGE_FIELDS},
             )
             session.add(db_ex)
@@ -1347,6 +1363,7 @@ class PostgresProjectRepository(ProjectRepository):
             db_ex.screenshots = result.screenshots
             for field in self._EXECUTION_TRIAGE_FIELDS:
                 setattr(db_ex, field, getattr(result, field))
+            db_ex.ai_provenance = _provenance_out(result)
             db_ex.heal_ids = self._heal_ids_out(result)
             # The snapshot is immutable: keep the first one, only fill it when missing.
             if db_ex.project_config_snapshot is None:

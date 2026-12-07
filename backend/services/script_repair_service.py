@@ -38,6 +38,7 @@ from backend.models.script_heal import ScriptHeal, trim_script_heals
 from backend.models.test_case import ScriptValidationStatus, TestCase
 from backend.repository.script_heal_store import ScriptHealIntegrityError, get_script_heal_store
 from backend.services import object_repository_harvest as harvest
+from backend.services.ai_provenance import stamp
 from backend.services.data_driven_script import (
     DatasetLoopError,
     count_assertions,
@@ -275,6 +276,11 @@ def _reject_older_suggestions(heals: list[ScriptHeal], keep: UUID | None, now: d
             heal.decided_at = now
 
 
+def _label_script(test_case: TestCase, heal: ScriptHeal, which: str) -> None:
+    """The stored script's AI label follows the script that is put in place (spec 0017)."""
+    stamp(test_case, "script", (heal.ai_provenance or {}).get(which))
+
+
 class ScriptRepairService:
     def __init__(
         self,
@@ -404,6 +410,7 @@ class ScriptRepairService:
 
         # `rejected` is what the next edit is told; `issues` belongs to `new_script`.
         new_script, issues, rejected = "", [], []
+        new_provenance = None
         for _ in range(EDITS_PER_ATTEMPT):
             try:
                 generated, text = self._edit(state, stored, masked, dom_context, feedback, rejected)
@@ -434,6 +441,7 @@ class ScriptRepairService:
                 )
                 return None
             new_script, issues = candidate, rejected
+            new_provenance = (generated.ai_provenance or {}).get("script")
             if not issues:
                 break
         if not new_script:
@@ -454,12 +462,20 @@ class ScriptRepairService:
                 "Repaired from the failure analysis; every gate passed."
                 if not issues else "Not applied, the repaired script failed a gate: " + "; ".join(issues[:5])
             ),
+            # Labels for whichever script ends up stored (spec 0017).
+            ai_provenance={
+                key: value for key, value in (
+                    ("new_script", new_provenance),
+                    ("old_script", (stored.ai_provenance or {}).get("script")),
+                ) if value is not None
+            },
         )
         if heal.status == "applied":
             heal = self._apply(stored, heal)
             if heal.status == "applied" and state_case is not None:
                 # The rerun renders from the state's copy (AC-21).
                 state_case.playwright_script = new_script
+                _label_script(state_case, heal, "new_script")
                 state_case.script_validation_status = ScriptValidationStatus.UNVERIFIED
                 state_case.script_validation_diagnostic = REPAIRED_DIAGNOSTIC
         else:
@@ -563,6 +579,7 @@ class ScriptRepairService:
 
         self.store.mutate(stored.id, change)
         current.playwright_script = heal.new_script
+        _label_script(current, heal, "new_script")
         current.script_validation_status = ScriptValidationStatus.UNVERIFIED
         current.script_validation_diagnostic = REPAIRED_DIAGNOSTIC
         try:
@@ -636,11 +653,13 @@ class ScriptRepairService:
         current = self.project_repo.get_test_case(test_case_id)
         if current is not None and current.playwright_script == heal.new_script:
             current.playwright_script = heal.old_script
+            _label_script(current, heal, "old_script")
             current.script_validation_diagnostic = None
             self.project_repo.update_test_case(current)
             state_case = next((tc for tc in state.generated_test_cases if tc.id == test_case_id), None)
             if state_case is not None:
                 state_case.playwright_script = heal.old_script
+                _label_script(state_case, heal, "old_script")
                 state_case.script_validation_diagnostic = None
         else:
             logger.warning("Script repair rerun failed but the script changed meanwhile; leaving it alone: %s", test_case_id)
@@ -685,6 +704,7 @@ class ScriptRepairService:
         if test_case.playwright_script != heal.old_script:
             raise ObjectRepositoryConflict(SCRIPT_CHANGED)
         test_case.playwright_script = heal.new_script
+        _label_script(test_case, heal, "new_script")
         test_case.script_validation_status = ScriptValidationStatus.UNVERIFIED
         test_case.script_validation_diagnostic = REPAIRED_DIAGNOSTIC
         self.project_repo.update_test_case(test_case)
@@ -705,6 +725,7 @@ class ScriptRepairService:
         if test_case.playwright_script != heal.new_script:
             raise ObjectRepositoryConflict(SCRIPT_CHANGED)
         test_case.playwright_script = heal.old_script
+        _label_script(test_case, heal, "old_script")
         test_case.script_validation_diagnostic = None
         self.project_repo.update_test_case(test_case)
         decided = self._decide(heal, "reverted", decided_by)

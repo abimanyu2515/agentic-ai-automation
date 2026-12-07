@@ -49,6 +49,8 @@ uvicorn backend.main:app --reload --port 8000
 * The default repository provider is JSON. The SQLAlchemy database also exists for authentication and optional PostgreSQL persistence.
 * Playwright scripts are generated and executed through the Next.js app in `frontend/`. Runtime artifacts are rooted under `frontend/artifacts/`. Take these paths from `backend/services/workspace_paths.py`.
 * A project URL must come from the selected project. `backend/config/default_config.yaml` intentionally has an empty global Playwright URL.
+* Scripts never get the server's environment (spec 0014). A variable a script process needs goes in `backend/services/script_environment.py` or `playwright.env_passthrough`.
+* A test case runs only when a person approved it (spec 0015). A new run path calls `require_approved` from `backend/services/approval_service.py`, when it queues and again when it starts. `is_frozen` is not an approval.
 * The runner receives project credentials through environment variables. If a generated script needs a URL, it must use the project value or an explicitly supplied runtime value.
 * PostgreSQL uses a scoped SQLAlchemy session. A failed query or write must be followed by rollback and session removal before another repository operation.
 * Avoid editing generated artifacts, local databases, vault data, or cached files unless the task specifically targets them.
