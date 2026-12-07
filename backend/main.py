@@ -3506,8 +3506,8 @@ class RolePermissionsUpdate(BaseModel):
     permission_ids: list[str]
 
 class ProjectUserAssign(BaseModel):
-    user_id: str
-    role_id: str
+    user_id: UUID
+    role_id: UUID
 
 # ==========================================================
 # Object repository (spec 0004)
@@ -4077,7 +4077,10 @@ def assign_user_to_project(
     project = require_project_access(
         user, project_id, db, projects=project_service, request=request, module="Users", action="edit",
     )
-    action_name, field_changes = assign_user(db, project, UUID(payload.user_id), UUID(payload.role_id))
+    try:
+        action_name, field_changes = assign_user(db, project, payload.user_id, payload.role_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
     log_audit(db, user.id, project_id, action_name, "USER", field_changes)
     return {"status": "success"}
 
