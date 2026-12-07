@@ -17,5 +17,5 @@ A local OpenAI compatible endpoint that records every request, called through re
 - [x] `generate`, `structured_generate` and `stream_chat` with an email, a phone number and a vault password: the endpoint saw only `<EMAIL_1>`, `<PHONE_1>` and `<SECRET_1>`, and every answer came back with the real values. → AC-1, AC-3
 
 ## UI / manual
-- [ ] With LangSmith tracing on, run scenario generation from a requirement that holds an email. The agent spans and LLM runs show placeholders and `llm_guard` counts. → AC-4, AC-6
-- [ ] Ask the chat assistant about a test case whose test data holds a test account email. The reply and any tool call use the real address. → AC-3
+- [x] With LangSmith tracing on, run scenario generation from a requirement that holds an email. The agent spans and LLM runs show placeholders and `llm_guard` counts. → AC-4, AC-6
+- [x] Ask the chat assistant about a test case whose test data holds a test account email. The reply and any tool call use the real address. → AC-3

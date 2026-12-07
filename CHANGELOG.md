@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Compliance documents** (spec 0018): `docs/compliance/` says what the system is, its proposed EU AI Act risk class (limited risk, awaiting sign off), where data goes, which outside services receive it, and how long data is kept, with the stores that have no deletion yet.
+  - `backend/tests/test_compliance_docs.py` fails when a new outbound client, LLM provider, retention limit or workflow node is not reflected in those documents.
+  - Removed the stray `backend/_debug_test_case.py` script.
 - **AI transparency** (spec 0017): users can tell what an AI wrote, and which model and prompt wrote it.
   - The chat is titled "AI Assistant" and always says "AI can make mistakes. Check important results."
   - Scenarios, test cases, scripts, bug drafts, failure analysis and script repairs show an "AI" label with the model, prompt version and time on hover, and "edited by <name>" after a hand edit.
