@@ -106,6 +106,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.config.settings import get_settings
+from backend.services.golden_dataset_service import get_golden_dataset_service
 from backend.services.project_service import ProjectService
 from backend.services.workflow_service import WorkflowService
 from backend.services.grounded_playwright_service import GroundedPlaywrightScriptService
@@ -1924,6 +1925,19 @@ def get_test_cases(
         ]
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+# Registered before /testcases/{test_case_id} so the path is never read as an id.
+@app.get("/api/v1/projects/{project_id}/testcases/golden-dataset-comparison")
+def get_golden_dataset_comparison(
+    project_id: UUID,
+    user: UserDB = Depends(require_project_permission("TestCases", "view")),
+):
+    golden = get_golden_dataset_service()
+    return {
+        str(tc.id): golden.compare_test_case(tc.model_dump(mode="json"))
+        for tc in project_service.get_test_cases_for_project(project_id)
+    }
 
 
 # Script heals (spec 0011, AC-12, AC-13). Registered before the
