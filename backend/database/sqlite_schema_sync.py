@@ -32,6 +32,15 @@ logger = logging.getLogger("backend.database.sqlite_schema_sync")
 BASELINE_PATH = Path(__file__).with_name("sqlite_schema_baseline.json")
 BUSY_TIMEOUT_MS = 30000
 FIX_HINT = "make it nullable or give it a constant server_default"
+PRIMARY_KEY_PROBLEM = "Cannot add a PRIMARY KEY column"
+UNIQUE_PROBLEM = "Cannot add a UNIQUE column"
+_HINTS = {
+    PRIMARY_KEY_PROBLEM: "put it in a new table, since an existing table can't get a new primary key",
+    UNIQUE_PROBLEM: (
+        "drop unique from the column and declare a separate unique Index on it, "
+        "which the sync creates after adding the column"
+    ),
+}
 
 _SQLITE = sqlite_dialect.dialect()
 
@@ -49,6 +58,48 @@ def _model_metadata() -> MetaData:
 
 def _column_ddl(column: Column, dialect) -> str:
     return str(CreateColumn(column).compile(dialect=dialect)).strip()
+
+
+def _constant_python_default(column: Column) -> str | None:
+    """The SQL literal of a constant Python side default, or None.
+
+    A NOT NULL column with only a Python `default` (no server_default) can't be
+    added to a table that has rows. When that default is a constant (a scalar,
+    or a callable that returns an empty dict or list, as `default=dict` does),
+    the ALTER gives SQLite the same value as its DEFAULT, so existing rows get
+    what a new row would. Timestamps, ids and other changing values return None.
+    """
+    default = column.default
+    if column.nullable or column.server_default is not None or default is None:
+        return None
+    if getattr(default, "is_scalar", False):
+        value = default.arg
+    elif getattr(default, "is_callable", False):
+        try:
+            value = default.arg(None)
+        except Exception:
+            return None
+        if value not in ({}, []):
+            return None
+    else:
+        return None
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, (dict, list)):
+        value = json.dumps(value)
+    if isinstance(value, str):
+        return "'" + value.replace("'", "''") + "'"
+    return None
+
+
+def _add_column_ddl(column: Column, dialect) -> str:
+    """The column part of `ALTER TABLE ... ADD COLUMN`, with a constant Python
+    default turned into a SQLite DEFAULT (see `_constant_python_default`)."""
+    ddl = _column_ddl(column, dialect)
+    literal = _constant_python_default(column)
+    return f"{ddl} DEFAULT {literal}" if literal is not None else ddl
 
 
 def _in_unique_constraint(table: Table, column: Column) -> bool:
@@ -72,9 +123,9 @@ def addable_problem(table: Table, column: Column) -> str | None:
     column DDL alone would add the column without them.
     """
     if column.primary_key:
-        return "Cannot add a PRIMARY KEY column"
+        return PRIMARY_KEY_PROBLEM
     if _in_unique_constraint(table, column):
-        return "Cannot add a UNIQUE column"
+        return UNIQUE_PROBLEM
 
     quote = _SQLITE.identifier_preparer.quote
     others = [c for c in table.columns if c.name != column.name]
@@ -94,7 +145,7 @@ def addable_problem(table: Table, column: Column) -> str | None:
             scratch.execute(f"INSERT INTO {name} ({cols}) VALUES ({marks})")
         else:
             scratch.execute(f"INSERT INTO {name} DEFAULT VALUES")
-        scratch.execute(f"ALTER TABLE {name} ADD COLUMN {_column_ddl(column, _SQLITE)}")
+        scratch.execute(f"ALTER TABLE {name} ADD COLUMN {_add_column_ddl(column, _SQLITE)}")
     except sqlite3.Error as exc:
         return str(exc)
     finally:
@@ -182,7 +233,7 @@ def _add_columns(engine: Engine, missing: list[tuple[Table, Column]]) -> None:
             # without this BEGIN each ALTER commits at once.
             conn.exec_driver_sql("BEGIN IMMEDIATE")
             for table, column in missing:
-                ddl = _column_ddl(column, engine.dialect)
+                ddl = _add_column_ddl(column, engine.dialect)
                 try:
                     conn.exec_driver_sql(f"ALTER TABLE {quote(table.name)} ADD COLUMN {ddl}")
                 except SQLAlchemyError as exc:
@@ -232,11 +283,12 @@ def _check_addable(engine: Engine, metadata: MetaData) -> list[tuple[Table, Colu
     ]
     if problems:
         lines = "\n".join(
-            f"  {table.name}.{column.name}: {problem}" for table, column, problem in problems
+            f"  {table.name}.{column.name}: {problem}. To fix it, {_HINTS.get(problem, FIX_HINT)}."
+            for table, column, problem in problems
         )
         raise SchemaSyncError(
             "The SQLite fallback can't add these model columns to existing tables:\n"
-            f"{lines}\nFor each, {FIX_HINT}. Nothing was changed."
+            f"{lines}\nNothing was changed."
         )
     return missing_columns
 

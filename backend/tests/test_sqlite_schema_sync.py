@@ -12,7 +12,8 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import (
-    Column, Index, Integer, MetaData, String, Table, create_engine, event, inspect, text,
+    JSON, Boolean, Column, Index, Integer, MetaData, String, Table, create_engine, event,
+    inspect, text,
 )
 from sqlalchemy.orm import sessionmaker
 
@@ -170,12 +171,15 @@ def _two_column_live(engine):
         conn.execute(text("INSERT INTO things (name) VALUES ('x')"))
 
 
-@pytest.mark.parametrize("extra, reason", [
-    (lambda: Column("must", String, nullable=False), "NOT NULL"),
-    (lambda: Column("stamp", String, server_default=text("CURRENT_TIMESTAMP")), "non-constant default"),
-    (lambda: Column("code", String, unique=True), "UNIQUE"),
+@pytest.mark.parametrize("extra, reason, hint", [
+    (lambda: Column("must", String, nullable=False), "NOT NULL",
+     "make it nullable or give it a constant server_default"),
+    (lambda: Column("stamp", String, server_default=text("CURRENT_TIMESTAMP")), "non-constant default",
+     "make it nullable or give it a constant server_default"),
+    (lambda: Column("code", String, unique=True), "UNIQUE",
+     "declare a separate unique Index"),
 ])
-def test_unaddable_column_stops_before_any_change(tmp_path, extra, reason):
+def test_unaddable_column_stops_before_any_change(tmp_path, extra, reason, hint):
     engine = _file_engine(tmp_path)
     _two_column_live(engine)
     md = MetaData()
@@ -189,7 +193,7 @@ def test_unaddable_column_stops_before_any_change(tmp_path, extra, reason):
     message = str(err.value)
     assert f"things.{col.name}" in message
     assert reason in message
-    assert "make it nullable or give it a constant server_default" in message
+    assert hint in message
     assert "things.ok" not in message
     assert _live_columns(engine, "things") == {"id", "name"}
     assert _backups(tmp_path) == []
@@ -202,6 +206,41 @@ def test_constant_string_defaults_that_look_like_expressions_are_accepted(defaul
     t = Table("things", md, Column("id", Integer, primary_key=True),
               Column("label", String, nullable=False, server_default=text(default)))
     assert addable_problem(t, t.c.label) is None
+
+
+def test_not_null_columns_with_a_constant_python_default_are_added_with_that_value(tmp_path):
+    # Like test_cases.test_data (default=dict) and scenarios.jira_sync_retry_count
+    # (default=0): an older file without them must still start.
+    engine = _file_engine(tmp_path)
+    _two_column_live(engine)
+    md = MetaData()
+    Table("things", md, Column("id", Integer, primary_key=True), Column("name", String),
+          Column("data", JSON, nullable=False, default=dict),
+          Column("rows", JSON, nullable=False, default=list),
+          Column("tries", Integer, nullable=False, default=0),
+          Column("on", Boolean, nullable=False, default=True),
+          Column("kind", String, nullable=False, default="it's"))
+
+    sync_sqlite_schema(engine, md)
+
+    with engine.connect() as conn:
+        row = conn.execute(text("SELECT data, rows, tries, \"on\", kind FROM things")).one()
+    assert tuple(row) == ("{}", "[]", 0, 1, "it's")
+    engine.dispose()
+
+
+def test_not_null_column_with_a_changing_python_default_is_not_addable():
+    md = MetaData()
+    t = Table("things", md, Column("id", Integer, primary_key=True),
+              Column("stamp", String, nullable=False, default=lambda: str(uuid4())))
+    assert "NOT NULL" in addable_problem(t, t.c.stamp)
+
+
+def test_baselined_not_null_model_columns_are_addable():
+    for table, column in (("test_cases", "test_data"), ("test_cases", "test_data_sets"),
+                          ("scenarios", "jira_sync_retry_count")):
+        t = Base.metadata.tables[table]
+        assert addable_problem(t, t.c[column]) is None, f"{table}.{column}"
 
 
 def test_primary_key_column_is_not_addable():
