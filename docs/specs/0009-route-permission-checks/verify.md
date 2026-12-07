@@ -37,6 +37,11 @@ Setup: set `WORKSPACE_WEBHOOK_SECRET` in the backend `.env` and in `backend/play
 - [x] The toast shows the backend's own `detail` text → 403 toast row
 - [x] Each refusal's reason code matches the check that refused it (`no_permission`, `no_project_access`, `bad_secret`) → refusal log row
 
+## Verify run 2026-12-07 (accepted as is)
+Live backend run: AC-1 to AC-9, AC-11, AC-12 and AC-13 passed with evidence (82 routes refuse without a token, the role, project and ownership grid, both secrets, refusal log lines, and `secret=***` in the access log). AC-10 was not rerun in this session; it passed in the earlier run. Accepted with these steps never run:
+- UI step 1, partly: generate test cases and generate script were not exercised. The rest of the Project Manager flow passed.
+- Value sourcing steps 6 and 7: the secret mismatch tests, which need `.env` changes and restarts.
+
 ## Acceptance-criteria coverage
 - AC-1: commands 1, `test_every_data_changing_route_needs_a_login_or_a_secret`
 - AC-2: UI 1, commands 2, value sourcing 1 and 2
