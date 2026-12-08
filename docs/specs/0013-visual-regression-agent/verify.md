@@ -18,7 +18,7 @@ Setup:
 - [x] Download the HTML and PDF reports. Both have a Visual Regression section. → AC-11
 
 ## Commands
-- [ ] `pytest -q backend/tests/test_visual_diff.py backend/tests/test_visual_regression.py backend/tests/test_visual_triage.py backend/tests/test_visual_scans.py` all pass. → AC-2 to AC-9, AC-12, AC-13
+- [x] `pytest -q backend/tests/test_visual_diff.py backend/tests/test_visual_regression.py backend/tests/test_visual_triage_and_scans.py` all pass. → AC-2 to AC-9, AC-12, AC-13
 - [x] `GET .../visual/gate` with both ids or neither returns 422. A batch with one blocked run returns BLOCKED. → AC-8
 - [x] `GET .../visual/reports/<rid>/images/current/..%2Fx.png` returns 404. → AC-13
-- [ ] `pytest -q` is green, and `pnpm --dir backend/playwrightt build` succeeds.
+- [x] `pytest -q` is green, and `pnpm --dir backend/playwrightt build` succeeds.
