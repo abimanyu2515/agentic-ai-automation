@@ -2,6 +2,7 @@
 // Self healing (spec 0011): heal badges, the suggestion count, and the drawer Healing section.
 import { API } from './api.js?v=39';
 import { escapeHTML } from './components.js?v=16';
+import { healConfidencePercent, healMethodLabel } from './heal-format.js?v=1';
 
 const STRATEGIES = ['role', 'label', 'placeholder', 'text', 'test_id', 'css', 'xpath'];
 const ELEMENT_TYPES = ['button', 'link', 'input', 'select', 'checkbox', 'radio', 'textarea', 'nav'];
@@ -24,7 +25,6 @@ const HEAL_STATUS_LABELS = {
   rejected: 'Rejected',
   reverted: 'Reverted'
 };
-const HEAL_METHOD_LABELS = { deterministic: 'Matching rules', llm: 'AI pick among page candidates' };
 const HEAL_DECISIONS = {
   accept: { label: 'Accept', busy: 'Accepting...', done: 'Accepted the suggestion for' },
   reject: { label: 'Reject', busy: 'Rejecting...', done: 'Rejected the suggestion for' },
@@ -114,7 +114,7 @@ function healSection(heal, { canEdit, headingId }) {
       </section>`;
   }
   const decisions = canEdit ? healDecisions(heal) : [];
-  const confidence = Math.round((Number(heal.confidence) || 0) * 100);
+  const confidence = healConfidencePercent(heal.confidence) ?? 0;
   const buttons = decisions.map((decision) => `
         <button type="button" class="btn ${decision === 'accept' ? 'btn-primary' : 'btn-secondary'} objrepo-small" data-heal-decision="${decision}">${HEAL_DECISIONS[decision].label}</button>`).join('');
   return `
@@ -125,7 +125,7 @@ function healSection(heal, { canEdit, headingId }) {
       </div>
       <dl class="objrepo-heal-facts">
         <div><dt>Confidence</dt><dd>${confidence}%</dd></div>
-        <div><dt>Method</dt><dd>${esc(HEAL_METHOD_LABELS[heal.method] || heal.method)}</dd></div>
+        <div><dt>Method</dt><dd>${esc(healMethodLabel(heal.method))}</dd></div>
         <div><dt>Found</dt><dd title="${esc(formatDate(heal.created_at))}">${esc(formatRelative(heal.created_at))}</dd></div>
       </dl>
       <p class="objrepo-heal-reason"><span class="objrepo-heal-label">Reason:</span> ${esc(heal.reason)}</p>

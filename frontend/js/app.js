@@ -1,7 +1,7 @@
 import { API, ensureFreshLogin, needsFreshLogin, probeStreamStatus } from './api.js?v=39';
 import { ChatPanel } from './chat.js?v=19';
 import { OpenRows, ROW_VIEWS } from './chat-context.js?v=1';
-import { ObjectRepositoryView } from './object-repository.js?v=20';
+import { ObjectRepositoryView } from './object-repository.js?v=21';
 import { TokenUtilizationView } from './token-utilization.js?v=14';
 import { Components, aiLabel, escapeHTML, showToast } from './components.js?v=16';
 import { initSidebarToggle } from './sidebar-toggle.js?v=1';
@@ -9,7 +9,7 @@ import { BugReportsView } from './bug-reports.js?v=12';
 import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=13';
 import { AgentActivityPanel } from './agent-activity.js?v=8';
 import { VisualScansPanel, renderVisualSection } from './visual.js?v=7';
-import { HealingRunsPanel, bindLiveHealingCard, healingProgressText, liveHealingCardHtml, savedHealingCardHtml } from './healing-runs.js?v=5';
+import { HealingRunsPanel, bindLiveHealingCard, healingProgressText, liveHealingCardHtml, savedHealingCardHtml } from './healing-runs.js?v=6';
 
 // Log analyser scores (0 to 1) shown as a percentage, or N/A when absent.
 function formatTriagePercent(value) {

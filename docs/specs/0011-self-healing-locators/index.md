@@ -1,6 +1,6 @@
 # 0011. Heal broken object repository locators after a run, repair the script from the RCA, and rerun
 
-**Date**: 2026-11-25 (amended 2026-11-26: RCA driven script repair, AC-18 to AC-21, two stage verify in AC-10; updated 2026-11-26 to record the built script heal store and the `/testcases` route path; amended 2026-11-30: self healing summary email, AC-22 to AC-24; amended 2026-11-30: healing of saved workspace and batch runs, AC-25 to AC-28; amended 2026-12-01: the summary email becomes a weekly digest, AC-22 to AC-24; amended 2026-12-08: fingerprint conflicts on accept and revert, AC-32)
+**Date**: 2026-11-25 (amended 2026-11-26: RCA driven script repair, AC-18 to AC-21, two stage verify in AC-10; updated 2026-11-26 to record the built script heal store and the `/testcases` route path; amended 2026-11-30: self healing summary email, AC-22 to AC-24; amended 2026-11-30: healing of saved workspace and batch runs, AC-25 to AC-28; amended 2026-12-01: the summary email becomes a weekly digest, AC-22 to AC-24; amended 2026-12-08: fingerprint conflicts on accept and revert, AC-32; amended 2026-12-08: heal backups live on the heal record (AC-7), and the saved healing card is the report (AC-11))
 **Status**: In Progress
 
 ## Summary
@@ -99,6 +99,8 @@ A script fix whose rerun fails is restored and kept as a suggestion. Any locator
   Inside that `mutate`:
   1. If `locators_version` differs from the heal's recorded value, the heal is saved as `suggested` instead.
   2. Otherwise the candidate's locators are ordered with `order_recon_locators` and placed first, the old locators follow as backups, and the list is capped at 5. Locators that drop off are the old ones with the highest `failure_count`.
+
+     **Amendment 2026-12-08: where the old locators live.** These backups on the element last only until the next harvest of that page. The rerun ingests its harvest (AC-11), and a harvest replaces the locators of an element recon owns (spec 0004, AC-2), so after a heal and its rerun the element normally holds only the locators the page offers now. This is intended. The backups are the locators that just failed in the browser, so they rarely help a later run. The lasting copy of the old locators is the heal's `old_locators` (and `old_fingerprint`). Revert (AC-12) restores from there, and the drawer's Healing section shows them. Nothing may read the element's backups to find the pre heal locators.
   3. Unchanged locators keep their counters, through `_replace_locators`.
   4. The element's `fingerprint` becomes the candidate's fingerprint, `health` becomes `needs_review`, and `locators_version` goes up by 1.
   5. `manually_edited` is unchanged, a `LocatorHeal` row with status `applied` is written, and one audit entry records the old and new locators.
@@ -135,6 +137,17 @@ A script fix whose rerun fails is restored and kept as a suggestion. Any locator
 
   `run_history` leaves out any result that another result's `heal_rerun_of` points at, so a healed attempt doesn't raise `flaky_score`. The report shows a latest result that passed with `heal_rerun_of` set as `Passed after heal`. This is a display label, not a stored status. A `Self healing` section lists each heal: element key, old main locator, new main locator, confidence, method, and the rerun outcome.
   - **Script repair addition**: the `Self healing` section also lists each script fix: test case, RCA category, root cause summary, rerun outcome, and a link to the old and new script diff. `Passed after heal` also covers a pass after a script fix. With two stages a test case can have up to 3 results. Every reader still takes the last one, and `run_history` leaves out every result that a `heal_rerun_of` points at (up to 2).
+  - **Amendment 2026-12-08: where the report is shown.** `ReportAgent` builds `passed_after_heal` and `self_healing` into `state.execution_report`, which is never saved or shown. The user facing report is the **Self healing card** of the saved healing run (see *Saved healing runs*), on the live run view and above the execution details of an ended run. That card must show:
+    - the headline `Passed after heal` when the `outcome` is `healed` (a change kept because its rerun passed) and, on an ended run, its `test_status` is `passed`
+    - for each locator heal: the key, the old main locator, the new main locator, the confidence as a percent, the method (`deterministic` or `llm`), and the rerun result (the existing `describeChange` text)
+    - for each script fix: the existing row, with its link to the Test Cases view, where the test case's `Script healing` section shows the RCA category, the root cause summary, and the diff
+
+    Display rules (settled by the 2026-12-08 cross check):
+    - **Headline**: its own line under the state pill, id `heal-card-headline`. The live card shows it when `outcome == "healed"` (the live stream has no `test_status`). The saved card shows it only when `outcome == "healed"` and `test_status == "passed"`. Any other outcome (`reverted`, `suggested`, `skipped`, `running`) or test status shows no headline, only the pill. A run kept by a script fix alone also gets the headline, with no locator rows.
+    - **Locator row**: `key  old → new · 87% · method · result`, with the key and both locators in `<code>`. Leave out `old → ` when `old_main_locator` is null. Confidence is `Math.round(confidence * 100)%`, the same as the drawer, and shows nothing when confidence is null or missing (never `0%`). The method uses the drawer's `HEAL_METHOD_LABELS`, and shows nothing when empty. The result is the existing `describeChange` text. Rows for `reverted`, `suggested`, and unverified `applied` heals show the same fields.
+    - **One renderer**: the live card (`showChanges`) and the saved card (`savedHealingCardHtml`) both draw rows through the shared `changesHtml`, so they can't differ. Saved runs from before this amendment already hold these fields.
+
+    The card reads only the `summarize_healing` fields `outcome`, `locator_heals[]`, and `script_heals[]`: from the stream's `healing` object on the live view, and from `HealingRunResponse` (which stores that same payload, plus `test_status`) on an ended run. No new route, field, or migration. `state.execution_report` keeps its two fields for the workflow, its tests, and tracing, and is not a user surface. The execution HTML report gains nothing.
 - **AC-12 (API)**: These routes exist:
   - `GET .../object-repository/heals?status=` lists the project's heals. Status is optional and defaults to all. Results are newest first, with no pagination (retention bounds them).
   - `POST .../heals/{heal_id}/accept` applies a `suggested` heal with the AC-7 apply steps (checked against the heal's recorded `locators_version`) and sets `accepted`, `decided_by`, and `decided_at`. It keeps `manually_edited` as it was and does not rerun anything.
@@ -366,6 +379,9 @@ all passed, or no target and no trigger → bug_reporting_agent (nothing process
 | Rerun | `heal_rerun_of` | the id of the latest failed result for that test case before the rerun |
 | Verify | rerun outcome | the latest result for each test case in that heal's `test_case_ids` |
 | Report | `Passed after heal` | latest result passed, and its `heal_rerun_of` is not null |
+| Healing card | `Passed after heal` headline | `summarize_healing` `outcome == "healed"`; on an ended run also `HealingRunResponse.test_status == "passed"` |
+| Healing card | locator row: old and new main locator, confidence, method, rerun result | `summarize_healing` `locator_heals[]`: `old_main_locator`, `new_main_locator`, `confidence`, `method`, `status` with `verified` |
+| Revert | old locators and fingerprint | the heal's `old_locators` and `old_fingerprint`, never the element's backups |
 | API accept | `decided_by` | the authenticated user from the route dependency |
 | UI | badges | `ElementResponse.latest_heal.status` |
 | UI | switch value | `self_healing_enabled` in the project response |
@@ -525,6 +541,13 @@ Ordered as Tracer Bullet: a thin end to end heal first (one deterministic heal f
 22. Amendment 2026-12-08, fingerprint conflicts (built): `_fingerprint_taken` shared by `_require_free_fingerprint` (accept and revert in `LocatorHealingService._decide`, skipped for reject through `check_fingerprint=False`) and `_save_plans` (an `applied` plan whose candidate fingerprint another element holds is saved as `suggested` with the conflict reason); `rank_candidates` excludes soft deleted holders. The AC-32 tests on both stores and the accept route 409 test are in `backend/tests/test_self_healing.py`, and the 409 with its way out is in `docs/api.md` and `docs/features/object-repository.md`.
 
     Satisfies **AC-32**, **AC-7**, **AC-12**, **AC-17**.
+23. Amendment 2026-12-08, backups and the report surface (built: the shared `frontend/js/heal-format.js`, `test_rerun_harvest_clears_backups_and_revert_restores_from_the_heal`, and `backend/e2e/healing-card.spec.ts`). Tracer order: the card first, then the tests that pin both rules.
+    1. In `frontend/js/healing-runs.js`, extend the card per the AC-11 display rules: the `heal-card-headline` element, and the locator row fields in `changesHtml`, all through `esc`. Reuse the drawer's percent rounding and `HEAL_METHOD_LABELS` (from `object-repository.js`, or move them to a shared helper). Bump `healing-runs.js?v=5` in `app.js` line 12 and in any other importer, and the `app.js` query in `index.html`.
+    2. Add to `backend/tests/test_self_healing.py`: after the tracer heal, ingest the rerun's harvest with `ingest_recon(..., mark_missing=False)` as `WorkflowService` does. The element then holds only the harvested locators, the heal's `old_locators` still hold the pre heal list, and a revert restores exactly that list and the old fingerprint. Then ingest the same harvest once more and assert what happens today (the candidate comes back as a new element, see Follow-up), so the known gap is pinned rather than hidden.
+    3. Extend the e2e for the saved healing card (seed one finished healing run) to check `#heal-card-headline` and one locator row by text, plus a `reverted` run that shows no headline.
+    4. Update `docs/features/object-repository.md` (backups last until the next harvest; revert uses the heal) and the healing card description in `docs/` where it is documented.
+
+    Satisfies **AC-7**, **AC-11**, **AC-12**, **AC-14**.
 
 ## Consequences
 
@@ -560,6 +583,8 @@ Ordered as Tracer Bullet: a thin end to end heal first (one deterministic heal f
 - One additive migration with nullable or defaulted columns, so rollback is a downgrade.
 - Healing starts only from the backend run of one test case (**Run with self healing** or chat). Workspace and batch runs never heal; the automatic path (AC-25 to AC-28) was reverted on 2026-12-01.
 - An applied heal leaves `needs_review` until the rerun's markers set `healthy`. The `Healed` badge comes from the heal row, so it stays visible.
+- After a heal and its rerun, the element usually has no backup locators (amendment 2026-12-08). A later run that finds the page changed again fails every locator and heals again, rather than falling back to an old locator. Revert still works, because it reads the heal record.
+- The report lives only on the saved healing run, which keeps the newest 200 ended runs per project. An older run's healing details are gone from the UI, though the heal records and the `executions` chain (`heal_rerun_of`, `heal_ids`) remain.
 
 ## Live status indicator (2026-12-02 amendment)
 
@@ -603,6 +628,7 @@ The live indicator alone was lost when the tester left the page, and its outcome
 - [ ] Decide whether to delete the unused `LocatorResolver` (still open from spec 0004).
 - [x] Script repair for data driven templates (`test_data_sets`): AC-29 to AC-31, 2026-12-03.
 - [ ] Script repair and locator heals on the batch and webhook paths (reverted 2026-12-01 with AC-25 to AC-28).
+- [ ] A revert followed by a harvest adds the healed candidate as a duplicate element. Revert sets the heal to `reverted`, so the AC-8 pending candidate skip in `ingest_recon` no longer covers its fingerprint. Found by the 2026-12-08 cross check; it predates that amendment. Decide whether a revert should keep the candidate fingerprint blocked on that page, or let the duplicate show as `needs_review`.
 - [ ] An option to rerun the whole suite after healing.
 - [ ] Tune `min_rca_confidence` from the accepted and rejected script heal history.
 - [ ] Hide or clean up script heals whose test case is soft deleted (both backends), so the list route stops showing heals no one can decide.

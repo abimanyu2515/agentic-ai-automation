@@ -807,7 +807,7 @@ A heal is one proposed or applied fix for an element's locators, written by self
 }
 ```
 
-* **Accept** applies a `suggested` heal: its locators go first, the old ones stay as backups (at most 5), the fingerprint moves to the candidate, `health` becomes `needs_review`, and `manually_edited` keeps its value. Nothing is rerun.
+* **Accept** applies a `suggested` heal: its locators go first, the old ones stay as backups (at most 5, until the next harvest of the page; **Revert** restores from the heal's `old_locators`, not from these backups), the fingerprint moves to the candidate, `health` becomes `needs_review`, and `manually_edited` keeps its value. Nothing is rerun.
 * **Reject** marks a `suggested` heal `rejected` and changes no locator.
 * **Revert** puts back the locators and fingerprint an `applied` or `accepted` heal replaced, and marks it `reverted`.
 * Accept, reject, and revert set `decided_by` and `decided_at`, and write one audit entry (entity `object_locator_heal`, action `heal_accepted`, `heal_rejected`, or `heal_reverted`, with the old and new main locator).

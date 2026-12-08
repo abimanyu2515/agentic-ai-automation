@@ -3779,6 +3779,8 @@ body.light-theme .a11y-scan-error {
 .heal-indicator-changes { margin: 10px 0 0; padding-left: 18px; font-size: 0.82rem; line-height: 1.6; }
 .heal-indicator-changes code { word-break: break-all; }
 .heal-indicator-muted { color: var(--text-muted); }
+.heal-indicator-headline { margin: 10px 0 0; font-size: 0.95rem; font-weight: 600; color: var(--color-success); }
+.heal-indicator-headline[hidden] { display: none; }
 .heal-indicator-links { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .heal-indicator-link { padding: 6px 12px; font-size: 0.8rem; text-decoration: none; }
 

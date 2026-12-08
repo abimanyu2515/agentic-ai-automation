@@ -80,3 +80,5 @@ backend/database/healing_digest_store.json
 backend/database/healing_run_store.json
 # Visual regression store (spec 0013)
 backend/database/visual_store.json
+# JSON project store: local app data, created at startup
+backend/database/project_store.json
