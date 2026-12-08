@@ -10,7 +10,7 @@ from uuid import UUID
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
-from backend.database.db import SessionLocal
+from backend.database.request_session import data_session
 from backend.database.db_models import AccessibilityReportDB
 from backend.models.accessibility import AccessibilityReport, AccessibilityReportStatus, AccessibilitySource
 from backend.repository.accessibility_repository import ActiveScanExists, AccessibilityReportRepository
@@ -42,15 +42,14 @@ def _columns(report: AccessibilityReport) -> dict:
 class PostgresAccessibilityReportRepository(AccessibilityReportRepository):
     @contextmanager
     def _session(self):
-        session = SessionLocal()
-        try:
-            yield session
-            session.commit()
-        except Exception:
-            session.rollback()
-            raise
-        finally:
-            session.close()
+        # The request's session inside a request, else a short one (spec 0022).
+        with data_session() as session:
+            try:
+                yield session
+                session.commit()
+            except Exception:
+                session.rollback()
+                raise
 
     def get(self, report_id: UUID) -> AccessibilityReport | None:
         with self._session() as session:

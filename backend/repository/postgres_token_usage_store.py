@@ -3,7 +3,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from backend.database.db import SessionLocal
+from backend.database.request_session import data_session
 from backend.database.db_models import TokenUsageDB
 from backend.models.token_usage import TokenUsageFilters, TokenUsageRecord
 from backend.repository.token_usage_store import TokenUsageStore
@@ -19,18 +19,16 @@ class PostgresTokenUsageStore(TokenUsageStore):
     def add_many(self, records: list[TokenUsageRecord]) -> None:
         if not records:
             return
-        session = SessionLocal()
-        try:
-            session.add_all(
-                TokenUsageDB(**{field: getattr(record, field) for field in _FIELDS})
-                for record in records
-            )
-            session.commit()
-        except SQLAlchemyError:
-            session.rollback()
-            raise
-        finally:
-            session.close()
+        with data_session() as session:
+            try:
+                session.add_all(
+                    TokenUsageDB(**{field: getattr(record, field) for field in _FIELDS})
+                    for record in records
+                )
+                session.commit()
+            except SQLAlchemyError:
+                session.rollback()
+                raise
 
     def query(self, filters: TokenUsageFilters) -> list[TokenUsageRecord]:
         statement = select(TokenUsageDB)
@@ -52,15 +50,13 @@ class PostgresTokenUsageStore(TokenUsageStore):
                 statement = statement.where(getattr(TokenUsageDB, field) == value)
         statement = statement.order_by(TokenUsageDB.created_at)
 
-        session = SessionLocal()
-        try:
-            rows = session.scalars(statement).all()
-            return [
-                TokenUsageRecord.model_validate({field: getattr(row, field) for field in _FIELDS})
-                for row in rows
-            ]
-        except SQLAlchemyError:
-            session.rollback()
-            raise
-        finally:
-            session.close()
+        with data_session() as session:
+            try:
+                rows = session.scalars(statement).all()
+                return [
+                    TokenUsageRecord.model_validate({field: getattr(row, field) for field in _FIELDS})
+                    for row in rows
+                ]
+            except SQLAlchemyError:
+                session.rollback()
+                raise

@@ -96,5 +96,32 @@ def test_failed_project_query_rolls_back_and_removes_session(monkeypatch):
         repo.list_projects()
 
     assert failed_session.rolled_back
-    assert scoped_session.remove_count == 1
+    # rollback removes the session, and the wrapper removes it again after the
+    # outermost call (a no op); either way the next call gets a fresh session.
+    assert scoped_session.remove_count >= 1
     assert repo.list_projects() == []
+
+
+def test_a_read_releases_the_threads_session(sqlite_repo):
+    # Regression: reads never removed the thread local scoped session, so each
+    # worker thread kept a connection idle in transaction. Concurrent page loads
+    # then used up the pool (QueuePool limit reached) and the app hung at startup.
+    repo, fresh_session = sqlite_repo
+    with fresh_session() as session:
+        session.add(ProjectDB(id=uuid4(), name="p", description="d"))
+        session.commit()
+
+    assert [p.name for p in repo.list_projects()] == ["p"]
+
+    assert not postgres_repository.db_session.registry.has()
+
+
+def test_an_explicit_transaction_keeps_its_session_until_it_ends(sqlite_repo):
+    repo, _ = sqlite_repo
+    repo.begin_transaction()
+    repo.list_projects()
+    assert postgres_repository.db_session.registry.has()  # still inside the transaction
+
+    repo.rollback()
+
+    assert not postgres_repository.db_session.registry.has()

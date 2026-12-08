@@ -36,6 +36,9 @@ This area provides the common persistence interface and its JSON and PostgreSQL 
 ## Gotchas
 
 * The PostgreSQL implementation uses a scoped session. Reusing it after an unhandled database error can poison all later operations.
+* Inside a request, `PostgresProjectRepository.session` is the request session (spec 0022); the scoped session is only the fallback outside a request, removed after the outermost call. Release through `_release()`, never `db_session.remove()` directly, so the request session is never dropped mid request.
+* `begin_transaction()` marks the session (`session.info["explicit_transaction"]`), not the shared repository object, so one thread's open transaction never stops another thread's commit.
+* SQL stores open sessions with `with data_session() as session:` and keep their own commit and rollback. Never `close()` the session it yields; inside a request a commit also commits what the route added earlier to the same session.
 * Canonical project URLs are normalized before persistence and are intended to be unique.
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching it, later runs treat it as curated and will flag rather than overwrite it._

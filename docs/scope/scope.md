@@ -33,6 +33,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 20 | AI accessibility testing agent | Quality checks | in-progress |
 | 21 | Golden dataset per project | Quality checks | planned |
 | 22 | Script containment | Quality checks | done |
+| 23 | One database session per request | Platform reliability | done |
 
 ## Existing product
 
@@ -104,6 +105,7 @@ When every stored locator for an element fails during a run, find the same eleme
   - [x] Heal API, permissions, audit, retention, and JSON and PostgreSQL parity, covering AC-12, AC-13, AC-16, AC-17
   - [x] Object Repository view badges, the drawer Healing section, the project Self healing switch, e2e, and docs, covering AC-14
   - [x] Amendment 2026-11-26, script repair from the RCA: script heal store and migration, `ScriptRepairService` with gates, two stage verify, routing, report rows, script heal API, test case view badges and diff, tests, e2e, and docs, covering AC-1, AC-10, AC-11 to AC-21
+  - [x] Amendment 2026-12-08, fingerprint conflicts: reject skips the fingerprint check, the automatic apply becomes a suggestion on conflict, AC-32 tests on both stores, and the 409 in the API and feature docs, covering AC-32, AC-7, AC-12, AC-17
 - [ ] Verify it: `/check verify self healing locators`
 - [ ] Test it: `/test self healing locators`
 
@@ -310,6 +312,17 @@ Require a login, the module's view permission and project access on every read r
   - [x] Artifacts, streams and the main UI: cookie loads, checks before streaming, refresh before opening, stream reconnect, Stakeholder and settings views, empty `PENDING_GET` (AC-3, AC-4, AC-9 to AC-12, AC-14)
 - [x] Verify it: `/check verify read route access checks` (spec 0020 accepted 2026-12-08)
 - [x] Test it: `/test read route access checks`
+
+### 23. One Database Session Per Request · done · from spec 0011 verify
+Give each API request one shared database session, so a request never needs two pooled connections at once and the pool can't jam under the browser's startup burst (found 2026-12-08 while verifying spec 0011: the e2e suite hung at startup with every connection held by a request waiting for its second).
+**Done when:** a request uses at most one connection through login, permission checks, the repository and every store, work outside a request uses short sessions, streams hold no connection, overload answers 503, a one connection pool test passes, and the two healing e2e specs pass three runs in a row.
+- [x] Design it (spec): [0022](../specs/0022-database-session-per-request/index.md)
+- Code: `backend/database/request_session.py` (tests in `backend/tests/test_request_session.py`), `backend/dependencies/auth_dependencies.py`, `backend/repository/postgres_project_repository.py`, the 16 `SessionLocal()` sites listed in the spec, `backend/services/llm_context.py`, `backend/main.py`, `backend/tests/`, `docs/api.md`
+- [x] Build it: `/develop one database session per request`
+  - [x] Request session path: the middleware and holder, `get_db`, the project repository, the 503 handler, streams and child work, and the one connection pool test (AC-1, AC-3 to AC-8, AC-10)
+  - [x] Every store on the request session: the 16 `SessionLocal()` sites (plus the healing run and script heal stores and the heal report email lookup), the extended pool test on both providers, the e2e proof, and the 503 in `docs/api.md` (AC-2, AC-4, AC-8, AC-9, AC-10)
+- [x] Verify it: `/check verify one database session per request`
+- [x] Test it: `/test one database session per request`
 
 ## Deferred
 

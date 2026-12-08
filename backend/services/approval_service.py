@@ -85,16 +85,17 @@ def reviewer_name(user) -> str:
 
 def reviewer_name_for_id(user_id: UUID | None) -> str:
     """The same name for callers that hold only the ID, such as a confirmed chat action."""
-    from backend.database.db import SessionLocal
+    from backend.database.request_session import data_session
     from backend.database.db_models import UserDB
 
     if user_id is None:
         return ""
-    db = SessionLocal()
-    try:
-        return reviewer_name(db.get(UserDB, UUID(str(user_id))))
-    finally:
-        db.close()
+    with data_session() as db:
+        try:
+            return reviewer_name(db.get(UserDB, UUID(str(user_id))))
+        except Exception:
+            db.rollback()
+            raise
 
 
 def approve(item, reviewer: str | None) -> None:

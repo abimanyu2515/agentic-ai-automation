@@ -73,6 +73,15 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _fingerprint_taken(page: ObjectPage, element: ObjectElement, fingerprint: str | None) -> bool:
+    """Another element on the page, soft deleted ones included like the
+    PostgreSQL unique index, holds this fingerprint. An empty one never
+    conflicts, so hand made elements never block each other (AC-32)."""
+    if not fingerprint:
+        return False
+    return any(other.id != element.id and other.fingerprint == fingerprint for other in page.elements)
+
+
 def _status(result: ExecutionResult) -> str:
     return getattr(result.status, "value", result.status)
 
@@ -321,14 +330,15 @@ def _replace_suggestion(element: ObjectElement, now: datetime) -> None:
 def default_audit(project_id: UUID, action: str, changes: dict) -> None:
     """One audit entry with no user, for automatic heal changes (AC-13)."""
     try:
-        from backend.database.db import SessionLocal
+        from backend.database.request_session import data_session
         from backend.services.audit_service import log_audit
 
-        session = SessionLocal()
-        try:
-            log_audit(session, None, project_id, action, "OBJECT_REPOSITORY", changes)
-        finally:
-            session.close()
+        with data_session() as session:
+            try:
+                log_audit(session, None, project_id, action, "OBJECT_REPOSITORY", changes)
+            except Exception:
+                session.rollback()
+                raise
     except Exception:
         logger.warning("Could not write the heal audit entry: project_id=%s action=%s", project_id, action)
 
@@ -623,6 +633,11 @@ class LocatorHealingService:
                 if status == "applied" and element.locators_version != plan.locators_version:
                     status = "suggested"
                     plan.reason += " The element changed before the heal was applied, so it is a suggestion."
+                if status == "applied" and _fingerprint_taken(found[0], element, plan.candidate_fingerprint):
+                    # Another element holds it, maybe from an earlier plan of
+                    # this save; the page fingerprint index would refuse (AC-32).
+                    status = "suggested"
+                    plan.reason += " Another element on this page already has this fingerprint, so it is a suggestion."
                 if status == "suggested" and not with_suggestions:
                     continue
                 old_locators = _locator_dicts(element)
@@ -878,9 +893,7 @@ class LocatorHealingService:
         """Accept and revert move a fingerprint onto the element. Another element
         on the page may hold it by now (a later harvest or heal), soft deleted
         ones included, like the unique index. Refuse so both stores agree."""
-        if not element.fingerprint:
-            return
-        if any(other.id != element.id and other.fingerprint == element.fingerprint for other in page.elements):
+        if _fingerprint_taken(page, element, element.fingerprint):
             raise ObjectRepositoryConflict("another element on this page already has this fingerprint, review again")
 
     def list_heals(self, project_id: UUID, status: str | None = None) -> list[tuple[ObjectPage, LocatorHeal]]:
@@ -898,7 +911,15 @@ class LocatorHealingService:
         heals.sort(key=lambda pair: pair[1].created_at, reverse=True)
         return heals
 
-    def _decide(self, project_id: UUID, heal_id: UUID, decide, action: str, audit: RouteAudit | None):
+    def _decide(
+        self,
+        project_id: UUID,
+        heal_id: UUID,
+        decide,
+        action: str,
+        audit: RouteAudit | None,
+        check_fingerprint: bool = True,
+    ):
         store = self._require_store(project_id)
         captured: dict = {}
 
@@ -906,7 +927,8 @@ class LocatorHealingService:
             page, element, heal = self._find_heal(unit.repository, project_id, heal_id)
             captured["before"] = _main_locator(_locator_dicts(element))
             decide(element, heal, _now())
-            self._require_free_fingerprint(page, element)
+            if check_fingerprint:
+                self._require_free_fingerprint(page, element)
             trim_heals(element)
             return page, element, heal
 
@@ -950,7 +972,8 @@ class LocatorHealingService:
             heal.status = "rejected"
             heal.decided_by, heal.decided_at = decided_by, now
 
-        return self._decide(project_id, heal_id, decide, "heal_rejected", audit)
+        # Reject changes no fingerprint, so it is never refused for one (AC-32).
+        return self._decide(project_id, heal_id, decide, "heal_rejected", audit, check_fingerprint=False)
 
     def revert_heal(self, project_id: UUID, heal_id: UUID, decided_by: UUID | None, audit: RouteAudit | None = None):
         """Put back the locators and fingerprint an applied or accepted heal replaced."""
