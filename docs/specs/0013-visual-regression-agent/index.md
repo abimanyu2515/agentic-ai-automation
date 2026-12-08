@@ -1,7 +1,7 @@
 # 0013. Visual Regression Agent: screenshot baselines, pixel diffs, AI triage, review, and a release gate
 
 **Date**: 2026-11-30
-**Status**: In Progress
+**Status**: Accepted
 
 ## Summary
 

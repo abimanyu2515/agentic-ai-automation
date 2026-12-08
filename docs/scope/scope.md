@@ -23,7 +23,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 10 | Failure analysis for UI and batch runs | Project knowledge | planned |
 | 11 | Self healing locators | Locator reliability | in-progress |
 | 12 | Batch run identity | Quality checks | in-progress |
-| 13 | Visual Regression Agent | Quality checks | in-progress |
+| 13 | Visual Regression Agent | Quality checks | done |
 | 14 | Approval Enforcement | Quality checks | done |
 | 15 | LLM Guardrails | Quality checks | done |
 | 16 | AI Transparency | Quality checks | done |
@@ -221,13 +221,13 @@ Give every run its own batch id instead of reusing `test_cycle_id`, so the acces
 - [ ] Verify it: `/check verify batch run identity`
 - [ ] Test it: `/test batch run identity`
 
-### 13. Visual Regression Agent · in-progress · from spec 0021
+### 13. Visual Regression Agent · done · from spec 0021
 Screenshot the pages each test visits, compare them with approved baselines, let a person approve or reject changes, and give each run a visual release gate. A vision LLM triages changes for the reviewer.
 **Done when:** runs on both runners capture visited pages for projects that turn it on, first captures become baselines, changes show a diff and an AI verdict, approve and reject update the baseline and the live gate, standalone checks and baseline revert work, and HTML, PDF, and JUnit reports carry the section.
 - [x] Design it (spec): [0013](../specs/0013-visual-regression-agent/index.md)
 - Code: `backend/agents/visual_regression_agent.py`, `backend/services/visual_*.py`, `backend/repository/*visual_repository.py`, `backend/playwrightt/lib/visual-*.ts`, `backend/main.py`, `frontend/js/visual.js`
 - [x] Build it: slices 1 to 5 (capture, diff, review, gate, triage, standalone checks, reports, PostgreSQL)
-- [ ] Verify it: `/check verify visual regression agent`
+- [x] Verify it: `/check verify visual regression agent`
 - [x] Test it: `/test visual regression agent`
 
 ### 22. Script containment · done
