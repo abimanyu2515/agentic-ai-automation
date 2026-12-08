@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 import logging
+import threading
 from functools import wraps
 from sqlalchemy.orm import scoped_session
 from sqlalchemy import select, func, update, delete
@@ -18,6 +19,7 @@ from backend.models.test_cycle import TestCycle
 from backend.repository.project_repository import ProjectRepository
 from backend.repository.project_repository import ProjectURLConflictError
 from backend.database.db import SessionLocal
+from backend.database.request_session import current_session
 from backend.database.db_models import (
     ProjectDB, RequirementDB, ScenarioDB, TestCaseDB, 
     ExecutionDB, ReportDB, DocumentDB, KnowledgeEntryDB, ScenarioNoteDB, TestCaseNoteDB,
@@ -33,10 +35,22 @@ from backend.models.knowledge import (
 logger = logging.getLogger("backend.repository.postgres_project_repository")
 
 
+_call_depth = threading.local()
+
+
 def _rollback_on_database_errors(repository_class):
+    """Wrap every public method: roll back on a database error, and, outside a
+    request, release the thread's scoped session when the outermost call
+    returns. Without the release a read leaves its connection idle in
+    transaction on that worker thread, and concurrent page loads use up the
+    pool (QueuePool limit reached). Inside a request the repository uses the
+    request session (spec 0022), which only the request closes."""
+
     def wrap_method(method):
         @wraps(method)
         def wrapped(self, *args, **kwargs):
+            depth = getattr(_call_depth, "value", 0)
+            _call_depth.value = depth + 1
             try:
                 return method(self, *args, **kwargs)
             except SQLAlchemyError:
@@ -45,6 +59,10 @@ def _rollback_on_database_errors(repository_class):
                 except Exception:
                     logger.exception("Failed to recover PostgreSQL repository session")
                 raise
+            finally:
+                _call_depth.value = depth
+                if depth == 0 and not self._in_explicit_transaction():
+                    self._release()
 
         return wrapped
 
@@ -97,8 +115,13 @@ def _document_from_db(d) -> Document:
     )
 
 
-# Set up scoped session
+# The fallback session outside a request: one per thread, released after the
+# outermost call (spec 0022, AC-3).
 db_session = scoped_session(SessionLocal)
+
+# session.info key: set while begin_transaction() is open on that session. It
+# lives on the session, not the shared repository object every thread reads.
+EXPLICIT_TRANSACTION = "explicit_transaction"
 
 
 def _min_confidence(row) -> float:
@@ -143,44 +166,59 @@ def _visual_fields(row) -> dict:
 
 @_rollback_on_database_errors
 class PostgresProjectRepository(ProjectRepository):
-    def __init__(self):
-        super().__init__()
-        self._in_explicit_transaction = False
-
     @property
     def session(self):
-        return db_session()
+        """The request session inside a request (spec 0022), else this
+        thread's fallback scoped session."""
+        session = current_session()
+        return session if session is not None else db_session()
+
+    def _in_explicit_transaction(self) -> bool:
+        session = current_session()
+        if session is None:
+            registry = getattr(db_session, "registry", None)
+            if registry is not None and not registry.has():
+                return False  # never open a fallback session just to ask
+            session = db_session()
+        return bool(getattr(session, "info", {}).get(EXPLICIT_TRANSACTION))
+
+    @staticmethod
+    def _release() -> None:
+        """Drop the thread's fallback session. The request session is never
+        removed here: only the request closes it."""
+        if current_session() is None:
+            db_session.remove()
 
     def begin_transaction(self) -> None:
         session = self.session
-        self._in_explicit_transaction = True
+        session.info[EXPLICIT_TRANSACTION] = True
         if not session.in_transaction():
             session.begin()
 
     def commit(self) -> None:
         session = self.session
-        self._in_explicit_transaction = False
+        getattr(session, "info", {}).pop(EXPLICIT_TRANSACTION, None)
         if session.in_transaction():
             session.commit()
-        db_session.remove()
+        self._release()
 
     def rollback(self) -> None:
         session = self.session
-        self._in_explicit_transaction = False
+        getattr(session, "info", {}).pop(EXPLICIT_TRANSACTION, None)
         if session.in_transaction():
             session.rollback()
-        db_session.remove()
+        self._release()
 
     def _flush_or_commit(self) -> None:
         session = self.session
-        if not getattr(self, "_in_explicit_transaction", False):
+        if not self._in_explicit_transaction():
             try:
                 session.commit()
             except Exception as e:
                 session.rollback()
                 raise e
             finally:
-                db_session.remove()
+                self._release()
         else:
             session.flush()
 
@@ -368,8 +406,8 @@ class PostgresProjectRepository(ProjectRepository):
             logger.warning("Could not read the conflicting project after a URL conflict")
             return None
         finally:
-            if not getattr(self, "_in_explicit_transaction", False):
-                db_session.remove()
+            if not self._in_explicit_transaction():
+                self._release()
 
     def delete_project(self, project_id: UUID, deleted_by: UUID | None = None) -> bool:
         session = self.session

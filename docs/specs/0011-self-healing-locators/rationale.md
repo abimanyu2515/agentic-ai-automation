@@ -113,6 +113,20 @@ Decisions, each against a runner up:
 - **Any RCA confidence**: the gates and the rerun prove a fix, so a low confidence automation issue costs at most some LLM calls and reruns. The category still decides, so a `Product Bug` never changes a script.
 - **The second attempt continues from the first fix**: a script with two faults fails at the second one after the first is fixed. Starting again from the original would need both fixes at once.
 
+## Amendment (2026-12-08): fingerprint conflicts on accept and revert
+
+**Context**: a fingerprint (the identity reconnaissance uses to match an element across scans) is unique per page, and PostgreSQL enforces that with a partial unique index that also counts soft deleted elements. Ranking already skips a candidate another element holds, but a suggestion can wait for review while the page changes. The usual cause is two suggestions for the same candidate on different elements: ranking ignores other elements' pending candidates, so both can exist, and the first accept takes the fingerprint. (A scan rarely causes it, because `ingest_recon` skips pending candidate fingerprints, AC-8.) The automatic apply has the same exposure when two elements in one run pick the same candidate. Without a check, accept on PostgreSQL would fail with an `IntegrityError` (a 500), while the JSON store would save two elements with one fingerprint, and the next scan could match the wrong one. A live case on `login.login` showed hand made elements, which have no fingerprint, must not be caught by the rule.
+
+Decisions, each against a runner up:
+- **Refuse with 409, leave the heal pending (chosen)**: the tester sees a clear message and keeps every choice (reject, or tidy the page and try again). Both stores answer the same. The cost is that the tester has to act on a rare case by hand.
+- **Count soft deleted holders (chosen) rather than free their fingerprint**: freeing it would mean changing a deleted element, which loses the record of what it matched and lets a later restore collide. Matching the index exactly keeps the JSON store from accepting what PostgreSQL rejects. The runner up, clearing the deleted holder's fingerprint during accept, also needed a migration to relax the index.
+- **Merge into the holder**: the right long term answer when the holder is the same element, but it moves heals, health, and script keys between elements. It stays a follow up.
+- **Check after the change, in the same `mutate`**: one place covers accept and revert, and a failed check throws before anything is saved, so no half done heal is left.
+- **Reject skips the check**: reject changes no fingerprint, so checking it could only fail on an old duplicate the JSON store saved before this rule, and would leave the tester stuck. The runner up, checking every action alike, was simpler but blocks the one safe exit.
+- **Automatic apply becomes a suggestion on conflict (chosen)**: the same handling as a version mismatch, decided in the loop that saves plans, so both stores agree. The runner up, catching the PostgreSQL integrity error, does not help the JSON store and loses the other plans of the save.
+- **A refused revert keeps the 409 (chosen)**: the way out is a manual locator edit in the drawer. The runner up, restoring the locators with an empty fingerprint, would make the next scan add the element again as a duplicate.
+- *Found by a cross check on 2026-12-08*: the first draft of this amendment missed the automatic apply path and said reject was never checked.
+
 ## Migration notes
 
 The migration is additive and needs no data change:

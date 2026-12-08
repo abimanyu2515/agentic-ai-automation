@@ -52,9 +52,12 @@ _Routes under `/api/v1/projects/{project_id}/object-repository`. Make a suggesti
 - [ ] Accept the same heal again. Expect `409 heal is accepted`. Revert a suggestion. Expect `409 heal is suggested`. (AC-12)
 - [ ] Make a new suggestion, edit the element in the drawer, then accept. Expect `409 element changed, review again`, and the heal is still `suggested`. (AC-12, version to check)
 - [ ] Revert the accepted heal. The old locators and fingerprint come back, `locators_version` goes up by 1, and the heal is `reverted`. (AC-12)
+- [x] Make two suggestions for the same candidate on two elements of one page. Accept the first, then accept the second. Expect `409 another element on this page already has this fingerprint, review again`, and the second heal is still `suggested`. Reject it. Expect 200. (AC-32)
+- [x] Delete the element that now holds the fingerprint, then accept the second suggestion again. Expect the same 409, because a soft deleted element still holds its fingerprint. (AC-32)
+- [x] Create two elements by hand on one page (no fingerprint). Get a suggestion for one, accept it, then revert it. Both succeed, and after the revert both elements have no fingerprint. (AC-32)
 - [ ] POST a heal id under another project's path. Expect 404. Delete the element, then accept its suggestion. Expect 404, and the heal is no longer in `GET /heals`. (AC-12, security model)
 - [ ] Check the audit log. Each accept, reject, and revert adds one `OBJECT_REPOSITORY` row whose changes say `entity: object_locator_heal`, `heal_accepted`, `heal_rejected`, or `heal_reverted`, with the key and the old and new main locator. Automatic applies have no user. (AC-13)
-- [ ] (*) Repeat the accept, reject, and revert steps on PostgreSQL. Expect the same results. (AC-17)
+- [x] (*) Repeat the accept, reject, and revert steps on PostgreSQL. Expect the same results. (AC-17)
 - [ ] `python -m pytest -q backend/tests/test_self_healing.py` reports 25 passed, including `test_accept_reject_revert_on_the_sql_store`. (AC-12, AC-16, AC-17)
 
 ## Object Repository UI and the Self healing switch (added by /develop, 2026-11-25, milestone 4)

@@ -79,17 +79,15 @@ def _utc_now() -> datetime:
 
 
 def _default_audit(project_id: UUID, user_id: UUID | None, changes: dict) -> None:
-    from backend.database.db import SessionLocal
+    from backend.database.request_session import data_session
     from backend.services.audit_service import log_audit
 
-    db = SessionLocal()
-    try:
-        log_audit(db, user_id, project_id, "SCAN", "VISUAL", changes)
-    except Exception:
-        db.rollback()
-        raise
-    finally:
-        db.close()
+    with data_session() as db:
+        try:
+            log_audit(db, user_id, project_id, "SCAN", "VISUAL", changes)
+        except Exception:
+            db.rollback()
+            raise
 
 
 class VisualScanService:

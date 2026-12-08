@@ -1,6 +1,6 @@
 # 0011. Heal broken object repository locators after a run, repair the script from the RCA, and rerun
 
-**Date**: 2026-11-25 (amended 2026-11-26: RCA driven script repair, AC-18 to AC-21, two stage verify in AC-10; updated 2026-11-26 to record the built script heal store and the `/testcases` route path; amended 2026-11-30: self healing summary email, AC-22 to AC-24; amended 2026-11-30: healing of saved workspace and batch runs, AC-25 to AC-28; amended 2026-12-01: the summary email becomes a weekly digest, AC-22 to AC-24)
+**Date**: 2026-11-25 (amended 2026-11-26: RCA driven script repair, AC-18 to AC-21, two stage verify in AC-10; updated 2026-11-26 to record the built script heal store and the `/testcases` route path; amended 2026-11-30: self healing summary email, AC-22 to AC-24; amended 2026-11-30: healing of saved workspace and batch runs, AC-25 to AC-28; amended 2026-12-01: the summary email becomes a weekly digest, AC-22 to AC-24; amended 2026-12-08: fingerprint conflicts on accept and revert, AC-32)
 **Status**: In Progress
 
 ## Summary
@@ -22,6 +22,8 @@ A script fix whose rerun fails is restored and kept as a suggestion. Any locator
 **Amendment (2026-11-30), reverted 2026-12-01: saved workspace and batch runs heal too.** This amendment made failed Execution Workspace and batch runs heal automatically after triage (AC-25 to AC-28), and removed the **Run with self healing** button. It was reverted: healing starts only manually, from **Run with self healing** on the Test Cases page or a chat run, so a tester chooses when a run may change locators and scripts. Workspace and batch runs never heal. AC-25 to AC-28 are withdrawn.
 
 **Amendment (2026-12-03): data driven scripts and a second attempt.** Script repair now edits the failing script in place, including data driven scripts, and tries a second time when the first fix fails its rerun (AC-29 to AC-31). It also runs for an automation issue at any confidence, and for a broken locator that stage 1 could not heal. Where AC-10 and AC-18 to AC-21 differ from AC-29 to AC-31, the later ones apply.
+
+**Amendment (2026-12-08): fingerprint conflicts on accept and revert.** A suggestion can wait days for review. Meanwhile another element on the page may get the same fingerprint (the identity reconnaissance uses to match an element across scans). The usual cause is two suggestions for the same candidate on two different elements: the first accept wins, and the second would duplicate the fingerprint. Accept and revert now refuse with 409 when another element on the page, soft deleted ones included, already holds the fingerprint the action would set (AC-32). The heal stays as it was. An automatic apply in that position is saved as a suggestion instead. Reject runs no such check. Elements with no fingerprint, such as hand made ones, never block each other. This matches the page fingerprint unique index on PostgreSQL, so both stores give the same answer.
 
 ## Requirements
 
@@ -76,7 +78,7 @@ A script fix whose rerun fails is restored and kept as a suggestion. Any locator
     - up to 0.25 for the `difflib.SequenceMatcher` ratio of the name or label
     - placeholder equal: 0.10
     - minus 0.30 when `element_type` differs
-  - A candidate whose fingerprint belongs to another active element on the same page is excluded.
+  - A candidate whose fingerprint belongs to another element on the same page is excluded. Soft deleted elements count too, because they keep their fingerprint and the page fingerprint index counts them (AC-32).
   - On equal scores, the candidate with a test id or role match ranks first, then the first in harvest order.
 - **AC-5 (decision)**: Let `top` be the best score and `margin` its lead over the second best (`margin = top` when there is one candidate). The rules are:
   - **Apply**: `top >= auto_apply_threshold` (0.85) and `margin >= min_margin` (0.15) produce `applied`, method `deterministic`.
@@ -143,6 +145,7 @@ A script fix whose rerun fails is restored and kept as a suggestion. Any locator
   - An unknown heal, one in another project, or one whose element is soft deleted: 404.
   - A heal in the wrong status: 409 `heal is <status>`.
   - A `locators_version` mismatch: 409 `element changed, review again`.
+  - Another element on the page holds the fingerprint accept or revert would set: 409 `another element on this page already has this fingerprint, review again` (AC-32).
 
   `HealResponse` holds `id`, `element_id`, `key`, `status`, `method`, `confidence`, `old_locators`, `new_locators`, `reason`, `evidence_source`, `execution_id`, `test_case_id`, `created_at`, `decided_by`, and `decided_at`. `ElementResponse.latest_heal` is the element's heal with the latest `created_at`, or null.
   - **Script heal routes**: these live under the existing test case prefix `/api/v1/projects/{project_id}/testcases` (no hyphen, the same prefix every other test case route uses):
@@ -218,6 +221,16 @@ A script fix whose rerun fails is restored and kept as a suggestion. Any locator
   - Applying a later fix rejects the earlier suggestion. Reports and the status indicator show only the latest fix of each test case (`WorkflowState.latest_script_heals`).
   - A locator heal that waits for stage 2 is decided after the last attempt. A test case runs at most four times.
   - A data driven fix is kept only when every scripted dataset passes in the rerun.
+
+- **AC-32 (fingerprint conflict on accept and revert, amendment 2026-12-08)**: accept sets the element's fingerprint to the heal's `candidate_fingerprint`, and revert sets it back to `old_fingerprint`. Inside the same `mutate`, after the change, `LocatorHealingService._require_free_fingerprint` checks the page:
+  - When the fingerprint the element now has is not empty and any other element on the page has the same one, active or soft deleted, the action raises `ObjectRepositoryConflict`. The route answers 409 `another element on this page already has this fingerprint, review again`. Nothing is saved: the heal keeps its status (`suggested` for accept, `applied` or `accepted` for revert) and the element keeps its locators, fingerprint, and `locators_version`. No audit entry is written.
+  - Soft deleted elements count because they keep their fingerprint and the PostgreSQL partial unique index `uq_object_elements_page_fingerprint` (page, fingerprint, where fingerprint is not null) counts them. Without this check the JSON store would accept what PostgreSQL rejects with an `IntegrityError`.
+  - An empty fingerprint never conflicts. Two hand made elements (created in the drawer, so no fingerprint) never block each other. Accepting a heal on one gives it the candidate fingerprint, and reverting puts its empty fingerprint back.
+  - Reject changes no fingerprint, so `_decide` skips the check for reject. Reject always works, even when another element holds the candidate fingerprint, or the element already shares a fingerprint with another one.
+  - **Automatic apply (AC-7)**: in `_save_plans`, inside the same `mutate`, a plan with status `applied` whose `candidate_fingerprint` another element on the page holds (active or soft deleted, including an element an earlier plan of the same save just moved it to) is saved as `suggested`, and its reason gets ` Another element on this page already has this fingerprint, so it is a suggestion.` This is the same handling as a version mismatch. The rerun then treats it as an unhealed key. Without it, PostgreSQL raises an integrity error that the suggestion race retry cannot catch, and the JSON store saves a duplicate fingerprint.
+  - **Way out of a refused accept**: reject the suggestion. A later run may suggest again once the page has changed. Deleting the holding element does not help, because a deleted element keeps its fingerprint until a merge exists (see Follow-up).
+  - **Way out of a refused revert**: a revert has no reject, so the tester edits the element's locators by hand in the drawer (`PATCH /elements/{id}`), which leaves the fingerprint alone. The heal stays `applied` or `accepted`.
+  - It behaves the same on the JSON store and on PostgreSQL (AC-17).
 
 - **AC-22 (summary trigger)**: `SelfHealingAgent` queues the summary once per run (`HealingReportService.queue`), on the first visit that ends with `heal_rerun_test_case_ids` empty, when healing is on and `heal_results` or `script_heal_results` is not empty. A run that healed nothing queues nothing. The outcome (`queued for the weekly summary (<n> recipient(s))`) is stored in `state.heal_report_status` and logged as `Self Healing Agent: summary report <outcome>`. Queued summaries live in `backend/database/healing_digest_store.json` (`backend/repository/healing_digest_repository.py`, JSON for every provider).
 - **AC-22a (weekly send)**: `healing_digest_worker`, started with the app, calls `HealingReportService.send_weekly_digest` every `check_interval_seconds` (300). When the latest scheduled slot (`notifications.heal_report_schedule`: `day` friday, `time` 18:00, `timezone` empty for server local time or an IANA name) is later than the stored `last_sent_slot`, each recipient gets one email holding every run queued for them at or before that slot, oldest first. Delivered recipients are removed from each queued run, and a run is dropped once no recipient is left. A failed recipient keeps their runs for next week. A slot missed while the server was down is sent on the first check after it is back. The first check on a new store only records the current slot and sends nothing. Runs queued after the slot wait for the next week.
@@ -430,6 +443,8 @@ all passed, or no target and no trigger → bug_reporting_agent (nothing process
 - The first fix fails its rerun and the second passes; when both fail, the original script is back. Verifies **AC-31**.
 - A tester changes the script between compute and apply: it becomes a suggestion, and accept returns 409 `script changed, review again`. Verifies **AC-21**, **AC-12**.
 - `ScriptRepairService` throws: the graph still reaches the report. Verifies **AC-15**.
+- Fingerprint conflicts, on the JSON store and on PostgreSQL: a soft deleted element holding the candidate fingerprint blocks accept, and afterwards the heal is `suggested` with `old_fingerprint` unchanged and the element keeps its fingerprint and `locators_version`; a revert whose old fingerprint is now held elsewhere answers 409 and the heal stays `accepted`; two hand made elements with no fingerprint accept and revert without blocking each other; reject works while the candidate fingerprint is taken, and on an element that already shares its fingerprint; the accept route answers 409 with the conflict message. Verifies **AC-32**, **AC-12**, **AC-17**.
+- Two elements in one run pick the same candidate with an apply level score: the first is `applied`, the second is saved `suggested` with the conflict reason, and nothing raises on either store. Verifies **AC-32**, **AC-7**, **AC-17**.
 
 ## Build plan
 
@@ -507,6 +522,9 @@ Ordered as Tracer Bullet: a thin end to end heal first (one deterministic heal f
 19. Add script heals to the report's `Self healing` section, extend `run_history` to leave out up to 2 superseded attempts, and log script heals in `WorkflowService`. Satisfies **AC-11**.
 20. Add the script heal API routes, DTOs, `TestCaseResponse.latest_script_heal`, audit entries, and permissions, then the test case view badges and the `Script healing` drawer section with the diff. Satisfies **AC-12** to **AC-14**.
 21. Add the script repair scenarios to `backend/tests/test_self_healing.py` and an e2e accept test. Update `docs/workflow.md`, `docs/agents.md`, `docs/api.md`, and `backend/services/AGENTS.md` with the gotcha: scripts change only through `ScriptRepairService`, never on a Product Bug RCA. Satisfies **AC-1** to **AC-21**.
+22. Amendment 2026-12-08, fingerprint conflicts (built): `_fingerprint_taken` shared by `_require_free_fingerprint` (accept and revert in `LocatorHealingService._decide`, skipped for reject through `check_fingerprint=False`) and `_save_plans` (an `applied` plan whose candidate fingerprint another element holds is saved as `suggested` with the conflict reason); `rank_candidates` excludes soft deleted holders. The AC-32 tests on both stores and the accept route 409 test are in `backend/tests/test_self_healing.py`, and the 409 with its way out is in `docs/api.md` and `docs/features/object-repository.md`.
+
+    Satisfies **AC-32**, **AC-7**, **AC-12**, **AC-17**.
 
 ## Consequences
 
@@ -516,6 +534,7 @@ Ordered as Tracer Bullet: a thin end to end heal first (one deterministic heal f
 - Failure evidence is kept even though the rerun reuses the run directory.
 
 **Negative / tradeoffs**:
+- A soft deleted element keeps blocking its fingerprint (AC-32). A suggestion whose candidate a deleted element holds can never be accepted, only rejected, until a merge exists. This is rare, because ranking already skips such candidates; it happens only when the holder got the fingerprint after the suggestion was saved.
 - A healed test case runs twice. The rerun has retries off, but a failing case can still take up to twice as long plus the first run's retries.
 - A rerun that passes for an unrelated reason (a flaky test) leaves a wrong heal applied until a tester reverts it or a later run fails it. The rerun is strong evidence, not proof.
 - Every consumer must use the latest result per test case. Any code still reading `execution_results[0]` will be wrong.
@@ -578,6 +597,7 @@ The live indicator alone was lost when the tester left the page, and its outcome
 - [ ] Merge a healed element with a duplicate element that already holds the candidate's fingerprint, instead of excluding that candidate.
 - [ ] Tune the score weights and thresholds from the accepted and rejected heal history.
 - [ ] Consider a time cap on heal and rerun per execution.
+- [ ] Show the AC-32 conflict in the drawer with a hint naming the element that holds the fingerprint, so the tester knows what to delete or edit (today it shows the plain 409 message).
 - [ ] Healing during the run inside `orx()`, if post run healing proves too slow.
 - [ ] Selenium scripts.
 - [ ] Decide whether to delete the unused `LocatorResolver` (still open from spec 0004).

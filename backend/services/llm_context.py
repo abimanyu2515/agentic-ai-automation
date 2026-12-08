@@ -21,6 +21,8 @@ from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 from uuid import uuid4
 
+from backend.database.request_session import detach_request_session
+
 _llm_call_context: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar(
     "llm_call_context", default={}
 )
@@ -99,8 +101,10 @@ class LLMContextMiddleware:
 
 def run_in_context(func: Callable) -> Callable:
     """Wrap func so it runs inside a copy of the caller's context. Use it for
-    callables handed to ThreadPoolExecutor.map/submit."""
+    callables handed to ThreadPoolExecutor.map/submit. The request's database
+    session is left behind (spec 0022, AC-7): the work gets short sessions."""
     ctx = contextvars.copy_context()
+    func = detach_request_session(func)
 
     @functools.wraps(func)
     def wrapper(*args, **kwargs):

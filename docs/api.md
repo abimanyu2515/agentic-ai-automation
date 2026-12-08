@@ -4,6 +4,10 @@ Base URL: `/api/v1`
 
 Authentication: JWT Bearer token in the `Authorization` header, or the login cookie (see [Auth](#auth)). When both are sent, only the Bearer token counts.
 
+## Server busy (spec 0022)
+
+Each request uses one database connection at most. When none frees up within `repository.pool_timeout` (30 seconds by default), any route answers `503` with the header `Retry-After: 5` and the body `{"detail": "The server is busy, try again shortly"}`, and the server logs one warning, `Database pool exhausted: <pool status>`. Wait and retry. A stream that already started cannot answer `503`; it only logs the same warning. A streaming route (the execution and batch streams, the chat replies) finishes its checks and frees its connection before it starts streaming, so an open stream holds none.
+
 ## Access control on data changing routes
 
 Spec 0009. Every `POST`, `PUT`, `PATCH`, and `DELETE` route checks its caller. The only open ones are `POST /auth/login` and `POST /auth/refresh`. A pytest route audit (`backend/tests/test_route_audit.py`) fails when a new data changing route has no login or secret check.
@@ -807,7 +811,7 @@ A heal is one proposed or applied fix for an element's locators, written by self
 * **Reject** marks a `suggested` heal `rejected` and changes no locator.
 * **Revert** puts back the locators and fingerprint an `applied` or `accepted` heal replaced, and marks it `reverted`.
 * Accept, reject, and revert set `decided_by` and `decided_at`, and write one audit entry (entity `object_locator_heal`, action `heal_accepted`, `heal_rejected`, or `heal_reverted`, with the old and new main locator).
-* `404`: an unknown heal, a heal from another project, or one whose element or page is deleted. `409 heal is <status>`: the heal is in the wrong status. `409 element changed, review again`: a tester edited the element (or another heal changed it) since the heal was computed or applied, so review it again.
+* `404`: an unknown heal, a heal from another project, or one whose element or page is deleted. `409 heal is <status>`: the heal is in the wrong status. `409 element changed, review again`: a tester edited the element (or another heal changed it) since the heal was computed or applied, so review it again. `409 another element on this page already has this fingerprint, review again`: accept or revert would give the element a fingerprint another element on the page already holds, soft deleted elements included (spec 0011, AC-32). Nothing is saved and the heal keeps its status. Reject is never refused for this; for a refused revert, edit the element's locators by hand with `PATCH /elements/{id}`.
 * Each element keeps its pending suggestion, its latest applied or accepted heal, and its last 10 other decided heals.
 
 ### Healing runs (spec 0011 amendment)

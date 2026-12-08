@@ -198,6 +198,13 @@ from backend.services.project_membership import assign_user, release_deleted_pro
 from backend.services.role_permissions import replace_role_permissions
 from backend.services.agent_activity import AgentActivityMiddleware, agent_activity_store, record_activity
 from backend.services.llm_context import LLMContextMiddleware
+from backend.database.request_session import (
+    RequestSessionMiddleware,
+    data_session,
+    end_request_session,
+    log_pool_exhausted,
+)
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from backend.services.token_usage_service import get_token_usage_service
 from backend.models.token_usage import TokenUsageFilters
 from backend.schemas.token_usage_dto import ModelPriceRow, TokenUsageCallsPage, TokenUsageSettings
@@ -276,6 +283,10 @@ app = FastAPI(
 )
 
 
+# Spec 0022: one database session per request. Added first, so it is the
+# innermost middleware: its send sees the route's own final message, and the
+# session ends before BackgroundTasks run.
+app.add_middleware(RequestSessionMiddleware)
 # Attributes LLM token usage to the route and project of each API request.
 app.add_middleware(LLMContextMiddleware)
 # Records agent steps for requests that send X-Activity-Id (live activity panel).
@@ -320,6 +331,17 @@ async def disable_frontend_asset_caching(request: Request, call_next):
     if request.url.path in {"/", "/index.html"} or request.url.path.startswith("/js/"):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@app.exception_handler(PoolTimeoutError)
+async def pool_exhausted_handler(request: Request, exc: PoolTimeoutError):
+    """Spec 0022, AC-8: no connection within pool_timeout is overload, not a bug."""
+    log_pool_exhausted()
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The server is busy, try again shortly"},
+        headers={"Retry-After": "5"},
+    )
 
 
 @app.exception_handler(UnsafeScriptError)
@@ -378,7 +400,7 @@ def on_startup():
         2. Seed default data (users, roles, permissions)
         3. Migrate legacy project credentials to secure vault
     """
-    from backend.database.db import SessionLocal, Base, engine, provider
+    from backend.database.db import Base, engine, provider
     import backend.database.db_models  # Ensure models are loaded and registered with Base metadata
     from backend.database.db_seeder import seed_database
     signing_key()  # stops startup when JWT_SECRET_KEY is missing or unsafe
@@ -391,11 +413,12 @@ def on_startup():
     # Spec 0009: mask `?secret=` in access lines and warn about empty secrets.
     install_access_log_filter()
     warn_missing_webhook_secrets()
-    db = SessionLocal()
-    try:
-        seed_database(db)
-    finally:
-        db.close()
+    with data_session() as db:
+        try:
+            seed_database(db)
+        except Exception:
+            db.rollback()
+            raise
     try:
         migrate_credentials_to_vault()
     except Exception as e:
@@ -2587,7 +2610,9 @@ def get_execution_stream(
     # refusal is a plain HTTP error. An open stream is never cut off.
     _require_test_case_in_project(project_id, test_case_id)
     tc_id_str = str(test_case_id)
-    
+    # Spec 0022, AC-6: the open stream holds no database connection.
+    end_request_session()
+
     async def event_generator():
         # Clear out previous runs first so connections don't bleed
         from backend.services.workflow_service import active_execution_events
@@ -2668,6 +2693,8 @@ def get_batch_stream(
     # Spec 0012, AC-17: only this project's tracked batch streams. Anything else
     # (unknown id, not a UUID, another project's batch, a restart) gets one
     # untracked Error event and the stream ends.
+    # Spec 0022, AC-6: the open stream holds no database connection.
+    end_request_session()
     if ExecutionService.batch_log_state(project_id, batch_id) is None:
         async def untracked_generator():
             yield f"data: {json.dumps(UNTRACKED_BATCH_EVENT)}\n\n"
@@ -4829,33 +4856,31 @@ def reset_demo_data(
 
 def _chat_approval_audit(user_id, project_id, action: str, module: str, changes: dict) -> None:
     """Chat decisions get the same audit entries as the review screens (spec 0015, AC-7)."""
-    from backend.database.db import SessionLocal
-
-    db = SessionLocal()
-    try:
-        log_audit(db, UUID(str(user_id)) if user_id else None, project_id, action, module, changes)
-    finally:
-        db.close()
+    with data_session() as db:
+        try:
+            log_audit(db, UUID(str(user_id)) if user_id else None, project_id, action, module, changes)
+        except Exception:
+            db.rollback()
+            raise
 
 
 def _chat_action_audit(event: str, *, user_id, project_id, action: dict) -> None:
     """AC-22: one audit entry per confirm, cancel, and final result. Runs in
     worker threads too, so it opens its own session."""
-    from backend.database.db import SessionLocal
-
     permission = action.get("permission") or {}
-    db = SessionLocal()
-    try:
-        log_audit(
-            db,
-            UUID(str(user_id)) if user_id else None,
-            project_id,
-            f"CHAT_ACTION_{event}",
-            permission.get("module") or "CHAT",
-            action_audit_fields(event, action),
-        )
-    finally:
-        db.close()
+    with data_session() as db:
+        try:
+            log_audit(
+                db,
+                UUID(str(user_id)) if user_id else None,
+                project_id,
+                f"CHAT_ACTION_{event}",
+                permission.get("module") or "CHAT",
+                action_audit_fields(event, action),
+            )
+        except Exception:
+            db.rollback()
+            raise
 
 
 # The executor reads workflow_service through the module global so tests can swap it.
@@ -4903,6 +4928,9 @@ def post_chat_message(
         )
     except ChatError as exc:
         raise _chat_http_error(exc)
+    # Spec 0022, AC-6: the turn holds plain values only; the open stream holds
+    # no database connection.
+    end_request_session()
     return StreamingResponse(
         guard_disconnect(request, chat_service.stream_turn(turn)),
         media_type="text/event-stream",
@@ -4924,6 +4952,7 @@ def retry_chat_message(
         turn = chat_service.prepare_retry(project, user.id, thread_id, allowed_actions=allowed)
     except ChatError as exc:
         raise _chat_http_error(exc)
+    end_request_session()  # spec 0022, AC-6
     return StreamingResponse(
         guard_disconnect(request, chat_service.stream_turn(turn)),
         media_type="text/event-stream",
@@ -4937,12 +4966,14 @@ def post_chat_help(
     request: Request,
     user: UserDB = Depends(get_current_user),
 ):
+    user_id = user.id  # a plain value: the user row detaches below
     try:
-        chat_service.check_rate_limit(user.id)
+        chat_service.check_rate_limit(user_id)
     except ChatError as exc:
         raise _chat_http_error(exc)
+    end_request_session()  # spec 0022, AC-6
     return StreamingResponse(
-        guard_disconnect(request, chat_service.stream_help(user.id, payload.content, payload.history)),
+        guard_disconnect(request, chat_service.stream_help(user_id, payload.content, payload.history)),
         media_type="text/event-stream",
         headers=_SSE_HEADERS,
     )

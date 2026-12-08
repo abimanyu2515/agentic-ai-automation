@@ -12,7 +12,7 @@ from uuid import UUID
 
 from sqlalchemy import and_, delete, func, or_, select, update
 
-from backend.database.db import SessionLocal
+from backend.database.request_session import data_session
 from backend.database.db_models import ChatMessageDB, ChatThreadDB
 from backend.models.chat import ChatMessage, ChatThread
 from backend.repository.chat_repository import (
@@ -61,15 +61,14 @@ def _visible_filter():
 class PostgresChatRepository(ChatRepository):
     @contextmanager
     def _session(self):
-        session = SessionLocal()
-        try:
-            yield session
-            session.commit()
-        except Exception:
-            session.rollback()
-            raise
-        finally:
-            session.close()
+        # The request's session inside a request, else a short one (spec 0022).
+        with data_session() as session:
+            try:
+                yield session
+                session.commit()
+            except Exception:
+                session.rollback()
+                raise
 
     # ---------------------------------------------------------------- threads
 

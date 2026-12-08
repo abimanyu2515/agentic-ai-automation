@@ -9,9 +9,10 @@ from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
-from backend.database.db import SessionLocal
+from backend.database.request_session import request_session_scope
 from backend.database.db_models import PermissionDB, ProjectUserDB, RoleDB, RolePermissionDB, UserDB
 from backend.services.auth_service import ACCESS, REFRESH_TOKEN_EXPIRE_DAYS, decode_token
 
@@ -33,11 +34,10 @@ def is_running_tests() -> bool:
     return "pytest" in sys.modules or os.getenv("PYTEST_CURRENT_TEST") is not None
 
 def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+    """The request's one shared session (spec 0022). The repository and every
+    store use the same one, so a request never holds two pooled connections.
+    `RequestSessionMiddleware` closes it when the response finishes."""
+    yield from request_session_scope()
 
 def set_login_cookie(request: Request, response: Response, name: str, token: str) -> None:
     """Both cookies last as long as the refresh token. The access token inside
@@ -82,7 +82,10 @@ def _presented_token(request: Request, credentials: HTTPAuthorizationCredentials
     return token
 
 
-async def get_current_user(
+# Sync on purpose: FastAPI runs it on a worker thread. As `async def`, its first
+# query waited for a pooled connection on the event loop. With the pool empty
+# that froze the loop, so no finished request could return its connection.
+def get_current_user(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(security_scheme),
     db: Session = Depends(get_db)
@@ -426,7 +429,7 @@ def workspace_or_user(body_model):
         if presented:
             _check_secret(request, presented, WORKSPACE_SECRET_VAR, "workspace")
             return Caller(user=None, payload=payload, db=db)
-        user = await get_current_user(request=request, credentials=credentials, db=db)
+        user = await run_in_threadpool(get_current_user, request=request, credentials=credentials, db=db)
         return Caller(user=user, payload=payload, db=db)
     dependency.workspace_or_user = True  # marker for the route audit (AC-12)
     return dependency
@@ -446,7 +449,7 @@ def workspace_or_signed_in():
         if presented:
             _check_secret(request, presented, WORKSPACE_SECRET_VAR, "workspace")
             return Caller(user=None, payload=None, db=db)
-        user = await get_current_user(request=request, credentials=credentials, db=db)
+        user = await run_in_threadpool(get_current_user, request=request, credentials=credentials, db=db)
         return Caller(user=user, payload=None, db=db)
     dependency.workspace_or_user = True  # marker for the route audit (spec 0020, AC-14)
     return dependency
@@ -465,7 +468,7 @@ def workspace_or_permission(module: str, action: str):
         if presented:
             _check_secret(request, presented, WORKSPACE_SECRET_VAR, "workspace")
             return None
-        user = await get_current_user(request=request, credentials=credentials, db=db)
+        user = await run_in_threadpool(get_current_user, request=request, credentials=credentials, db=db)
         if not check_permission(db, user, None, module, action):
             _deny_permission(db, user, request, module, action, None)
         return user
@@ -492,7 +495,7 @@ def workspace_or_project_permission(module: str, action: str):
         if presented:
             _check_secret(request, presented, WORKSPACE_SECRET_VAR, "workspace")
             return None
-        user = await get_current_user(request=request, credentials=credentials, db=db)
+        user = await run_in_threadpool(get_current_user, request=request, credentials=credentials, db=db)
         raw = request.path_params.get("project_id") or request.query_params.get("project_id")
         try:
             project_id = UUID(str(raw))

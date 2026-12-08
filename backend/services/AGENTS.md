@@ -69,6 +69,7 @@ Services contain backend business behavior that supports API routes and workflow
 * Capture the selected project configuration before queueing execution work.
 * Construct `LLMService(role=..., agent="<agent_name>")` so token usage is attributed. New `WorkflowService` operations get `@llm_operation("<name>")`.
 * Wrap callables handed to a `ThreadPoolExecutor` with `run_in_context(fn)`; otherwise LLM calls in worker threads lose their project and run attribution, and agent steps never reach the activity panel. The same goes for `threading.Thread` targets.
+* `run_in_context` also leaves the request's database session behind (spec 0022, AC-7), so worker thread work gets short sessions of its own. Never hand an ORM object loaded in the request to that work; pass ids and plain values.
 
 ## Gotchas
 

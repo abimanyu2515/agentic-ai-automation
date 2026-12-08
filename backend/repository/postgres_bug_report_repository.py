@@ -11,7 +11,7 @@ from uuid import UUID
 
 from sqlalchemy import or_, select
 
-from backend.database.db import SessionLocal
+from backend.database.request_session import data_session
 from backend.database.db_models import BugReportDB
 from backend.models.bug_report import ACCESSIBILITY_CATEGORY, OPEN_STATUSES, BugReport, BugReportStatus
 from backend.repository.bug_report_repository import BugReportRepository
@@ -24,15 +24,14 @@ def _report(row: BugReportDB) -> BugReport:
 class PostgresBugReportRepository(BugReportRepository):
     @contextmanager
     def _session(self):
-        session = SessionLocal()
-        try:
-            yield session
-            session.commit()
-        except Exception:
-            session.rollback()
-            raise
-        finally:
-            session.close()
+        # The request's session inside a request, else a short one (spec 0022).
+        with data_session() as session:
+            try:
+                yield session
+                session.commit()
+            except Exception:
+                session.rollback()
+                raise
 
     def list_reports(self, project_id: UUID, status: BugReportStatus | None = None) -> list[BugReport]:
         with self._session() as session:

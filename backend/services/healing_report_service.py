@@ -135,13 +135,17 @@ def _script_outcome(fix: dict) -> str:
 
 def lookup_user_emails(user_ids: list[UUID]) -> list[str]:
     """Active users' emails, in the order asked. Rolls back on any database error."""
-    from backend.database.db import get_db_session
     from backend.database.db_models import UserDB
+    from backend.database.request_session import data_session
 
     if not user_ids:
         return []
-    with get_db_session() as session:
-        rows = session.query(UserDB).filter(UserDB.id.in_(user_ids)).all()
+    with data_session() as session:  # spec 0022: never a second session in a request
+        try:
+            rows = session.query(UserDB).filter(UserDB.id.in_(user_ids)).all()
+        except Exception:
+            session.rollback()
+            raise
         by_id = {row.id: row for row in rows if row.is_active and row.email}
         return [by_id[uid].email for uid in user_ids if uid in by_id]
 
