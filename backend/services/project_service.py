@@ -318,7 +318,16 @@ class ProjectService:
         audit(action, {"test_case_id": str(tc.id), "old_status": old_status.value, "new_status": new_status.value})
 
     def delete_test_case(self, test_case_id: UUID) -> bool:
-        return self.repo.delete_test_case(test_case_id)
+        deleted = self.repo.delete_test_case(test_case_id)
+        if deleted:
+            # Spec 0023: a test case's golden score goes with it in both providers.
+            from backend.repository.golden_repository import get_golden_repository
+
+            try:
+                get_golden_repository().delete_score(test_case_id)
+            except Exception:
+                logger.exception("Golden score was not removed: test_case_id=%s", test_case_id)
+        return deleted
 
     def update_project(self, project_id: UUID, name: str, description: str, line_of_business: str = "general") -> Project | None:
         proj = self.repo.get_project(project_id)
@@ -343,6 +352,14 @@ class ProjectService:
                 get_accessibility_repository().delete_for_project(project_id)
             except Exception:
                 logger.exception("Accessibility reports were not removed: project_id=%s", project_id)
+
+            # Spec 0023: golden cases and scores go with the project.
+            from backend.repository.golden_repository import get_golden_repository
+
+            try:
+                get_golden_repository().delete_for_project(project_id)
+            except Exception:
+                logger.exception("Golden dataset was not removed: project_id=%s", project_id)
 
             # Spec 0013: visual reports, baselines, and their image files go with the project.
             try:

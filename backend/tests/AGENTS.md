@@ -16,6 +16,7 @@ This area contains pytest coverage for API routes, workflow agents, repositories
 | `backend/tests/test_self_healing.py` | Locator healing decisions, reruns, stores, routes, and PostgreSQL parity |
 | `backend/tests/test_script_repair.py` | RCA driven script repairs, data driven scripts, validation gates, reruns, and tester decisions |
 | `backend/tests/test_data_driven_script.py` | Dataset row masking and the edit checks of script repair |
+| `backend/tests/test_golden_repository.py` | One golden store contract run against the in memory, JSON, and SQL (throwaway SQLite) stores |
 
 ## Conventions
 

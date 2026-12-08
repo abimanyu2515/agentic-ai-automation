@@ -44,6 +44,7 @@ AGENT_STAGES: dict[str, str] = {
     "scenario_agent": "Scenarios",
     "test_case_agent": "Test cases",
     "evaluation_agent": "Test cases",
+    "golden_dataset_agent": "Test cases",
     "test_data_agent": "Test data",
     "automation_orchestrator_agent": "Scripts",
     "playwright_agent": "Scripts",

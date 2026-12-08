@@ -1,15 +1,16 @@
-import { API, ensureFreshLogin, needsFreshLogin, probeStreamStatus } from './api.js?v=39';
-import { ChatPanel } from './chat.js?v=19';
+import { API, ensureFreshLogin, needsFreshLogin, probeStreamStatus } from './api.js?v=42';
+import { ChatPanel } from './chat.js?v=20';
 import { OpenRows, ROW_VIEWS } from './chat-context.js?v=1';
-import { ObjectRepositoryView } from './object-repository.js?v=21';
-import { TokenUtilizationView } from './token-utilization.js?v=14';
-import { Components, aiLabel, escapeHTML, showToast } from './components.js?v=16';
+import { ObjectRepositoryView } from './object-repository.js?v=22';
+import { TokenUtilizationView } from './token-utilization.js?v=15';
+import { Components, aiLabel, escapeHTML, showToast } from './components.js?v=17';
 import { initSidebarToggle } from './sidebar-toggle.js?v=1';
-import { BugReportsView } from './bug-reports.js?v=12';
-import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=13';
-import { AgentActivityPanel } from './agent-activity.js?v=8';
-import { VisualScansPanel, renderVisualSection } from './visual.js?v=7';
-import { HealingRunsPanel, bindLiveHealingCard, healingProgressText, liveHealingCardHtml, savedHealingCardHtml } from './healing-runs.js?v=6';
+import { BugReportsView } from './bug-reports.js?v=13';
+import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=14';
+import { AgentActivityPanel } from './agent-activity.js?v=9';
+import { VisualScansPanel, renderVisualSection } from './visual.js?v=8';
+import { GoldenDatasetPanel } from './golden-dataset.js?v=3';
+import { HealingRunsPanel, bindLiveHealingCard, healingProgressText, liveHealingCardHtml, savedHealingCardHtml } from './healing-runs.js?v=7';
 
 // Log analyser scores (0 to 1) shown as a percentage, or N/A when absent.
 function formatTriagePercent(value) {
@@ -20,6 +21,7 @@ function formatTriagePercent(value) {
 const PERMISSION_GATED_ACTIONS = [
   'Scenarios.create', 'Scenarios.edit', 'Scenarios.delete', 'Scenarios.approve', 'TestCases.approve',
   'TestCases.create', 'Playwright.create', 'Executions.create', 'Requirements.create',
+  'GoldenDataset.edit', 'GoldenDataset.delete',
 ];
 
 // Spec 0012, AC-8: the guarded report must not run script on the app's origin.
@@ -2410,8 +2412,24 @@ class App {
     }
   }
 
+  // Spec 0023: the column reads stored scores; a scoring run refreshes it as scores land.
+  async refreshGoldenComparison() {
+    if (!this.currentProject) return;
+    try {
+      this.goldenDatasetComparison = await API.getGoldenDatasetComparison(this.currentProject.id);
+    } catch (e) {
+      console.warn('Golden dataset comparison not available:', e);
+      return;
+    }
+    if (document.getElementById('testcases-view')?.classList.contains('active')) this.renderTestCases();
+  }
+
   async renderTestCases() {
     this.resetOpenRows('testcases');
+    this.goldenPanel = this.goldenPanel || new GoldenDatasetPanel({
+      onScoresChanged: () => this.refreshGoldenComparison(),
+    });
+    this.goldenPanel.render(this.currentProject);
     this.renderTestCasesRequirementDropdown();
     const container = document.getElementById('testcases-list-container');
     this.activityPanel('testcases').showFor(this.currentProject?.id, this.selectedRequirementId);
@@ -2560,6 +2578,18 @@ class App {
       };
       bulkTcReject.onclick = async () => {
         await this.decideSelected('test case', this.getSelectedTestCases(), false);
+      };
+    }
+    // Spec 0023, AC-14: copy the ticked, approved test cases into the golden set.
+    const promote = document.getElementById('btn-golden-promote');
+    if (promote) {
+      promote.onclick = async () => {
+        promote.disabled = true;
+        try {
+          await this.goldenPanel.promote(this.getSelectedTestCases());
+        } finally {
+          promote.disabled = false;
+        }
       };
     }
 

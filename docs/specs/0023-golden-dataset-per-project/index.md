@@ -1,7 +1,7 @@
 # 0023. Golden dataset per project: imported, promoted, and hand written golden cases, judged by an LLM
 
 **Date**: 2026-12-08
-**Status**: Proposed
+**Status**: Accepted
 
 ## Summary
 

@@ -42,9 +42,6 @@ junit_*.xml
 report_*.html
 report_*.pdf
 
-# Allow Sample-TestCases_HotelApplication.pdf
-!Sample-TestCases_HotelApplication.pdf
-
 # Databases
 *.db
 *.db.bak-*
@@ -80,5 +77,6 @@ backend/database/healing_digest_store.json
 backend/database/healing_run_store.json
 # Visual regression store (spec 0013)
 backend/database/visual_store.json
+backend/database/golden_store.json
 # JSON project store: local app data, created at startup
 backend/database/project_store.json

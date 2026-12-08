@@ -3985,3 +3985,89 @@ body.light-theme .agent-activity-ai { color: #9333ea; }
   body:has(.chat-panel:not([hidden])) .agent-activity-layout:has(> .agent-activity-mount > .agent-activity[open]) { display: block; }
   body:has(.chat-panel:not([hidden])) .agent-activity[open] { position: static; width: calc(100% - 400px); }
 }
+
+/* Golden dataset panel (spec 0023) */
+.golden-panel {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 8px 16px;
+  margin-bottom: 16px;
+  background-color: var(--bg-secondary);
+}
+.golden-panel > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 4px 0;
+}
+.golden-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px 0;
+}
+.golden-summary,
+.golden-actions,
+.golden-pager,
+.golden-score-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+.golden-score-controls { gap: 8px; }
+.golden-inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+}
+.golden-small { font-size: 0.8rem; }
+.golden-import-container {
+  max-width: min(1200px, 95vw);
+  width: 95vw;
+}
+.golden-import-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.golden-preview-scroll {
+  max-height: 50vh;
+  overflow: auto;
+}
+.golden-preview-scroll textarea { min-width: 180px; }
+.golden-case-container {
+  max-width: min(640px, 95vw);
+  width: 95vw;
+}
+.golden-case-form textarea { resize: vertical; }
+.golden-row-actions {
+  display: flex;
+  gap: 6px;
+  white-space: nowrap;
+}
+.golden-row-btn {
+  padding: 4px 10px;
+  font-size: 0.8rem;
+}
+.golden-row-invalid { background-color: rgba(239, 68, 68, 0.08); }
+.golden-row-errors {
+  color: var(--color-danger);
+  font-size: 0.8rem;
+  min-width: 160px;
+}
+.golden-import-warnings {
+  margin: 0 0 8px;
+  padding: 8px 12px 8px 28px;
+  border-left: 3px solid var(--color-warning);
+  background-color: rgba(245, 158, 11, 0.08);
+  font-size: 0.85rem;
+}
+.golden-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
