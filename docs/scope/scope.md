@@ -29,7 +29,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 16 | AI Transparency | Quality checks | done |
 | 17 | Compliance documents | Quality checks | done |
 | 18 | SQLite fallback schema sync | Platform reliability | done |
-| 19 | Read route access checks | Platform reliability | in-progress |
+| 19 | Read route access checks | Platform reliability | done |
 | 20 | AI accessibility testing agent | Quality checks | in-progress |
 | 21 | Golden dataset per project | Quality checks | planned |
 | 22 | Script containment | Quality checks | done |
@@ -298,7 +298,7 @@ Bring an older `local_fallback.db` up to the current model when the app starts, 
 - [x] Verify it: `/check verify sqlite fallback schema sync`
 - [x] Test it: `/test sqlite fallback schema sync`
 
-### 19. Read Route Access Checks · in-progress · from spec 0009
+### 19. Read Route Access Checks · done · from spec 0009
 Require a login, the module's view permission and project access on every read route, so project data, run artifacts and reports are hidden from people outside the project. Follows spec 0009, which did the same for routes that change data.
 **Done when:** every `GET` route answers 401 without a login or the workspace secret, a user outside a project gets 403 or 404 on its data, links, streams and the workspace page keep working, and the route audit fails on a new open read route.
 - [x] Design it (spec): [0020](../specs/0020-read-route-access-checks/index.md)
