@@ -58,7 +58,7 @@ _Routes under `/api/v1/projects/{project_id}/object-repository`. Make a suggesti
 - [ ] POST a heal id under another project's path. Expect 404. Delete the element, then accept its suggestion. Expect 404, and the heal is no longer in `GET /heals`. (AC-12, security model)
 - [ ] Check the audit log. Each accept, reject, and revert adds one `OBJECT_REPOSITORY` row whose changes say `entity: object_locator_heal`, `heal_accepted`, `heal_rejected`, or `heal_reverted`, with the key and the old and new main locator. Automatic applies have no user. (AC-13)
 - [x] (*) Repeat the accept, reject, and revert steps on PostgreSQL. Expect the same results. (AC-17)
-- [ ] `python -m pytest -q backend/tests/test_self_healing.py` reports 25 passed, including `test_accept_reject_revert_on_the_sql_store`. (AC-12, AC-16, AC-17)
+- [x] `python -m pytest -q backend/tests/test_self_healing.py` reports 25 passed, including `test_accept_reject_revert_on_the_sql_store`. (AC-12, AC-16, AC-17)
 
 ## Object Repository UI and the Self healing switch (added by /develop, 2026-11-25, milestone 4)
 
@@ -74,7 +74,7 @@ _Make one suggestion and one applied heal first (an unclear match, and a confide
 - [ ] An element with no heal shows the Healing section's empty note in its drawer. (AC-14 empty state)
 - [ ] As a Stakeholder, the drawer can't be opened. Expanding a row with a heal shows the Healing section with no buttons. (AC-13, AC-14)
 - [ ] In project settings, the `Self healing` switch is on for a new project. Turn it off, save, and reload: it stays off, and `GET /api/v1/projects/{id}` returns `self_healing_enabled: false`. Run a test case with a broken locator: no heal is made and the run goes straight to bug reporting. Turn it back on. (AC-1, AC-13, AC-14, value: `self_healing_enabled`)
-- [ ] With the backend running, `cd backend && OBJREPO_BASE_URL=http://127.0.0.1:8000 npx playwright test e2e/object-repository.spec.ts --project=chromium` reports 8 passed, including the two `Object Repository self healing (spec 0011)` tests. (AC-14)
+- [x] With the backend running, `cd backend && OBJREPO_BASE_URL=http://127.0.0.1:8000 npx playwright test e2e/object-repository.spec.ts --project=chromium` reports 8 passed, including the two `Object Repository self healing (spec 0011)` tests. (AC-14)
 
 ## Script repair from the RCA (amendment 2026-11-26)
 
@@ -109,9 +109,9 @@ Value sourcing:
 _Steps for what the amendment build actually shipped. Script heals live in their own store (`backend/database/script_heal_store.json`, or the `test_case_script_heals` table), and the routes use the existing `/testcases` path. /architect recorded both in the spec on 2026-11-26._
 
 ### Commands
-- [ ] `python -m pytest -q backend/tests/test_script_repair.py backend/tests/test_self_healing.py` reports 46 passed. → AC-1, AC-10, AC-11, AC-15, AC-17 to AC-21
-- [ ] `python -m alembic current` shows `f4c2d8e6a915 (head)`, and the `test_case_script_heals` table has the partial unique index `uq_test_case_script_heals_one_suggested`. → AC-17, AC-21
-- [ ] With the backend running, `cd backend && OBJREPO_BASE_URL=http://127.0.0.1:8000 npx playwright test e2e/script-healing.spec.ts --project=chromium` reports 1 passed. → AC-14
+- [x] `python -m pytest -q backend/tests/test_script_repair.py backend/tests/test_self_healing.py` reports 46 passed. → AC-1, AC-10, AC-11, AC-15, AC-17 to AC-21
+- [x] `python -m alembic current` shows `f4c2d8e6a915 (head)`, and the `test_case_script_heals` table has the partial unique index `uq_test_case_script_heals_one_suggested`. → AC-17, AC-21
+- [x] With the backend running, `cd backend && OBJREPO_BASE_URL=http://127.0.0.1:8000 npx playwright test e2e/script-healing.spec.ts --project=chromium` reports 1 passed. → AC-14
 
 ### UI / manual
 - [ ] Run a test case whose locators are fine but whose flow changed (a new Confirm dialog). The live log shows `Self Healing: Repairing the script`, then one rerun. On the Test Cases view the row shows `Script repaired` next to the validation badge, and the expanded row's `Script healing` section shows the RCA, the root cause, and the old and new script with added and removed lines marked in text. → AC-14, AC-18, AC-21
@@ -137,8 +137,8 @@ _Steps for what the amendment build actually shipped. Script heals live in their
 _Steps for the three follow-ups built after the store and route update: the heal row is written before the script, a corrupt JSON store raises, and the store file is ignored by git._
 
 ### Commands
-- [ ] `python -m pytest -q backend/tests/test_script_repair.py backend/tests/test_self_healing.py` reports 48 passed. → AC-15, AC-17, AC-21
-- [ ] `git check-ignore -v backend/database/script_heal_store.json` prints the `.gitignore` line. → project rule (local databases stay out of source)
+- [x] `python -m pytest -q backend/tests/test_script_repair.py backend/tests/test_self_healing.py` reports 48 passed. → AC-15, AC-17, AC-21
+- [x] `git check-ignore -v backend/database/script_heal_store.json` prints the `.gitignore` line. → project rule (local databases stay out of source)
 
 ### Manual
 - [ ] Make the test case save fail during a stage 2 apply (for example, stop PostgreSQL right after the repair is generated). The test case keeps its old script, the heal shows as `Script suggestion` with a reason saying the script could not be saved, no rerun starts, and the failure goes on to bug reporting. → AC-21 (apply order), AC-15
@@ -147,8 +147,8 @@ _Steps for the three follow-ups built after the store and route update: the heal
 ## Summary email, weekly digest (amendments, 2026-11-30 and 2026-12-01)
 
 ### Commands
-- [ ] `python -m pytest -q backend/tests/test_healing_report.py` passes. → AC-22, AC-22a, AC-23, AC-24
-- [ ] `python -m pytest -q backend/tests/test_self_healing.py -k summary` passes: a heal and rerun queue exactly one summary and send nothing until the weekly slot. → AC-22, AC-22a
+- [x] `python -m pytest -q backend/tests/test_healing_report.py` passes. → AC-22, AC-22a, AC-23, AC-24
+- [x] `python -m pytest -q backend/tests/test_self_healing.py -k summary` passes: a heal and rerun queue exactly one summary and send nothing until the weekly slot. → AC-22, AC-22a
 
 ### Manual
 - [ ] Start a local mail catcher (for example `python -m aiosmtpd -n -l localhost:1025`). Set `HEAL_REPORT_EMAIL_ENABLED=true`, `SMTP_HOST=localhost`, `SMTP_PORT=1025`, `SMTP_USE_TLS=false`, and `SMTP_FROM=qa@example.test` in `.env`, then restart the backend. → AC-24
@@ -161,7 +161,7 @@ _Steps for the three follow-ups built after the store and route update: the heal
 ## Manual healing only (2026-12-01, reverts the saved workspace and batch runs amendment)
 
 ### Commands
-- [ ] `python -m pytest -q backend/tests/test_self_healing.py backend/tests/test_script_repair.py backend/tests/test_workflow_service_langgraph.py backend/tests/test_execution_service.py` passes. → AC-11
+- [x] `python -m pytest -q backend/tests/test_self_healing.py backend/tests/test_script_repair.py backend/tests/test_workflow_service_langgraph.py backend/tests/test_execution_service.py` passes. → AC-11
 
 ### Manual
 - [ ] An approved test case with a script shows **Run with self healing** next to **Edit Script** on the Test Cases page. Clicking it opens the live run, and a broken locator is healed and rerun once. → AC-1 to AC-11
@@ -172,7 +172,7 @@ _Steps for the three follow-ups built after the store and route update: the heal
 ## Live status indicator (2026-12-02)
 
 ### Commands
-- [ ] `python -m pytest -q backend/tests/test_self_healing.py -k healing_status backend/tests/test_workflow_service_langgraph.py -k run_execution_and_stream` passes.
+- [x] `python -m pytest -q backend/tests/test_self_healing.py -k healing_status backend/tests/test_workflow_service_langgraph.py -k run_execution_and_stream` passes.
 
 ### Manual
 - [ ] Click **Run with self healing** on a test case whose button label changed. The **Self healing** card goes `Waiting` → `Waiting for analysis` → `Running` (pulsing dot, current step) → `Healed`, lists the locator key with its new main locator, and shows **Open Object Repository**.
