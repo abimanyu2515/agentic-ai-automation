@@ -326,7 +326,7 @@ Move the whole user interface from the HTML and JavaScript served on port 8000 t
   - [x] Approve the design tokens, then build login, the shell, Projects, and Requirements end to end (tasks 4 and 5), covering AC-5, AC-6, AC-10, AC-12, AC-16, and AC-19 to AC-21
   - [x] Scenarios, test cases, review queues, golden dataset, workspace, executions, bugs, and reports (tasks 6, 6a, 7, and 8), covering AC-9, AC-11, AC-13 to AC-16, and AC-24 to AC-28
   - [x] Test Cases permission fixes: Generate test data on a row checks `Playwright.create`, and the two run buttons follow the rule for buttons that call more than one route (task 6b), covering AC-10
-  - [ ] Object repository, documents, Jira traceability, dashboards, token utilization, LangSmith, settings, and chat (tasks 9 to 12), covering AC-11 and AC-17
+  - [x] Object repository, documents, Jira traceability, dashboards, token utilization, LangSmith, settings, and chat (tasks 9 to 12), covering AC-11 and AC-17
   - [ ] Parity and access pass, then cutover (tasks 13 and 14), covering AC-1, AC-11, AC-21 to AC-23
 - [ ] Verify it: `/check verify Next.js frontend and workspace`
 - [ ] Test it: `/test Next.js frontend and workspace`

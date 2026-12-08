@@ -27,6 +27,7 @@ import { requirementLabel } from '@/lib/requirements';
 import { EVALUATION, VALIDATION, healBadge, runBadge } from '@/lib/test-cases';
 import { useDecisions } from '@/lib/use-decisions';
 import { EditTestCaseDialog } from './edit-test-case-dialog';
+import { useChatListView, useChatRow, useChatRowEditing } from '@/lib/chat-context';
 import { GoldenMatchCell } from './golden-dataset';
 import { GenerateTestData, ScriptActions } from './script-actions';
 import { ScriptHealSection } from './script-heal';
@@ -176,6 +177,7 @@ function TestCaseRows(props: RowProps) {
   const canDecide = useCanDecide();
   const [isOpen, setIsOpen] = useState(false);
   const { id, title, evaluation_status: evaluation } = testCase;
+  useChatRow(useChatListView(), id, title, isOpen);
   const detailsId = `test-case-${id}`;
   const validation = VALIDATION[testCase.script_validation_status] ?? VALIDATION.unverified;
   const heal = healBadge(testCase.latest_script_heal);
@@ -380,6 +382,7 @@ function TestCaseActions({ projectId, testCase }: { projectId: string; testCase:
   const canEdit = useCan('TestCases.edit');
   const canDelete = useCan('TestCases.delete');
   const [open, setOpen] = useState<'edit' | 'delete' | null>(null);
+  useChatRowEditing(useChatListView(), testCase.id, open === 'edit');
   const remove = useMutation({
     mutationFn: () => deleteTestCase(projectId, testCase.id),
     onSuccess: () => {

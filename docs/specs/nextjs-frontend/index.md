@@ -439,7 +439,7 @@ Ordered for the project's Tracer Bullet approach (carry one working flow through
 9. [x] Object repository, Documents, and Jira traceability, satisfies **AC-11**
 10. [x] Both dashboards with Recharts, and the accessibility and visual regression panels and run sections, satisfies **AC-11**
 11. [x] Token utilization, LangSmith, and all Settings tabs, satisfies **AC-11**
-12. Chat panel in the shell: streaming, threads, action cards, view context, links, satisfies **AC-17**
+12. [x] Chat panel in the shell: streaming, threads, action cards, view context, links, satisfies **AC-17**
 13. Parity and access pass: go through the parity list in both apps, then check keyboard, contrast, and 1024 px on every page in both themes, satisfies **AC-11**, **AC-21**
 14. Cutover in one commit: delete `frontend-legacy/`, the static mount, its cache middleware, CORS, `backend/e2e`, `backend/playwright.config.ts`, and `backend/package.json`. Add the port 8000 redirect, ignore `auto_run`, replace the pytest that reads `index.html` with a browser test, and update `README.md`, `docs/api.md`, and `docs/architecture.md`, satisfies **AC-1**, **AC-22**, **AC-23**
 

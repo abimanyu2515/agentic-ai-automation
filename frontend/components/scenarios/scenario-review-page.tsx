@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { requirementItem, useChatItem } from '@/lib/chat-context';
 import { useQuery } from '@tanstack/react-query';
 import { ListChecksIcon } from 'lucide-react';
 import { LoadError, PageHeader, PageLoading } from '@/components/page';
@@ -24,6 +25,7 @@ export function ScenarioReviewPage({ projectId }: { projectId: string }) {
   const scenarios = useQuery({ queryKey: keys.scenarios(projectId), queryFn: () => listScenarios(projectId) });
 
   const chosen = requirements.data?.find(({ id }) => id === filterId) ?? null;
+  useChatItem(requirementItem(chosen));
   const waiting = scenarios.data?.filter(isWaiting) ?? [];
   const shown = chosen ? waiting.filter(({ requirement_id }) => requirement_id === chosen.id) : waiting;
   const filterBy = (requirement?: string) => router.replace(routes.scenarioReview(projectId, { requirement }), { scroll: false });

@@ -23,6 +23,7 @@ import {
   HEALTH, HEALTHS, PAGE_NAME, PAGE_PREVIEW, SCORE_VARIANT, countsOf, elementTotal, firstAttention, formatRelative, matchesPage,
   newestFirst, pageForHeal, pageStatus, plural, scoreLevel, scoreText,
 } from '@/lib/object-repository';
+import { useChatItem } from '@/lib/chat-context';
 import { keys } from '@/lib/query';
 import { cn } from '@/lib/utils';
 import { ElementsSection } from './elements';
@@ -70,6 +71,7 @@ function Repository({ projectId, can }: { projectId: string; can: Can }) {
 
   const list = useMemo(() => pages.data?.pages ?? [], [pages.data]);
   const selected = list.find(({ id }) => id === chosenId) ?? list[0] ?? null;
+  useChatItem(selected ? { type: 'object_repository_page', id: selected.id, name: selected.name } : null);
 
   /** Open a page, with a health filter and an element opened when a shortcut asks. */
   const openPage = (pageId: string, filter: Health | null = null, elementId: string | null = null) => {

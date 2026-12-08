@@ -46,6 +46,7 @@ import {
   saveScript,
   startRun,
 } from '@/lib/api/workspace';
+import { useChatItem } from '@/lib/chat-context';
 import { routes } from '@/lib/routes';
 import { runStatusLook } from '@/lib/run-status';
 import { cn } from '@/lib/utils';
@@ -100,6 +101,8 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
   const [testCaseId, setTestCaseId] = useState<string | null>(initialTestCaseId);
   const [testCases, setTestCases] = useState<TestCaseSummary[]>([]);
   const [testCaseTitle, setTestCaseTitle] = useState<string | null>(null);
+  // The test case whose script is open is what a chat message is about.
+  useChatItem(testCaseId ? { type: 'test_case', id: testCaseId, name: testCaseTitle } : null);
   const [isSaving, setIsSaving] = useState(false);
   const [isFrozen, setIsFrozen] = useState(false);
   // Spec 0015: a test case runs only after a person approved it. The backend decides; this only explains.

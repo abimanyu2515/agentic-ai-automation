@@ -22,6 +22,7 @@ import { type Scenario, deleteScenario, duplicateScenario, updateScenario } from
 import { keys } from '@/lib/query';
 import { requirementLabel } from '@/lib/requirements';
 import { isPositive, isWaiting } from '@/lib/scenarios';
+import { useChatListView, useChatRow, useChatRowEditing } from '@/lib/chat-context';
 import { useDecisions } from '@/lib/use-decisions';
 import { EditScenarioDialog } from './edit-scenario-dialog';
 import { ScenarioNotes } from './scenario-notes';
@@ -167,6 +168,7 @@ function ScenarioRows({ projectId, scenario, requirement, isQueue, isSelected, o
   const canDecide = useCanDecide();
   const [isOpen, setIsOpen] = useState(false);
   const { id, scenario_name: name, approved, rejected } = scenario;
+  useChatRow(useChatListView(), id, name, isOpen);
   const detailsId = `scenario-${id}`;
 
   const decisionButtons = canDecide && (
@@ -292,6 +294,7 @@ function ScenarioActions({ projectId, scenario }: { projectId: string; scenario:
   const canCreate = useCan('Scenarios.create');
   const canDelete = useCan('Scenarios.delete');
   const [open, setOpen] = useState<'edit' | 'delete' | null>(null);
+  useChatRowEditing(useChatListView(), scenario.id, open === 'edit');
   const refresh = () => client.invalidateQueries({ queryKey: keys.scenarios(projectId) });
 
   const duplicate = useMutation({

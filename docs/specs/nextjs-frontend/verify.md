@@ -427,3 +427,50 @@ _The old views are `frontend-legacy/js/token-utilization.js`, and the LangSmith 
 
 ### Acceptance criteria coverage
 - AC-10 · hidden tabs and edits, Superadmin only LangSmith · AC-11 · every UI step · AC-21 · 1024 px, keyboard, axe · AC-23 · tests and build
+
+## Chat panel (task 12, added 2026-12-08)
+
+_The old panel is `frontend-legacy/js/chat.js`, with its context in `getChatContext` of `frontend-legacy/js/app.js`. Behavior follows spec 0005, with the view names of the *Chat view map*._
+
+### UI / manual
+- [ ] With `CHAT_ENABLED` true, a round chat button shows at the bottom right of every signed in page. With it false, there is no button → AC-17
+- [ ] Open the panel on Scenarios, send a message, then click Requirement, Test Cases, and Executions in the menu → the conversation stays, and the line above the input changes with the page → AC-17
+- [ ] Reload the page with the panel open → it opens again on the same thread, loaded from the server. Delete that thread in another tab and reload → the panel shows a new chat → AC-17
+- [ ] A reply streams in word by word, and the input shows Stop while it does. Stop ends it, and the reply shows "Reply interrupted." with Retry → AC-17
+- [ ] Ask about the project so a read tool runs → "Looking up test cases…" shows until the text starts → AC-17
+- [ ] A reply with `**bold**`, a list, and a link renders as Markdown. A `<script>` or an `<img>` in a reply runs and loads nothing, and the link opens in a new tab → AC-17
+- [ ] Ask the assistant to delete a requirement → the card names "Delete requirement" and the requirement, Run stays off until you type `DELETE`, then the card goes Running → Done with "Open requirements" → AC-17
+- [ ] After that action is Done, the Requirement page shows the list without the deleted one, with no reload → AC-17
+- [ ] Ask for a change, then send another message before clicking Run → the first card shows "Expired, ask again" → AC-17
+- [ ] Conversations list: newest first, Load more after 20, a click opens one, the trash button deletes one → AC-17
+- [ ] Exit the project (no project chosen) → the panel says "Need help getting started?", and a message goes to `/api/v1/chat/help` → AC-17
+- [ ] Expand widens the panel, and the size is remembered after a reload. Escape closes the panel and puts the focus back on the chat button → AC-21
+- [ ] Toasts show above the chat button, not under it → AC-21
+- [ ] Panel open in both themes, at 1024 px: no sideways page scroll, text readable, every control reachable by Tab → AC-21
+
+### Value sourcing (what each message is about)
+- [ ] Scenarios with no row open → the request has `{view: "scenarios", item_type: "requirement", item_id: <chosen requirement>}`, and the line reads `About: requirement '<ID>: <title>'` → AC-17
+- [ ] Expand a scenario, then a second one, then collapse the second → the item is the second, then the first. Open Edit on the first → it stays the item while the dialog is open → AC-17
+- [ ] Scenario review and Test case review send `scenario-approval` and `testcase-approval`, with the filter requirement when no row is open, and no item when the filter is "All" → AC-17
+- [ ] Test Cases sends `testcases`, and an expanded row sends `test_case` with its ID → AC-17
+- [ ] Test data sends `testdatagent` with no item → AC-17
+- [ ] Workspace with a chosen test case sends `playwright` and `test_case`. With none chosen, no item → AC-17
+- [ ] A backend run page and a workspace run page both send `execution-workspace` with the run's ID. A batch page sends no item → AC-17
+- [ ] Executions sends `executions`, and the run whose Triage dialog is open while it is open → AC-17
+- [ ] Object repository sends `object-repository` with the selected page, and the line names the page → AC-17
+- [ ] Documents and Bug Reports send no `view_context` at all (the server drops those names) → AC-17
+- [ ] Dashboards, Projects, Reports, Jira traceability, LangSmith, Token utilization, and Settings send `dashboard`, `project`, `reports`, `jira-traceability`, `langsmith`, `token-utilization`, `settings`, with no item → AC-17
+- [ ] A finished card with `link_view` `scenarios` or `testcases` and a requirement of the project opens that page with `?requirement=`. `bugs` opens `?report=<id>` → AC-17
+
+### Intended changes
+- Markdown goes through `react-markdown` with raw HTML off (spec 0014, *Decision*), not `marked` and `DOMPurify`. Single line breaks inside a paragraph no longer become `<br>`.
+- The `playwright` link on a finished card reads "Open the workspace" (it was "Open the script"), because it opens the workspace page.
+- The line above the input names the review queues and Test data "Scenario review", "Test case review", and "Test Data", since they have no menu item of their own.
+
+### Commands
+- [x] `pnpm --dir frontend test` → passes, with `tests/chat.test.ts` (stream parser, view map, context line, links, card text, open rows) → AC-17
+- [x] `pnpm --dir frontend test:e2e chat.spec.ts` → 5 pass: safe Markdown and view context, state across pages and reload, typed DELETE with result and link, help mode, chat turned off. Includes an axe scan of the open panel → AC-17, AC-21
+- [x] `pnpm --dir frontend build` → passes → AC-23
+
+### Acceptance criteria coverage
+- AC-17 · every UI and value sourcing step · AC-21 · size, Escape, toasts, 1024 px, keyboard, axe · AC-23 · tests and build

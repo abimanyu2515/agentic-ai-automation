@@ -14,7 +14,7 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={client}>
       {children}
-      <Toaster theme={resolvedTheme === 'light' ? 'light' : 'dark'} position="bottom-right" closeButton />
+      <Toaster theme={resolvedTheme === 'light' ? 'light' : 'dark'} position="bottom-right" closeButton offset={{ bottom: 96 }} />
     </QueryClientProvider>
   );
 }

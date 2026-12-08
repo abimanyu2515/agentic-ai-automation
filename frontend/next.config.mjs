@@ -12,6 +12,8 @@ const nextConfig = {
   turbopack: {
     root: path.resolve(__dirname)
   },
+  // The chat button is at the bottom right (spec 0005, AC-1), so the dev badge goes left.
+  devIndicators: { position: 'bottom-left' },
   // Compression can hold back stream events, and gains nothing on localhost.
   compress: false,
   // One origin for the login cookies (spec 0014).

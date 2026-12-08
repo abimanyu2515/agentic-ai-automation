@@ -2,6 +2,7 @@
 
 import { type ReactNode, useEffect } from 'react';
 import { usePathname } from 'next/navigation';
+import { ChatPanel } from '@/components/chat/chat-panel';
 import { LoadError, PageLoading } from '@/components/page';
 import { can, pageNeeds } from '@/lib/permissions';
 import { SIDEBAR_COLLAPSED, readStored, useStored, writeStored } from '@/lib/stored';
@@ -76,6 +77,8 @@ function Frame({ children }: { children: ReactNode }) {
           {can(me, need) ? children : <NoAccess reason={reason} />}
         </main>
       </div>
+      {/* Outside the pages, so moving between them keeps the conversation (AC-17). */}
+      {me.chat_enabled === true && <ChatPanel />}
     </div>
   );
 }

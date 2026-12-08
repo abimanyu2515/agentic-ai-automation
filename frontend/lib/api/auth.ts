@@ -10,6 +10,8 @@ export interface User {
 export interface Me extends User {
   /** Every "Module.action" of the user's role. */
   permissions: string[];
+  /** Whether the chat assistant is on (spec 0005). Every role learns it here. */
+  chat_enabled?: boolean;
 }
 
 export const getMe = () => api<Me>('/api/v1/auth/me');

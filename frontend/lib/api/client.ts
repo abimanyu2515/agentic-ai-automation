@@ -134,6 +134,11 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   return (await response.json().catch(() => null)) as T;
 }
 
+/** Send a request and hand back the answer unread, for a stream such as a chat reply. */
+export function apiResponse(path: string, options: RequestOptions = {}): Promise<Response> {
+  return request(path, options);
+}
+
 /** Send a request and read its answer as text, for a file such as a CSV export. */
 export async function apiText(path: string, options: RequestOptions = {}): Promise<string> {
   return (await request(path, options)).text();

@@ -19,6 +19,7 @@ import { type HealingRun, type RunDetail, type SavedRun, files, getHealingRun, g
 import { getProject } from '@/lib/api/projects';
 import { runWithHealing } from '@/lib/api/test-cases';
 import { type HealCard, type LiveEvent, HEAL_STAGES, applyHealEvent, liveHealCard, runStages } from '@/lib/executions';
+import { useChatItem } from '@/lib/chat-context';
 import { keys } from '@/lib/query';
 import { routes } from '@/lib/routes';
 import { formatDuration, formatStarted, runStatusLook } from '@/lib/run-status';
@@ -62,6 +63,7 @@ export function BackendRunPage({ projectId, executionId }: { projectId: string; 
     queryFn: () => orNull(() => getHealingRun(projectId, executionId)),
   });
   const isRunning = healing.data?.status === 'running';
+  useChatItem({ type: 'execution', id: executionId, name: healing.data?.test_case_title || executionId.slice(0, 8) });
   const detail = useQuery({
     queryKey: keys.runDetail(projectId, executionId),
     queryFn: () => orNull(() => getRunDetail(projectId, executionId)),

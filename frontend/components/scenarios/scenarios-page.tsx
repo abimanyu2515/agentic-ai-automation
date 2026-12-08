@@ -13,6 +13,7 @@ import { listScenarios } from '@/lib/api/scenarios';
 import { keys } from '@/lib/query';
 import { routes } from '@/lib/routes';
 import { isWaiting } from '@/lib/scenarios';
+import { requirementItem, useChatItem } from '@/lib/chat-context';
 import { useRequirementChoice } from '@/lib/use-requirement';
 import { cn } from '@/lib/utils';
 import { GenerateScenarios, scenarioArea } from './generate-scenarios';
@@ -22,6 +23,8 @@ export function ScenariosPage({ projectId }: { projectId: string }) {
   const canCreate = useCan('Scenarios.create');
   const canReview = useCan('Scenarios.edit');
   const { isPending, error, retry, choices, requirement, choose } = useRequirementChoice(projectId);
+  // With no row open, a chat message is about this requirement.
+  useChatItem(requirementItem(requirement));
   const scenarios = useQuery({ queryKey: keys.scenarios(projectId), queryFn: () => listScenarios(projectId) });
   const shown = scenarios.data?.filter(({ requirement_id }) => requirement_id === requirement?.id) ?? [];
   const waiting = scenarios.data?.filter(isWaiting).length ?? 0;

@@ -17,6 +17,7 @@ import { deleteFailedRuns, deleteRun, listSavedRuns } from '@/lib/api/executions
 import { type TestCase, listTestCases } from '@/lib/api/test-cases';
 import { listRuns } from '@/lib/api/workspace';
 import { type RunRow, categoryVariant, inCycle, isFailure, isFlaky, mergeRuns, triagePercent } from '@/lib/executions';
+import { useChatItem } from '@/lib/chat-context';
 import { keys } from '@/lib/query';
 import { routes } from '@/lib/routes';
 import { formatDuration, formatStarted, runStatusLook } from '@/lib/run-status';
@@ -61,6 +62,10 @@ export function ExecutionsPage({ projectId }: { projectId: string }) {
   const [isAllCycles, setIsAllCycles] = useState(false);
   const [triageId, setTriageId] = useState<string | null>(null);
   const shown = runs.rows ? inCycle(runs.rows, isAllCycles ? null : cycle?.id ?? null) : null;
+  // The run whose triage is open is what a chat message is about.
+  const triageCase = runs.rows?.find(({ id }) => id === triageId)?.testCaseIds[0];
+  const triageName = testCases.data?.find(({ id }) => id === triageCase)?.title;
+  useChatItem(triageId ? { type: 'execution', id: triageId, name: triageName || triageId.slice(0, 8) } : null);
 
   return (
     <div className="flex flex-col gap-8">
