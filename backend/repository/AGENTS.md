@@ -20,6 +20,7 @@ This area provides the common persistence interface and its JSON and PostgreSQL 
 | `backend/repository/bug_report_repository.py` / `postgres_bug_report_repository.py` | Bug reports (`backend/database/bug_report_store.json` or the `bug_reports` table) |
 | `backend/repository/visual_repository.py` / `postgres_visual_repository.py` | Visual reports and baselines (`backend/database/visual_store.json` or the `visual_reports` and `visual_baselines` tables); images live on disk |
 | `backend/repository/accessibility_repository.py` / `postgres_accessibility_repository.py` | Accessibility reports, JSON (`backend/database/accessibility_report_store.json`) and SQL |
+| `backend/repository/golden_repository.py` / `postgres_golden_repository.py` | Golden cases and scores per project (spec 0023), JSON (`backend/database/golden_store.json`) and SQL |
 
 ## Conventions
 
@@ -31,6 +32,7 @@ This area provides the common persistence interface and its JSON and PostgreSQL 
 * Chat, token usage, and object repository stores follow the same provider setting as `get_project_repository()`.
 * A chat action's status changes only through `compare_and_set_action_status`.
 * JSON stores write through a temp file plus an atomic rename, under a process lock.
+* Every change to a project's golden set goes through `GoldenRepository.mutate(project_id, fn)`, which saves the list `fn` returns all or nothing. The SQL version takes a PostgreSQL advisory lock on the project first, so two imports never interleave. Deleting a golden case keeps its scores and only clears `golden_test_case_id`.
 * Script heals live outside test case records. Every test case heal change goes through `ScriptHealStore.mutate(test_case_id, fn)` so one suggestion and retention rules stay atomic.
 
 ## Gotchas

@@ -897,3 +897,49 @@ class VisualBaselineDB(Base):
             sqlite_where=text("active"),
         ),
     )
+
+
+class GoldenTestCaseDB(Base):
+    """One reference test case of a project's golden dataset (spec 0023)."""
+    __tablename__ = "golden_test_cases"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    ref_id = Column(String(50), nullable=False)
+    title = Column(String(200), nullable=False)
+    preconditions = Column(JSON, nullable=False, default=list)
+    steps = Column(JSON, nullable=False, default=list)
+    expected_result = Column(Text, nullable=False)
+    source = Column(String(20), nullable=False)
+    source_ref = Column(Text, nullable=True)
+    # Not a foreign key: a promoted copy outlives its test case.
+    source_test_case_id = Column(UUID(as_uuid=True), nullable=True, index=True)
+    ai_provenance = Column(JSON, nullable=False, default=dict)
+    created_by = Column(String(255), nullable=False, default="")
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    __table_args__ = (
+        # Backstop for the service's case insensitive ref id check (AC-13).
+        Index("uq_golden_test_cases_project_ref", "project_id", "ref_id", unique=True),
+    )
+
+
+class GoldenScoreDB(Base):
+    """The stored LLM judgment of one test case against its project's golden set (spec 0023)."""
+    __tablename__ = "golden_scores"
+
+    test_case_id = Column(UUID(as_uuid=True), ForeignKey("test_cases.id", ondelete="CASCADE"), primary_key=True)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    score = Column(Float, nullable=False)
+    verdict = Column(String(20), nullable=False)
+    reason = Column(String(200), nullable=False, default="")
+    golden_test_case_id = Column(
+        UUID(as_uuid=True), ForeignKey("golden_test_cases.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    golden_ref_id = Column(String(50), nullable=True)
+    golden_title = Column(String(200), nullable=True)
+    test_case_hash = Column(String(64), nullable=False)
+    golden_set_fingerprint = Column(String(64), nullable=False)
+    ai_provenance = Column(JSON, nullable=False, default=dict)
+    scored_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)

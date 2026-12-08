@@ -8,7 +8,7 @@ Where data enters the system, where it is stored, and which outside services rec
 flowchart LR
     users["Users<br>(QA engineers, leads, admins)"]
     jira_in["Jira stories and issues"]
-    uploads["Uploaded requirements<br>and knowledge files"]
+    uploads["Uploaded requirements,<br>knowledge files, and golden case files"]
 
     subgraph server["Organisation's server"]
         api["FastAPI backend<br>and single page app"]
@@ -49,9 +49,9 @@ flowchart LR
 | From → to | Data categories | Personal data possible | Masked |
 |---|---|---|---|
 | Users → backend | Account details (name, email, role), requirements, chat messages, edits, approvals | Yes: user accounts; any personal data users type into requirements or chat | Not applicable (stays on the server) |
-| Jira → backend | Stories, issues, comments, reporter and assignee names | Yes | Not applicable |
-| Backend → store | Everything above, plus generated scenarios, test cases, scripts, results, screenshots, token usage, audit log, AI provenance | Yes | No; credentials are encrypted in the vault |
-| Backend → LLM providers (OpenAI, Anthropic, Groq, Google Gemini, NVIDIA NIM) | Prompts from requirements, stories, scenarios, test cases, page text, test data, error logs, chat; screenshots for visual triage | Yes, in free text and screenshots | Yes for text while masking is on (with the exceptions above); screenshots are not masked |
+| Jira → backend | Stories, issues, comments, reporter and assignee names; the summary and description of test issues a JQL query finds, for a golden case import (spec 0023) | Yes | Not applicable |
+| Backend → store | Everything above, plus generated scenarios, test cases, golden test cases and their scores, scripts, results, screenshots, token usage, audit log, AI provenance | Yes | No; credentials are encrypted in the vault |
+| Backend → LLM providers (OpenAI, Anthropic, Groq, Google Gemini, NVIDIA NIM) | Prompts from requirements, stories, scenarios, test cases, golden test cases (judged against test cases, spec 0023), the text of uploaded PDF and DOCX golden case files and of Jira test issues (golden case extraction, spec 0023), page text, test data, error logs, chat; screenshots for visual triage | Yes, in free text and screenshots | Yes for text while masking is on (with the exceptions above); screenshots are not masked |
 | Backend → Ollama | Same as the other LLM providers | Yes | Yes for text |
 | Backend → LangSmith | Masked prompts and answers, agent span inputs and outputs, model names, token counts | Names and free text only | Yes |
 | Backend → RAGFlow | Uploaded knowledge files and requirement text as uploaded; search queries | Yes, whatever the files contain | No |

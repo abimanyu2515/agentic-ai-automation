@@ -241,6 +241,21 @@ class VisualConfig(BaseModel):
         return f"{self.viewport_width}x{self.viewport_height}"
 
 
+class GoldenDatasetConfig(BaseModel):
+    """Golden dataset limits (spec 0023)."""
+    max_upload_mb: int = Field(default=10, ge=1)
+    max_cases: int = Field(default=2000, ge=1)
+    extract_chunk_chars: int = Field(default=20000, ge=1000)
+    max_extract_chunks: int = Field(default=10, ge=1)
+    jira_page_size: int = Field(default=100, ge=1, le=100)
+    shortlist_size: int = Field(default=3, ge=1, le=3)
+    shortlist_min_similarity: float = Field(default=0.2, ge=0, le=1)
+    match_threshold: float = Field(default=80, ge=0, le=100)
+    partial_threshold: float = Field(default=60, ge=0, le=100)
+    judge_timeout_seconds: int = Field(default=60, ge=1)
+    extract_timeout_seconds: int = Field(default=180, ge=1)
+
+
 class ChatConfig(BaseModel):
     """Chat assistant (spec 0005). Defaults live under `chat:` in
     default_config.yaml; CHAT_* env vars override them."""
@@ -362,6 +377,7 @@ class Settings(BaseSettings):
     object_repository: ObjectRepositoryConfig = ObjectRepositoryConfig()
     accessibility: AccessibilityConfig = AccessibilityConfig()
     visual: VisualConfig = VisualConfig()
+    golden_dataset: GoldenDatasetConfig = GoldenDatasetConfig()
     chat: ChatConfig = ChatConfig()
     token_usage: TokenUsageConfig = TokenUsageConfig()
     auth: AuthConfig = AuthConfig()

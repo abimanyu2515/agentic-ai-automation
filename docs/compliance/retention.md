@@ -6,6 +6,8 @@ The limits are the shipped defaults in `backend/config/default_config.yaml` and 
 
 Storage is the JSON store under `backend/database/` by default, or PostgreSQL when configured (see `backend/database/AGENTS.md`). "Where it lives" names both where they differ.
 
+Some inputs are never stored, so they have no limit. A golden case file uploaded for import (CSV, XLSX, JSON, PDF, or DOCX) and the Jira issues read for a golden import (spec 0023) are parsed in memory for the preview and then dropped; only the rows a person confirms are stored, as golden test cases.
+
 ## Retention
 
 | Data | Limit | Source |
@@ -20,6 +22,7 @@ Storage is the JSON store under `backend/database/` by default, or PostgreSQL wh
 | Knowledge documents deleted locally, resweep of the RAGFlow copy | 30 minutes | `config:rag.delete_resweep_minutes` |
 | Accessibility scan marked stale | 900 seconds | `config:accessibility.scan_stale_after_seconds` |
 | Visual scan marked stale | 900 seconds | `config:visual.scan_stale_after_seconds` |
+| Golden scoring run progress (in memory) | 3600 seconds | `backend.services.golden_scoring_jobs:FINISHED_JOB_TTL_SECONDS` |
 | Jira defect details cache (in memory) | 300 seconds | `backend.services.defect_cache:DEFECT_CACHE_TTL_SECONDS` |
 | Prompts and answers held by LLM providers | set by the provider | `external` |
 | Traces held by LangSmith | set by the provider | `external` |
@@ -33,6 +36,7 @@ Storage is the JSON store under `backend/database/` by default, or PostgreSQL wh
 | AI provenance fields | kept until deleted | `none` |
 | Uploaded knowledge files | kept until deleted | `none` |
 | Requirements, scenarios, and test cases | kept until deleted | `none` |
+| Golden test cases and golden scores | kept until deleted | `none` |
 | Bug reports, accessibility reports, and visual reports | kept until deleted | `none` |
 | User accounts | kept until deleted | `none` |
 | Project credentials in the vault | kept until deleted | `none` |
@@ -54,6 +58,7 @@ The weekly healing digest queue removes an entry once every recipient has receiv
 | AI provenance fields | `ai_provenance` on scenarios, test cases, results, bug reports, and script heals | Same as the item it describes |
 | Uploaded knowledge files | `data/projects/<project>/`, `documents` and `knowledge_entries` tables, and RAGFlow | While the project exists |
 | Requirements, scenarios, and test cases | `requirements`, `scenarios`, `test_cases` tables, or the JSON project store | While the project exists |
+| Golden test cases and golden scores | `golden_test_cases`, `golden_scores` tables, or `backend/database/golden_store.json` | While the project exists; removed with the project, a score with its test case |
 | Bug reports, accessibility reports, and visual reports | `bug_reports`, `accessibility_reports`, `visual_reports` tables | 1 year |
 | User accounts | `users` table | 1 year after last sign in, then disable and remove |
 | Project credentials in the vault | `backend/database/vault.json` (encrypted) | While the project exists; removed with it |

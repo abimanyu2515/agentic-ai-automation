@@ -106,7 +106,22 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.config.settings import get_settings
-from backend.services.golden_dataset_service import get_golden_dataset_service
+from backend.models.golden import (
+    GoldenCaseInput,
+    GoldenImportConfirm,
+    GoldenJiraPreviewRequest,
+    GoldenPromoteRequest,
+    GoldenScoringRunRequest,
+)
+from backend.services.golden_dataset_service import (
+    GoldenDatasetService,
+    GoldenImportError,
+    check_extension,
+    read_limited,
+    template_csv,
+)
+from backend.services.golden_scoring_jobs import NoGoldenCases, RunAlreadyGoing, get_golden_scoring_jobs
+from backend.services.golden_scoring_service import GoldenScoringService
 from backend.services.project_service import ProjectService
 from backend.services.workflow_service import WorkflowService
 from backend.services.grounded_playwright_service import GroundedPlaywrightScriptService
@@ -1953,16 +1968,204 @@ def get_test_cases(
 
 
 # Registered before /testcases/{test_case_id} so the path is never read as an id.
+# Spec 0023, AC-21: reads stored scores only; stays on TestCases.view.
 @app.get("/api/v1/projects/{project_id}/testcases/golden-dataset-comparison")
 def get_golden_dataset_comparison(
     project_id: UUID,
     user: UserDB = Depends(require_project_permission("TestCases", "view")),
 ):
-    golden = get_golden_dataset_service()
-    return {
-        str(tc.id): golden.compare_test_case(tc.model_dump(mode="json"))
-        for tc in project_service.get_test_cases_for_project(project_id)
-    }
+    return GoldenScoringService().comparison(
+        project_id, project_service.get_test_cases_for_project(project_id)
+    )
+
+
+# Golden dataset per project (spec 0023). Fixed /golden-cases paths stay
+# registered before /golden-cases/{golden_id}.
+
+def _golden_error(exc: GoldenImportError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.get("/api/v1/projects/{project_id}/golden-cases")
+def list_golden_cases(
+    project_id: UUID,
+    gaps_only: bool = False,
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "view")),
+):
+    return GoldenDatasetService().list_view(
+        project_id,
+        project_service.get_test_cases_for_project(project_id),
+        gaps_only=gaps_only,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.get("/api/v1/projects/{project_id}/golden-cases/template.csv")
+def download_golden_template(
+    project_id: UUID,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "view")),
+):
+    return Response(
+        content=template_csv(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="golden-cases-template.csv"'},
+    )
+
+
+@app.post("/api/v1/projects/{project_id}/golden-cases", status_code=status.HTTP_201_CREATED)
+def add_golden_case(
+    project_id: UUID,
+    body: GoldenCaseInput,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "create")),
+):
+    try:
+        return GoldenDatasetService().add_case(project_id, body, user.email)
+    except GoldenImportError as exc:
+        raise _golden_error(exc)
+
+
+@app.delete("/api/v1/projects/{project_id}/golden-cases")
+def delete_all_golden_cases(
+    project_id: UUID,
+    confirm: bool = False,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "delete")),
+    db: Session = Depends(get_db),
+):
+    if not confirm:
+        raise HTTPException(status_code=400, detail="Deleting every golden case needs confirm=true")
+    deleted = GoldenDatasetService().delete_all(project_id)
+    log_audit(db, user.id, project_id, "DELETE_ALL", "GOLDEN_DATASET", {"deleted": deleted})
+    return {"deleted": deleted}
+
+
+@app.post("/api/v1/projects/{project_id}/golden-cases/promote")
+def promote_to_golden(
+    project_id: UUID,
+    body: GoldenPromoteRequest,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "create")),
+    db: Session = Depends(get_db),
+):
+    try:
+        result = GoldenDatasetService().promote(
+            project_id, body, project_service.get_test_cases_for_project(project_id), user.email,
+        )
+    except GoldenImportError as exc:
+        raise _golden_error(exc)
+    log_audit(db, user.id, project_id, "PROMOTE", "GOLDEN_DATASET", {
+        "promoted": result.promoted, "refreshed": result.refreshed, "skipped": len(result.skipped),
+    })
+    return result
+
+
+@app.post("/api/v1/projects/{project_id}/golden-cases/import/preview")
+def preview_golden_import(
+    project_id: UUID,
+    file: UploadFile = File(...),
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "create")),
+):
+    service = GoldenDatasetService()
+    try:
+        check_extension(file.filename or "")
+        data = read_limited(file.file, service.limits.max_upload_bytes)
+        return service.preview_upload(file.filename or "", data)
+    except GoldenImportError as exc:
+        raise _golden_error(exc)
+
+
+@app.post("/api/v1/projects/{project_id}/golden-cases/import/jira/preview")
+def preview_golden_jira_import(
+    project_id: UUID,
+    body: GoldenJiraPreviewRequest,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "create")),
+):
+    try:
+        return GoldenDatasetService().preview_jira(body.jql)
+    except GoldenImportError as exc:
+        raise _golden_error(exc)
+
+
+@app.post("/api/v1/projects/{project_id}/golden-cases/import/confirm")
+def confirm_golden_import(
+    project_id: UUID,
+    body: GoldenImportConfirm,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "create")),
+    db: Session = Depends(get_db),
+):
+    try:
+        result = GoldenDatasetService().confirm(project_id, body, user.email)
+    except GoldenImportError as exc:
+        raise _golden_error(exc)
+    log_audit(db, user.id, project_id, "IMPORT", "GOLDEN_DATASET", {
+        "mode": body.mode, "source": body.source, "source_ref": body.source_ref, **result.model_dump(),
+    })
+    return result
+
+
+@app.put("/api/v1/projects/{project_id}/golden-cases/{golden_id}")
+def update_golden_case(
+    project_id: UUID,
+    golden_id: UUID,
+    body: GoldenCaseInput,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "edit")),
+):
+    try:
+        return GoldenDatasetService().update_case(project_id, golden_id, body, user.email)
+    except GoldenImportError as exc:
+        raise _golden_error(exc)
+
+
+@app.delete("/api/v1/projects/{project_id}/golden-cases/{golden_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_golden_case(
+    project_id: UUID,
+    golden_id: UUID,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "delete")),
+):
+    try:
+        GoldenDatasetService().delete_case(project_id, golden_id)
+    except GoldenImportError as exc:
+        raise _golden_error(exc)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post("/api/v1/projects/{project_id}/golden-scoring-runs", status_code=status.HTTP_202_ACCEPTED)
+def start_golden_scoring_run(
+    project_id: UUID,
+    body: GoldenScoringRunRequest | None = None,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "create")),
+    db: Session = Depends(get_db),
+):
+    rescore_all = bool(body and body.rescore_all)
+
+    def audit(job):
+        # AC-25: written in the request, before the worker thread starts.
+        log_audit(db, user.id, project_id, "SCORE_RUN", "GOLDEN_DATASET", {
+            "run_id": str(job.id), "total": job.total, "rescore_all": rescore_all,
+        })
+
+    try:
+        job = get_golden_scoring_jobs().start_run(
+            project_id, project_service.get_test_cases_for_project(project_id), rescore_all, before_start=audit,
+        )
+    except NoGoldenCases:
+        raise HTTPException(status_code=422, detail="project has no golden cases")
+    except RunAlreadyGoing as exc:
+        raise HTTPException(status_code=409, detail={"message": "A scoring run is already going", "run_id": str(exc.run_id)})
+    return {"run_id": str(job.id), "total": job.total}
+
+
+@app.get("/api/v1/projects/{project_id}/golden-scoring-runs/{run_id}")
+def get_golden_scoring_run(
+    project_id: UUID,
+    run_id: UUID,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "view")),
+):
+    job = get_golden_scoring_jobs().get(project_id, run_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    return job.view()
 
 
 # Script heals (spec 0011, AC-12, AC-13). Registered before the

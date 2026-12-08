@@ -127,6 +127,36 @@
     "updated_at",
     "video_path"
   ],
+  "golden_scores": [
+    "ai_provenance",
+    "golden_ref_id",
+    "golden_set_fingerprint",
+    "golden_test_case_id",
+    "golden_title",
+    "project_id",
+    "reason",
+    "score",
+    "scored_at",
+    "test_case_hash",
+    "test_case_id",
+    "verdict"
+  ],
+  "golden_test_cases": [
+    "ai_provenance",
+    "created_at",
+    "created_by",
+    "expected_result",
+    "id",
+    "preconditions",
+    "project_id",
+    "ref_id",
+    "source",
+    "source_ref",
+    "source_test_case_id",
+    "steps",
+    "title",
+    "updated_at"
+  ],
   "healing_runs": [
     "finished_at",
     "id",

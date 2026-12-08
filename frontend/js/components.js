@@ -190,6 +190,40 @@ export function aiLabel(provenance, { unknownIsAI = false, label = 'AI' } = {}) 
   return `<span class="badge badge-ai" title="${escapeHTML(lines.join('\n'))}">${escapeHTML(text)}</span>`;
 }
 
+// Spec 0023, AC-20 and AC-21: one cell of the Test Cases golden match column.
+const GOLDEN_VERDICT_COLOR = {
+  match: 'var(--color-success)',
+  partial: 'var(--color-warning)',
+  no_match: 'var(--color-danger)',
+};
+const GOLDEN_VERDICT_TEXT = { match: 'Match', partial: 'Partial', no_match: 'No match' };
+
+export function goldenMatchCell(entry) {
+  const muted = 'font-size: 0.8rem; color: var(--text-muted);';
+  if (!entry || entry.status === 'na') {
+    return `<span style="${muted}" title="This project has no golden cases yet">N/A</span>`;
+  }
+  if (entry.status === 'not_scored') {
+    return `<span style="${muted}" title="Not scored against the golden dataset yet">Not scored</span>`;
+  }
+  const lines = [`Verdict: ${GOLDEN_VERDICT_TEXT[entry.verdict] || entry.verdict}`];
+  if (entry.reason) lines.push(`Why: ${entry.reason}`);
+  lines.push(entry.golden_test_case
+    ? `Golden case: ${entry.golden_test_case.ref_id} ${entry.golden_test_case.title || ''}`
+    : 'Golden case: none similar');
+  if (entry.scored_at) lines.push(`Scored: ${new Date(entry.scored_at).toLocaleString()}`);
+  if (entry.stale) lines.push('Stale: the test case or the golden set changed since this score. Rescore it.');
+  const color = entry.stale ? 'var(--text-muted)' : (GOLDEN_VERDICT_COLOR[entry.verdict] || 'var(--text-muted)');
+  const ai = aiLabel(entry.ai_provenance?.score);
+  return `
+    <div style="font-size: 0.8rem; font-weight: 600; color: ${color};${entry.stale ? ' opacity: 0.7;' : ''}" title="${escapeHTML(lines.join('\n'))}">
+      ${Math.round(entry.similarity_percentage)}%
+      <span style="font-weight: 400;">${escapeHTML(GOLDEN_VERDICT_TEXT[entry.verdict] || '')}</span>
+    </div>
+    ${entry.stale ? '<div style="font-size: 0.7rem; color: var(--text-muted);">stale, rescore</div>' : ''}
+    ${ai}`;
+}
+
 function approverLine(item) {
   if (!item.reviewer) return '';
   const date = item.approved_at ? ` on ${new Date(item.approved_at).toLocaleDateString()}` : '';
@@ -542,14 +576,9 @@ export const Components = {
       const hasScript = !!tc.playwright_script;
 
       // Get golden dataset comparison
-      const goldComparison = goldenDatasetComparison[tc.id] || {};
-      const matchPercentage = goldComparison.similarity_percentage || 0;
-      const matchFound = goldComparison.match_found || false;
-      const matchColor = matchPercentage >= 80 ? 'var(--color-success)' : 
-                         matchPercentage >= 60 ? 'var(--color-warning)' : 
-                         matchPercentage > 0 ? 'var(--color-danger)' : 'var(--text-muted)';
-      
-      const matchDisplay = matchFound ? `${matchPercentage}%` : 'N/A';
+      // Spec 0023, AC-21: N/A without golden cases, Not scored, or the stored score.
+      const goldComparison = goldenDatasetComparison[tc.id] || { status: 'na' };
+      const goldenCell = goldenMatchCell(goldComparison);
 
       // Render notes for testcase
       const notes = notesMap[tc.id] || [];
@@ -597,9 +626,7 @@ export const Components = {
             <input type="number" step="0.01" min="0" max="1" class="form-control" id="tc-conf-in-${tc.id}" value="${tc.confidence}" style="display: none; padding: 4px 8px; font-size: 0.85rem; width: 70px;" onclick="event.stopPropagation();" />
           </td>
           <td>
-            <div style="font-size: 0.8rem; font-weight: 600; color: ${matchColor};" title="${matchFound ? 'Match found in golden dataset' : 'No matching golden test case'}">
-              ${matchDisplay}
-            </div>
+            ${goldenCell}
           </td>
           <td>
             ${tc.evaluation_status === 'approved' ? `

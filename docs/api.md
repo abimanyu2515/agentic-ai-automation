@@ -122,6 +122,7 @@ Spec 0020. Every `GET` route checks its caller too: `401` without a login (a Bea
 | `/projects/{id}/scenarios`, `/scenarios/{sid}/notes` | `Scenarios.view` | access; notes resolve the project from the scenario |
 | `/projects/{id}/testcases` | `TestCases.view` | access; or the secret |
 | `/projects/{id}/testcases/{tid}`, `/testcases/script-heals`, `/testcases/golden-dataset-comparison`, `/testcases/{tid}/notes` | `TestCases.view` | access, owns the test case |
+| `/projects/{id}/golden-cases`, `/golden-cases/template.csv`, `/golden-scoring-runs/{run_id}` | `GoldenDataset.view` | access; a run of another project is `404` |
 | `/playwright/workspace?project_id=` | `TestCases.view` | project from the query; or the secret. In `test_case_ids` an unknown or foreign ID is skipped; a single foreign `test_case_id` is `404` |
 | `/projects/{id}/script-generation-jobs/{jid}` | `Playwright.view` | access, owns the job |
 | `/projects/{id}/releases`, `/cycles`, `/releases/{rid}/cycles` | `Executions.view` | access; release cycles resolve the project from the release |
@@ -532,30 +533,100 @@ GET /api/v1/projects/{project_id}/testcases
 
 ---
 
-### Golden Dataset Comparison
+### Golden Dataset
 
+Spec 0023. Each project keeps its own golden test cases (the reference cases a team trusts), and each test case is judged against them by the LLM. All routes are under `/api/v1/projects/{project_id}`, check project access, and only ever read or write that project's golden cases and scores. A golden case or run id of another project answers `404`.
+
+| Route | Method | Permission | Does |
+|---|---|---|---|
+| `/golden-cases` | GET | `GoldenDataset.view` | Lists golden cases. Query: `gaps_only`, `limit` (default 50, max 500), `offset` |
+| `/golden-cases/template.csv` | GET | `GoldenDataset.view` | A CSV with the five import headers and one example row |
+| `/golden-cases` | POST | `GoldenDataset.create` | Adds one case by hand (`source: manual`); `409` on a ref id clash |
+| `/golden-cases/import/preview` | POST | `GoldenDataset.create` | Parses an uploaded file; stores nothing |
+| `/golden-cases/import/jira/preview` | POST | `GoldenDataset.create` | Reads the issues a JQL query finds; stores nothing |
+| `/golden-cases/import/confirm` | POST | `GoldenDataset.create` | Stores previewed rows with Merge or Replace |
+| `/golden-cases/promote` | POST | `GoldenDataset.create` | Copies approved test cases into the golden set |
+| `/golden-cases/{golden_id}` | PUT | `GoldenDataset.edit` | Edits one case; keeps its `source`; `409` on a ref id clash |
+| `/golden-cases/{golden_id}` | DELETE | `GoldenDataset.delete` | Deletes one case (`204`) |
+| `/golden-cases?confirm=true` | DELETE | `GoldenDataset.delete` | Deletes every case; `400` without `confirm=true` |
+| `/golden-scoring-runs` | POST | `GoldenDataset.create` | Starts a scoring run (`202`) |
+| `/golden-scoring-runs/{run_id}` | GET | `GoldenDataset.view` | Progress of a run |
+| `/testcases/golden-dataset-comparison` | GET | `TestCases.view` | Stored scores per test case |
+
+A project holds at most 2,000 golden cases; a confirm, add, or promote that would go past it answers `422` and saves nothing. Any add, edit, or delete makes every stored score of the project stale. Limits live under `golden_dataset:` in `backend/config/default_config.yaml`.
+
+**List** (`GET /golden-cases`)
+
+```json
+{
+  "items": [{ "id": "uuid", "ref_id": "GD-001", "title": "string", "preconditions": ["string"], "steps": ["string"], "expected_result": "string", "source": "upload", "source_ref": "cases.csv", "source_test_case_id": null, "ai_provenance": {}, "created_by": "a@b.c", "created_at": "iso", "updated_at": "iso" }],
+  "total": 1,
+  "counts_by_source": { "upload": 1, "promote": 0, "manual": 0, "jira": 0 },
+  "summary": { "count": 1, "average_score": 82.5, "scored_count": 4, "coverage_gaps": 0 }
+}
 ```
-GET /api/v1/projects/{project_id}/testcases/golden-dataset-comparison
+
+`average_score` and `coverage_gaps` are `null` until a fresh score exists. A coverage gap is a golden case no fresh `match` or `partial` score points at.
+
+**Import preview from a file** (`POST /golden-cases/import/preview`, multipart `file`)
+
+- The extension is checked first: anything but `.csv`, `.xlsx`, `.json`, `.pdf`, `.docx` answers `415`. A file over 10 MB answers `413`. The file is parsed in memory and never written to disk.
+- **CSV and XLSX**: columns `title`, `steps`, `expected_result` are required, `ref_id` and `preconditions` optional (headers trimmed, any case). In `steps` and `preconditions` each line is one item, and a leading `1.`, `2)`, or `-` is removed. CSV is UTF-8 (a BOM is fine), comma separated. XLSX reads the first sheet, formula results only. A missing required column answers `422` naming it.
+- **JSON**: an array of objects, or `{"cases": [...]}`, with the same keys (`steps` and `preconditions` as arrays). No LLM.
+- **PDF and DOCX**: the text (PDF pages; DOCX paragraphs and table rows) is split into chunks of at most 20,000 characters, and the LLM (analysis role) reads the test cases out of each chunk. Each row carries `ai_provenance.content` (model and prompt). More than 10 chunks answers `422` `document too large, split it or use CSV`. No text answers `422` `no text found (scanned PDF?)`. A chunk whose call fails twice answers `422` `extraction failed`; partial results are never returned. Rows past 2,000 are dropped and named in `warnings`.
+
+**Import preview from Jira** (`POST /golden-cases/import/jira/preview`)
+
+```json
+{ "jql": "project = QA AND issuetype = Test" }
 ```
 
-Needs `TestCases.view` and project access. Compares each test case of the project with the golden dataset PDF (`GoldenDatasetService`).
+Uses the Jira connection in `settings.jira` (spec 0008); `422` `Jira is not configured` when it has no credentials. Reads up to 2,000 issues, 100 per page, with only `summary` and `description`. A Jira error answers `422` with Jira's message. Issues go through the same LLM extraction, one golden case per issue; each row's `ref_id` and `source_ref` are its Jira key, so a later Merge updates those cases. More than 10 chunks of issues answers `422` `too many issues to extract at once, narrow the JQL or use CSV`. No matching issues returns an empty preview.
 
-**Response**: `200`, an object keyed by test case ID
+**Preview response** (both previews)
+
+```json
+{
+  "rows": [{ "ref_id": "TC-1", "title": "string", "preconditions": [], "steps": ["string"], "expected_result": "string", "errors": [], "ai_provenance": {}, "source_ref": null }],
+  "source_ref": "cases.pdf",
+  "counts": { "valid": 1, "invalid": 0 },
+  "warnings": []
+}
+```
+
+A row is invalid with no title, a title over 200 characters, no steps, no expected result, or a `ref_id` used by an earlier row of the same file.
+
+**Import confirm** (`POST /golden-cases/import/confirm`)
+
+```json
+{ "mode": "merge", "source": "upload", "source_ref": "cases.csv", "rows": [ ...preview rows, edited... ] }
+```
+
+`mode` is `merge` or `replace`; `source` is `upload` or `jira`. Rows are checked again and invalid ones are skipped. **Merge** updates a case whose `ref_id` matches (any case) and adds the rest; **Replace** deletes every golden case of the project first. Either is all or nothing. Rows without a `ref_id` get the next `GD-001` style id. A Jira row's `source_ref` is its key; other rows take the request's `source_ref`. `ai_provenance` is kept only for `jira` rows and for `upload` rows from a `.pdf` or `.docx` file. Response: `{ "added": 3, "updated": 0, "deleted": 0, "skipped": 1 }`. Writes an audit entry (`GOLDEN_DATASET`, `IMPORT`).
+
+**Promote** (`POST /golden-cases/promote`, `{"test_case_ids": ["uuid"]}`): stores a frozen copy of each approved test case (`source: promote`); a second promote refreshes the copy. A test case that is not approved is skipped with `"not approved"`. Response: `{ "promoted": 1, "refreshed": 0, "skipped": [{ "test_case_id": "uuid", "reason": "not approved" }] }`. Audit action `PROMOTE`; delete all writes `DELETE_ALL`.
+
+**Scoring run** (`POST /golden-scoring-runs`, body `{"rescore_all": false}`): scores the test cases whose score is missing or stale (all of them with `rescore_all`), in the background. Returns `202` `{ "run_id": "uuid", "total": 12 }`. `422` `project has no golden cases`; `409` `{"run_id": ...}` when a run is already going. Audit action `SCORE_RUN`. `GET /golden-scoring-runs/{run_id}` returns `{ "status": "running", "total": 12, "done": 5, "failed_count": 0, "failures": [] }`; a finished run stays readable for one hour, and a restart loses a running one (`404` `run not found`; saved scores stay).
+
+**Comparison** (`GET /testcases/golden-dataset-comparison`): reads stored scores only, never the LLM.
 
 ```json
 {
   "uuid": {
+    "status": "scored",
     "match_found": true,
-    "similarity_percentage": 82.5,
-    "title_similarity": 70.0,
-    "steps_similarity": 88.1,
-    "expected_result_similarity": 75.0,
-    "golden_test_case": { "ref_id": "TC-1", "title": "string" }
+    "similarity_percentage": 85.0,
+    "verdict": "match",
+    "reason": "Same login flow and outcome.",
+    "golden_test_case": { "id": "uuid", "ref_id": "GD-001", "title": "string" },
+    "stale": false,
+    "scored_at": "iso",
+    "ai_provenance": { "score": { "model": "string", "role": "analysis", "prompts": ["string"] } }
   }
 }
 ```
 
-A test case with no match gets `{"match_found": false, "similarity_percentage": 0.0, "details": "..."}`.
+`status` is `na` when the project has no golden cases, `not_scored` when the test case has no score, else `scored`; the other fields are `null` (or `false`) unless `scored`. The verdict comes from the score: 80 or more `match`, 60 to 79 `partial`, below 60 `no_match`.
 
 ---
 
