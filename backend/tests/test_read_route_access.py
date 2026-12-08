@@ -50,6 +50,109 @@ def test_every_get_route_needs_a_login_or_a_secret(client, monkeypatch):
     assert wrong == []
 
 
+# ------------------------------------------- a missing or malformed project_id
+# workspace_or_project_permission once typed `project_id`, so FastAPI answered
+# 422 for a bad ID before the login was checked, and an anonymous caller never
+# saw the 401. These pin the order: login first, then the ID.
+
+# The five read routes that use workspace_or_project_permission.
+_WORKSPACE_OR_USER_PATH_ROUTES = [
+    "/api/v1/projects/{project_id}/testcases",
+    "/api/v1/projects/{project_id}/executions",
+    "/api/v1/projects/{project_id}/accessibility/gate",
+    "/api/v1/projects/{project_id}/visual/gate",
+]
+_WORKSPACE_URL = "/api/v1/playwright/workspace"
+
+
+# covers: AC-1
+def test_every_get_route_needs_a_login_even_with_a_malformed_project_id_in_the_path(client, monkeypatch):
+    monkeypatch.setattr(auth_module, "is_running_tests", lambda: False)
+    monkeypatch.setattr(main_module.get_settings().chat, "enabled", True)
+
+    wrong = []
+    for route in app.routes:
+        if not isinstance(route, APIRoute) or "GET" not in route.methods:
+            continue
+        url = route.path
+        for name in route.param_convertors:
+            value = "not-a-uuid" if name == "project_id" else str(uuid4())
+            url = url.replace("{" + name + "}", value)
+        status_code = client.get(url).status_code
+        if status_code != 401:
+            wrong.append((route.path, status_code))
+    assert wrong == []
+
+
+# covers: AC-1
+@pytest.mark.parametrize("query", [{}, {"project_id": ""}, {"project_id": "not-a-uuid"}],
+                         ids=["missing", "empty", "malformed"])
+def test_the_workspace_route_needs_a_login_before_it_checks_the_query_project_id(client, monkeypatch, query):
+    monkeypatch.setattr(auth_module, "is_running_tests", lambda: False)
+
+    response = client.get(_WORKSPACE_URL, params={**query, "test_case_id": str(uuid4())})
+
+    assert response.status_code == 401
+
+
+# covers: AC-1, AC-8
+@pytest.mark.parametrize("query", [{}, {"project_id": "not-a-uuid"}], ids=["missing", "malformed"])
+def test_a_wrong_secret_with_a_bad_project_id_is_401_not_422(client, monkeypatch, query):
+    monkeypatch.setattr(auth_module, "is_running_tests", lambda: False)
+
+    response = client.get(_WORKSPACE_URL, params={**query, "test_case_id": str(uuid4())},
+                          headers={"X-Webhook-Secret": "wrong"})
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize("query", [{}, {"project_id": ""}, {"project_id": "not-a-uuid"}],
+                         ids=["missing", "empty", "malformed"])
+def test_a_signed_in_reader_with_a_bad_query_project_id_gets_422(client, full, sign_in, query):
+    tester = sign_in("Tester", projects=[full.a_project])
+
+    response = client.get(_WORKSPACE_URL, params={**query, "test_case_id": str(full.a_case)}, headers=tester.headers)
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("path", _WORKSPACE_OR_USER_PATH_ROUTES)
+def test_a_signed_in_reader_with_a_malformed_path_project_id_gets_422(client, full, sign_in, path):
+    tester = sign_in("Tester", projects=[full.a_project])
+
+    response = client.get(path.format(project_id="not-a-uuid"), headers=tester.headers)
+
+    assert response.status_code == 422
+
+
+# covers: AC-8. The secret skips the dependency's own parsing, so the route's
+# typed project_id must still refuse a bad ID.
+@pytest.mark.parametrize("path", _WORKSPACE_OR_USER_PATH_ROUTES)
+def test_the_workspace_secret_with_a_malformed_path_project_id_gets_422(client, webhook_headers, path):
+    response = client.get(path.format(project_id="not-a-uuid"), headers=webhook_headers())
+
+    assert response.status_code == 422
+
+
+def test_the_workspace_secret_with_a_malformed_query_project_id_gets_422(client, webhook_headers):
+    response = client.get(_WORKSPACE_URL, params={"project_id": "not-a-uuid", "test_case_id": str(uuid4())},
+                          headers=webhook_headers())
+
+    assert response.status_code == 422
+
+
+# covers: AC-2. Access is checked on the project the route serves (the path),
+# so a query project_id the caller can read must not unlock another project.
+@pytest.mark.parametrize("path", _WORKSPACE_OR_USER_PATH_ROUTES[:2])
+def test_a_query_project_id_cannot_override_the_path_project(client, full, sign_in, path):
+    tester = sign_in("Tester", projects=[full.a_project])
+
+    response = client.get(path.format(project_id=full.b_project), params={"project_id": str(full.a_project)},
+                          headers=tester.headers)
+
+    assert response.status_code == 403
+
+
 # covers: AC-13
 def test_a_read_without_login_logs_no_login(client, full, monkeypatch, caplog):
     monkeypatch.setattr(auth_module, "is_running_tests", lambda: False)
