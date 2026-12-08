@@ -1,6 +1,6 @@
 """Let bug reports come from accessibility findings.
 
-Spec 0011, AC-6 and AC-7: an accessibility bug from a standalone scan has no
+Spec 0021, AC-6 and AC-7: an accessibility bug from a standalone scan has no
 run and no test case, so `execution_id` and `test_case_id` become nullable.
 Existing rows keep their values; this only relaxes nullability.
 

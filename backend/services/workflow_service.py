@@ -1412,7 +1412,7 @@ def _run_execution(
             visual_regression_agent.visual_service.relink_execution(result.id, execution_id)
             relink_screenshots(result.id, execution_id)
             if result.id != execution_id:
-                # Spec 0011: accessibility bugs drafted in this run point at the run too.
+                # Spec 0021: accessibility bugs drafted in this run point at the run too.
                 a11y_bug_ids = {
                     f.bug_report_id
                     for report in final_state.accessibility_results

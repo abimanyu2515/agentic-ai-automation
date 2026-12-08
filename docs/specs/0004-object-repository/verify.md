@@ -24,14 +24,14 @@ _Steps derived from spec 0004 acceptance criteria. `/check verify` runs these; `
 - [x] Recon page path comes from the inspected URL path only: inspect `/booking/12345/details?x=1` → page pattern `/booking/*/details`, name `booking_details` → AC-1
 - [ ] Recon attributes and match counts come from the live page: an element with a duplicated class but a unique id → `css #id` is the main locator; a locator that matches nothing is dropped → AC-1
 - [x] Navigation links come from anchors in `nav` or `[role=navigation]`, saved as `nav` and not also as `link` → AC-1
-- [ ] Scan URLs: target URL, plus literal page patterns joined to the target origin, plus URLs named in test case steps; patterns with `*` are not visited → AC-3
-- [ ] Scan counts equal the sum of per page `ingest_recon` counts → AC-3
-- [ ] Manual edit sets `manually_edited = true`, `health = healthy`, `failure_count = 0` whatever the previous state → AC-4
-- [ ] Audit user is the signed in user, not the project owner → AC-12
+- [x] Scan URLs: target URL, plus literal page patterns joined to the target origin, plus URLs named in test case steps; patterns with `*` are not visited → AC-3
+- [x] Scan counts equal the sum of per page `ingest_recon` counts → AC-3
+- [x] Manual edit sets `manually_edited = true`, `health = healthy`, `failure_count = 0` whatever the previous state → AC-4
+- [x] Audit user is the signed in user, not the project owner → AC-12
 - [ ] Prompt URLs come from the test case steps plus the target URL path; a case visiting only unmapped pages has no OBJECT REPOSITORY section → AC-6
 - [ ] Prompt cap follows `object_repository.max_prompt_elements`: set it to 1 → one element listed and a warning logged → AC-6
-- [ ] Render resolves the project from scenario, requirement, project: call `/api/v1/playwright/workspace` with another project's `project_id` → locators still come from the test case's own project → AC-8
-- [ ] Locator timeout follows `object_repository.locator_timeout_ms` in the rendered block → AC-9
+- [x] Render resolves the project from scenario, requirement, project: call `/api/v1/playwright/workspace` with another project's `project_id` → locators still come from the test case's own project → AC-8
+- [x] Locator timeout follows `object_repository.locator_timeout_ms` in the rendered block → AC-9
 - [ ] Workspace run markers come from the `completed` payload `logs` (only `[OBJREPO]` lines, at most 2000); Python run markers come from the runner log lines → AC-10
 - [ ] The same `completed` webhook sent twice changes counters once (execution ID dedupe) → AC-10
 

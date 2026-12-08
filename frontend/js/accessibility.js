@@ -1,4 +1,4 @@
-// Accessibility section of the execution details screen (spec 0011, AC-12).
+// Accessibility section of the execution details screen (spec 0021, AC-12).
 // Shows the run's release gate, counts by impact, and the findings grouped as
 // violations and as items to check manually. Every control is a native element
 // (details and summary, buttons, links), so it works by keyboard.
@@ -220,7 +220,7 @@ export async function renderAccessibilitySection(container, projectId, execution
 
 
 // ---------------------------------------------------------------- standalone scans
-// The project page's "Run accessibility scan" (spec 0011, AC-10, AC-11, AC-12):
+// The project page's "Run accessibility scan" (spec 0021, AC-10, AC-11, AC-12):
 // a dialog with the page checklist, custom paths, and an include login option,
 // plus the list of past scan reports. Native controls only, so it all works by
 // keyboard; the dialog keeps focus inside while open and returns it on close.

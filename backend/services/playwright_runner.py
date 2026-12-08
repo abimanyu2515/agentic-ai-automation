@@ -164,7 +164,7 @@ class PlaywrightRunner:
         trusted_script: bool = False,
     ):
         self.timeout_seconds = timeout_seconds
-        # Spec 0011, AC-1: only real executions scan; script validation runs don't.
+        # Spec 0021, AC-1: only real executions scan; script validation runs don't.
         self.a11y_scan = a11y_scan
         # Spec 0013, AC-1: the run's capture settings (`VisualRegressionService.runner_settings`),
         # or None when the run takes no screenshots.
@@ -215,7 +215,7 @@ class PlaywrightRunner:
             except OSError:
                 pass
 
-        # Same for the last run's accessibility results (spec 0011, AC-1).
+        # Same for the last run's accessibility results (spec 0021, AC-1).
         a11y_path = run_dir / "a11y.json"
         if a11y_path.exists():
             try:
@@ -320,7 +320,7 @@ const __objrepoReadHarvest = (): any[] => {
 const __objrepoHarvested = new Set<string>(__objrepoReadHarvest().map((s) => s && s.url).filter(Boolean));
 let __objrepoHarvest: { stop(): Promise<void> } | null = null;
 
-// Accessibility scan (spec 0011): URLs are only recorded during the test, then
+// Accessibility scan (spec 0021): URLs are only recorded during the test, then
 // scanned with axe in afterEach on a timeout of its own, into a11y.json.
 const __a11yFile = __runnerPath.join(__dirname, 'a11y.json');
 const __a11ySettings = {
@@ -329,7 +329,7 @@ const __a11ySettings = {
   maxPages: Number(process.env.A11Y_MAX_PAGES) || 10,
   budgetMs: Number(process.env.A11Y_PAGE_BUDGET_MS) || 30000,
   maxNodesPerRule: Number(process.env.A11Y_MAX_NODES) || 50,
-  // Element screenshots of critical and serious violations (spec 0011, AC-7).
+  // Element screenshots of critical and serious violations (spec 0021, AC-7).
   maxShots: process.env.A11Y_MAX_SHOTS === undefined ? 10 : Number(process.env.A11Y_MAX_SHOTS) || 0,
   shotDir: __runnerPath.join(__dirname, 'a11y-shots'),
 };

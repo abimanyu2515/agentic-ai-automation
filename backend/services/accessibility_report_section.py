@@ -1,5 +1,5 @@
 """
-The Accessibility section of execution reports (spec 0011, AC-14).
+The Accessibility section of execution reports (spec 0021, AC-14).
 
 Both report engines use these helpers, so the HTML, PDF, and JUnit outputs say
 the same thing:

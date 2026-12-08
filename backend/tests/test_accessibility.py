@@ -1,4 +1,4 @@
-"""Accessibility Agent, slices 1 and 2 (spec 0011): AccessibilityService, AccessibilityAgent,
+"""Accessibility Agent, slices 1 and 2 (spec 0021): AccessibilityService, AccessibilityAgent,
 stores, runner wiring, graph order, the execution and gate routes, project settings,
 and AI guidance."""
 

@@ -476,12 +476,17 @@ header.top-nav {
   z-index: 1000;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--transition-fast);
+  /* A closed modal leaves the accessibility tree and the Tab order. The
+     visibility change waits for the fade out, so closing still animates. */
+  visibility: hidden;
+  transition: opacity var(--transition-fast), visibility 0s linear var(--transition-fast);
 }
 
 .modal-overlay.active {
   opacity: 1;
   pointer-events: auto;
+  visibility: visible;
+  transition: opacity var(--transition-fast), visibility 0s;
 }
 
 .modal-container {
@@ -3699,7 +3704,7 @@ body.light-theme .a11y-finding a {
   color: #1d4ed8;
 }
 
-/* Standalone accessibility scans (spec 0011, AC-10, AC-12). */
+/* Standalone accessibility scans (spec 0021, AC-10, AC-12). */
 .a11y-scan-report:not(:empty) {
   margin-top: 20px;
   padding-top: 16px;

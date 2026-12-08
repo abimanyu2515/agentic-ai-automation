@@ -1,4 +1,4 @@
-"""Accessibility route responses (spec 0011)."""
+"""Accessibility route responses (spec 0021)."""
 
 from pydantic import BaseModel, Field
 

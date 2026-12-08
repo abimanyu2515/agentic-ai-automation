@@ -113,7 +113,7 @@ class WorkflowState(BaseModel):
         """The last script fix of each test case; a later attempt replaces the earlier one (spec 0011, AC-31)."""
         return list({str(entry.get("test_case_id")): entry for entry in self.script_heal_results}.values())
 
-    # One accessibility report per execution result (spec 0011). Written only by AccessibilityAgent.
+    # One accessibility report per execution result (spec 0021). Written only by AccessibilityAgent.
     accessibility_results: list[AccessibilityReport] = Field(default_factory=list)
     # One visual regression report per captured execution result (spec 0013).
     # Written only by VisualRegressionAgent.

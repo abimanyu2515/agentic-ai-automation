@@ -57,7 +57,7 @@ class BugReportRepository(ABC):
 
     def get_by_execution(self, project_id: UUID, execution_id: UUID) -> BugReport | None:
         """The run's functional bug. Accessibility bugs are left out (spec
-        0011, AC-6), so a run can have both kinds."""
+        0021, AC-6), so a run can have both kinds."""
         for report in self.list_reports(project_id):
             if report.is_accessibility:
                 continue
@@ -67,7 +67,7 @@ class BugReportRepository(ABC):
 
     def find_latest_a11y_by_signature(self, project_id: UUID, signature: str) -> BugReport | None:
         """The newest accessibility bug with this finding signature, in any
-        status (spec 0011, AC-6). Newest first comes from list_reports."""
+        status (spec 0021, AC-6). Newest first comes from list_reports."""
         if not signature:
             return None
         for report in self.list_reports(project_id):
@@ -77,7 +77,7 @@ class BugReportRepository(ABC):
 
     def find_open_a11y_by_signature(self, project_id: UUID, signature: str) -> BugReport | None:
         """The one open accessibility bug for this finding signature, across
-        pages, test cases, runs, and scans (spec 0011, AC-6)."""
+        pages, test cases, runs, and scans (spec 0021, AC-6)."""
         if not signature:
             return None
         for report in self.list_reports(project_id):

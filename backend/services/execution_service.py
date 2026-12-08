@@ -77,7 +77,7 @@ class ExecutionService:
 
     def apply_accessibility(self, project_id: UUID, result: ExecutionResult, raw, *, enabled: bool | None = None,
                             test_case=None, background_tasks=None):
-        """Spec 0011, AC-1, AC-2, AC-6: the batch and workspace twin of
+        """Spec 0021, AC-1, AC-2, AC-6: the batch and workspace twin of
         AccessibilityAgent plus BugReportingAgent's accessibility loop. Builds,
         gates, and saves the run's report, then drafts its bugs. Pass the saved
         result, so the gate uses the stored snapshot. Never raises.
@@ -148,7 +148,7 @@ class ExecutionService:
         self.bug_report_service.draft_from_accessibility(project_id, report, result, test_case)
 
     def _resolve_workspace_snapshot(self, project_id: UUID, exec_id: UUID, payload: dict) -> dict | None:
-        """Spec 0011, *Workspace run settings* step 3: the snapshot of a workspace
+        """Spec 0021, *Workspace run settings* step 3: the snapshot of a workspace
         run, which has no backend side start. A saved snapshot wins; otherwise
         it is built from the project now, with the engine's echoed gate settings
         overlaid. None when the project no longer exists."""
@@ -416,7 +416,7 @@ class ExecutionService:
                         case.scenario_id,
                         name=f"batch-jira-start-{case.id}",
                     )
-                # Spec 0011, AC-1: batch runs scan like graph runs, from the run snapshot.
+                # Spec 0021, AC-1: batch runs scan like graph runs, from the run snapshot.
                 runner = PlaywrightRunner(a11y_scan=self.accessibility_service.scan_enabled(project_config))
                 # Spec 0013, AC-1: and screenshot them for visual regression.
                 runner.visual_settings = self.visual_service.runner_settings(project_config)
@@ -484,7 +484,7 @@ class ExecutionService:
                         result.id,
                         read_harvest_file(ARTIFACTS_ROOT / str(item.testcase_id)),
                     )
-                    # Spec 0011: the saved copy carries the stored snapshot. A skipped
+                    # Spec 0021: the saved copy carries the stored snapshot. A skipped
                     # item never ran, so its folder may hold an older run's a11y.json.
                     saved = self._saved_or(project_id, result)
                     raw = None if result.status == ExecutionStatus.SKIPPED else read_a11y_file(
@@ -764,7 +764,7 @@ class ExecutionService:
         # Attach raw webhook payload so report listener can access timeline/screenshots
         result._raw_payload = payload
 
-        # Spec 0011: a workspace run has no backend side start, so its snapshot is
+        # Spec 0021: a workspace run has no backend side start, so its snapshot is
         # resolved here, before triage and bug drafting read it. A repeated
         # webhook reuses the snapshot saved the first time.
         result.project_config_snapshot = self._resolve_workspace_snapshot(project_id, exec_id, payload)
@@ -794,7 +794,7 @@ class ExecutionService:
 
         tc = self.repo.get_test_case(test_case_id)
 
-        # 1d. Accessibility report and its bugs (spec 0011), from the persisted
+        # 1d. Accessibility report and its bugs (spec 0021), from the persisted
         #     copy so the gate always uses the snapshot that was stored first.
         if result.project_config_snapshot is None:
             logger.warning(

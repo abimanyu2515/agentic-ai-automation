@@ -45,7 +45,7 @@ EDITABLE_STATUSES = frozenset({BugReportStatus.DRAFT, BugReportStatus.SUBMIT_FAI
 
 SEVERITIES = ("critical", "major", "minor", "trivial")
 
-# Spec 0011, AC-6: accessibility findings become bugs in their own category.
+# Spec 0021, AC-6: accessibility findings become bugs in their own category.
 # Functional lookups (get_by_execution, find_open_by_signature) leave it out,
 # so one run can hold a functional bug and accessibility bugs side by side.
 ACCESSIBILITY_CATEGORY = "Accessibility Issue"
@@ -62,7 +62,7 @@ class BugOccurrence(BaseModel):
 class BugReport(BaseModel):
     id: UUID = Field(default_factory=uuid4)
     project_id: UUID
-    # Spec 0011: an accessibility bug from a standalone scan has no run and no
+    # Spec 0021: an accessibility bug from a standalone scan has no run and no
     # test case. At least one of execution_id or accessibility_report_id is set.
     execution_id: UUID | None = None
     test_case_id: UUID | None = None
@@ -89,7 +89,7 @@ class BugReport(BaseModel):
     flaky_score: float | None = None
     failure_category: str | None = None
 
-    # Accessibility bugs only (spec 0011, AC-7): they become the
+    # Accessibility bugs only (spec 0021, AC-7): they become the
     # `a11y_<rule>` and `wcag_<criterion>` Jira labels.
     a11y_rule_id: str | None = None
     wcag_criteria: list[str] = Field(default_factory=list)

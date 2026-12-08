@@ -1,5 +1,5 @@
 """
-Secret redaction shared by bug reports and accessibility reports (spec 0010, spec 0011 AC-5).
+Secret redaction shared by bug reports and accessibility reports (spec 0010, spec 0021 AC-5).
 
 `secret_patterns` builds one case insensitive pattern for each project vault
 credential and each test data value of a test case. `clean` replaces every

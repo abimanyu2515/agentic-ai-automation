@@ -336,7 +336,7 @@ class ProjectService:
 
             get_chat_repository().delete_threads_for_project(project_id)
 
-            # Spec 0011, AC-15: accessibility reports are kept until their project is deleted.
+            # Spec 0021, AC-15: accessibility reports are kept until their project is deleted.
             from backend.repository.accessibility_repository import get_accessibility_repository
 
             try:

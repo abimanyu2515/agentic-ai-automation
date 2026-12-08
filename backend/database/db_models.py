@@ -42,7 +42,7 @@ class ProjectDB(Base):
     bug_auto_submit_min_confidence = Column(Float, nullable=False, default=0.85, server_default=text("0.85"))
     # Spec 0011: heal broken object repository locators after a run.
     self_healing_enabled = Column(Boolean, nullable=False, default=True, server_default=text("true"))
-    # Accessibility Agent (spec 0011, AC-13).
+    # Accessibility Agent (spec 0021, AC-13).
     a11y_enabled = Column(Boolean, nullable=False, default=True, server_default=text("true"))
     a11y_gate_mode = Column(String(10), nullable=False, default="warn", server_default="warn")
     a11y_block_severity = Column(String(10), nullable=False, default="serious", server_default="serious")
@@ -764,7 +764,7 @@ class BugReportDB(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
-    # Spec 0011: nullable so a standalone accessibility scan can own a bug.
+    # Spec 0021: nullable so a standalone accessibility scan can own a bug.
     # The check constraint keeps at least one source on every row.
     execution_id = Column(UUID(as_uuid=True), nullable=True)
     test_case_id = Column(UUID(as_uuid=True), nullable=True)
@@ -793,7 +793,7 @@ class BugReportDB(Base):
 
 
 class AccessibilityReportDB(Base):
-    """An accessibility report (spec 0011): one per test run, or one per standalone scan."""
+    """An accessibility report (spec 0021): one per test run, or one per standalone scan."""
     __tablename__ = "accessibility_reports"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)

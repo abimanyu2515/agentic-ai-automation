@@ -105,7 +105,7 @@ def test_batch_run_uses_queue_manager_and_persists_each_result(monkeypatch):
         "target_url": "https://shop.example.com",
         "framework": "playwright",
         "credential_reference": str(project_id),
-        # Spec 0011, AC-13: the project's accessibility settings, as strings.
+        # Spec 0021, AC-13: the project's accessibility settings, as strings.
         "a11y_enabled": "true",
         "a11y_gate_mode": "warn",
         "a11y_block_severity": "serious",

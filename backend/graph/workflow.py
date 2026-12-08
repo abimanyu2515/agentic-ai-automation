@@ -196,7 +196,7 @@ def build_graph(
         qa_story_analyzer_agent: Optional QAStoryAnalyzerAgent instance
         execution_analysis_agent: Optional ExecutionAnalysisAgent instance
         bug_reporting_agent: Optional BugReportingAgent instance
-        accessibility_agent: Optional AccessibilityAgent instance (spec 0011)
+        accessibility_agent: Optional AccessibilityAgent instance (spec 0021)
         visual_regression_agent: Optional VisualRegressionAgent instance (spec 0013)
         knowledge_retrieval_agents: Optional retrieval agents keyed by stage
             ("requirements", "scenarios", "test_cases", "analysis"); missing

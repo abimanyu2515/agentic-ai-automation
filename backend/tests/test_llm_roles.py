@@ -408,3 +408,115 @@ def test_settings_endpoint_returns_roles_without_keys():
             "provider", "models", "max_concurrent", "min_interval_seconds", "cooldown_seconds", "max_wait_seconds",
         }
     assert "api_key" not in body["llm"]
+
+
+# Gaps found against verify.md (AC-2, AC-5, AC-6, AC-7, AC-10)
+
+def test_analysis_calls_go_to_the_nvidia_endpoint_with_its_own_key(role_settings):
+    # covers: AC-2 (model string openai/nvidia/<model>, analysis key, NVIDIA host)
+    role_settings(_settings(analysis={"models": ["nvidia/nemotron-x"]}))
+    with patch.object(llm_module, "completion", return_value=_Response("hi")) as fake:
+        LLMService(role="analysis").generate(system="s", user="u")
+    kwargs = fake.call_args.kwargs
+    assert kwargs["model"] == "openai/nvidia/nemotron-x"
+    assert kwargs["api_key"] == "n-key"
+    assert kwargs["api_base"] == "https://integrate.api.nvidia.com/v1"
+    assert kwargs["metadata"]["llm_role"] == "analysis"
+
+
+def test_zero_min_interval_lets_calls_to_one_model_start_back_to_back(role_settings):
+    # covers: AC-5 (min interval 0 means no gap)
+    role_settings(_settings(generation={"models": ["A"], "min_interval_seconds": 0}))
+    clock = FakeClock()
+    reset_role_pools(clock=clock, wait=clock.wait)
+    starts = []
+
+    def fake(**kwargs):
+        starts.append(clock.now)
+        return _Response("ok")
+
+    with patch.object(llm_module, "completion", side_effect=fake):
+        for _ in range(3):
+            LLMService(role="generation").generate(system="s", user="u")
+    assert starts == [starts[0]] * 3
+
+
+def test_429_without_a_hint_cools_the_model_for_the_role_default(role_settings):
+    # covers: AC-6 (no Retry-After and no retryDelay uses cooldown_seconds)
+    role_settings(_settings(generation={"cooldown_seconds": 45}))
+    clock = FakeClock()
+    reset_role_pools(clock=clock, wait=clock.wait)
+
+    def fake(**kwargs):
+        if kwargs["model"] == "gemini/A":
+            raise _rate_limit()
+        return _Response("ok")
+
+    with patch.object(llm_module, "completion", side_effect=fake):
+        assert LLMService(role="generation").generate(system="s", user="u") == "ok"
+    assert llm_module._get_pool("generation")._cooldown_until["A"] == clock.now + 45
+
+
+def test_cooldown_falls_back_to_the_default_and_never_goes_negative():
+    # covers: AC-6
+    assert llm_module._cooldown_seconds(_rate_limit(), 60) == 60
+    assert llm_module._cooldown_seconds(_rate_limit(message='{"retryDelay": "15s"}'), 60) == 15
+    assert llm_module._cooldown_seconds(_rate_limit(), -5) == 0
+
+
+def test_max_wait_stops_the_call_and_does_not_retry_again(role_settings):
+    # covers: AC-7 (fails once the budget is spent, structured retries are not used again)
+    role_settings(_settings(generation={"max_wait_seconds": 20, "cooldown_seconds": 60}))
+    clock = FakeClock()
+    reset_role_pools(clock=clock, wait=clock.wait)
+    calls = []
+
+    def fake(**kwargs):
+        calls.append(kwargs["model"])
+        raise _rate_limit()
+
+    with patch.object(llm_module, "completion", side_effect=fake):
+        with pytest.raises(LLMRateLimitTimeout, match=r"unavailable after ~?\d+s"):
+            LLMService(role="generation").structured_generate(user="u", response_model=_Value, max_retries=5)
+    # Each model is tried once; both then cool for 60s, longer than the 20s budget.
+    assert calls == ["gemini/A", "gemini/B"]
+
+
+def test_traces_route_reports_both_roles_and_the_analysis_model(role_settings):
+    # covers: AC-10 (traces show llm_roles, model/provider from the analysis role)
+    from uuid import uuid4
+
+    from backend import main
+
+    usage = Mock()
+    usage.summary.return_value = {
+        "calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cost_usd": 0.0,
+    }
+    usage.breakdown.return_value = {"rows": []}
+    with patch.object(main, "get_settings", llm_module.get_settings), \
+            patch.object(main, "get_token_usage_service", return_value=usage):
+        body = main.get_activity_traces(uuid4(), user=Mock())
+
+    assert (body["provider"], body["model"]) == ("nvidia", "N")
+    assert body["llm_roles"]["generation"] == {"provider": "gemini", "models": ["A", "B"]}
+    assert body["llm_roles"]["analysis"] == {"provider": "nvidia", "models": ["N"]}
+    for role in body["llm_roles"].values():
+        assert "api_key" not in role and "api_base" not in role
+
+
+def test_saving_settings_never_writes_llm_roles_to_the_override_file():
+    # covers: AC-10 (roles are read only; a save cannot persist them)
+    from unittest.mock import mock_open
+
+    from backend import main
+
+    dumped = []
+    with patch("backend.main.open", mock_open(), create=True), \
+            patch.object(main.yaml, "safe_dump", side_effect=lambda data, _f: dumped.append(data)), \
+            patch.object(main, "set_retriever"), \
+            patch.object(main, "read_settings", return_value={}):
+        main.save_settings(
+            payload={"llm_roles": {"generation": {"provider": "openai"}}, "workflow": {"x": 1}},
+            user=Mock(), authorized=True,
+        )
+    assert dumped == [{"workflow": {"x": 1}}]

@@ -20,7 +20,7 @@ Workflow Position:
 Inputs:
     - state.project_id
     - state.execution_results: triaged results
-    - state.accessibility_results: one accessibility report per run (spec 0011)
+    - state.accessibility_results: one accessibility report per run (spec 0021)
     - state.generated_test_cases: test case title, steps and expected result
     - state.retrieved_context: project knowledge from the analysis retrieval stage
 
@@ -118,7 +118,7 @@ class BugReportingAgent(BaseAgent):
         return drafted
 
     def _draft_accessibility(self, state: WorkflowState, a11y_reports, test_cases) -> int:
-        """Spec 0011, AC-6: violations at or above the project's threshold become
+        """Spec 0021, AC-6: violations at or above the project's threshold become
         `Accessibility Issue` drafts, one open bug per finding signature."""
         results = {r.id: r for r in state.execution_results}
         drafted = 0

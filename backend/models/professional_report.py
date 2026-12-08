@@ -94,7 +94,7 @@ class ProfessionalReportContext(BaseModel):
     warning_count: int
     info_count: int
     
-    # Spec 0011, AC-14: the run's accessibility section
+    # Spec 0021, AC-14: the run's accessibility section
     # (accessibility_report_section.accessibility_template_context); None hides it.
     accessibility: Optional[dict] = None
     # Spec 0013, AC-11: the run's visual regression section

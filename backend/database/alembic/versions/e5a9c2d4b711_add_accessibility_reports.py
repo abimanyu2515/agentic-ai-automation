@@ -1,7 +1,7 @@
 """Add accessibility reports.
 
 Creates the `accessibility_reports` table written by the Accessibility Agent
-(spec 0011): one report per test run (unique `execution_id`) or per standalone
+(spec 0021): one report per test run (unique `execution_id`) or per standalone
 scan, removed with its project.
 
 Revision ID: e5a9c2d4b711

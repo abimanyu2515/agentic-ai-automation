@@ -33,6 +33,19 @@ async function createProject(request: APIRequestContext, session: Session): Prom
   return (await created.json()).id;
 }
 
+// A stakeholder sees only projects they belong to (specs 0009 and 0020), so
+// add them to the fresh project as a Stakeholder, the way the admin would.
+async function addStakeholder(request: APIRequestContext, projectId: string, stakeholder: Session) {
+  const admin = await signIn(request, 'admin@agenticai.com', 'admin123');
+  const headers = { Authorization: `Bearer ${admin.access_token}` };
+  const roles: { id: string; name: string }[] = await (await request.get(`${BASE_URL}/api/v1/admin/roles`, { headers })).json();
+  const assigned = await request.post(`${BASE_URL}/api/v1/projects/${projectId}/users`, {
+    headers,
+    data: { user_id: (stakeholder.user as { id: string }).id, role_id: roles.find((role) => role.name === 'Stakeholder')!.id },
+  });
+  expect(assigned.ok()).toBeTruthy();
+}
+
 // Seed the session and the saved project the way a returning user has them.
 async function seedBrowser(page: Page, session: Session, projectId: string) {
   await page.addInitScript(({ session, projectId }) => {
@@ -105,7 +118,7 @@ async function addLoginButton(page: Page) {
   await drawer.getByLabel('Name', { exact: true }).fill('login_button');
   await drawer.getByLabel('Main locator value').fill('button');
   await drawer.getByLabel('Main locator accessible name').fill('Log in');
-  await drawer.getByRole('button', { name: 'Add backup locator' }).click();
+  await drawer.getByRole('button', { name: 'Add locator option' }).click();
   await drawer.getByLabel('Option 1 strategy').selectOption('css');
   await drawer.getByLabel('Option 1 value').fill('#login');
   await drawer.getByRole('button', { name: 'Add element' }).click();
@@ -236,6 +249,7 @@ test.describe('Object Repository self healing (spec 0011)', () => {
     const projectId = await createProject(request, pm);
     const elementId = await seedLoginButton(request, pm, projectId);
     const stakeholder = await signIn(request, 'stakeholder@agenticai.com', 'stakeholderpassword');
+    await addStakeholder(request, projectId, stakeholder);
     await serveSuggestion(page, elementId);
     await seedBrowser(page, stakeholder, projectId);
     const view = await openObjectRepository(page);
@@ -269,7 +283,7 @@ test.describe('Object Repository view', () => {
     await expect(row).toBeVisible();
     await expect(row.getByText('Healthy', { exact: false })).toBeVisible();
     await expect(row).toContainText(`getByRole('button', { name: 'Log in' })`);
-    await expect(row).toContainText('+1 backup');
+    await expect(row).toContainText('+1 option');
 
     // Keyboard only edit: move the backup up, then save.
     const edit = row.getByRole('button', { name: 'Edit' });
@@ -348,6 +362,7 @@ test.describe('Object Repository view', () => {
     const context = await browser.newContext();
     const stakeholderPage = await context.newPage();
     const stakeholder = await signIn(context.request, 'stakeholder@agenticai.com', 'stakeholderpassword');
+    await addStakeholder(request, projectId, stakeholder);
     await seedBrowser(stakeholderPage, stakeholder, projectId);
     const view = await openObjectRepository(stakeholderPage);
 
