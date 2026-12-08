@@ -1003,6 +1003,39 @@ def test_reverting_an_automatic_heal_and_deleted_elements_are_not_found(objrepo,
     assert healing.list_heals(project.id) == []
 
 
+def test_rerun_harvest_clears_backups_and_revert_restores_from_the_heal(objrepo, project, artifacts):
+    """Amendment 2026-12-08 (AC-7, AC-12): the heal record, not the element, keeps the old locators."""
+    before = _seed(objrepo, project.id)
+    old_values = [loc.value for loc in before.locators]
+    applied = _apply(objrepo, project.id, artifacts)
+    assert applied.status == "applied"
+    healed = objrepo.load(project.id).element_by_key(KEY)
+    assert [loc.options.get("name") for loc in healed.locators if loc.strategy == "role"] == ["Log in", "Login"]
+
+    # The rerun's harvest, ingested the way WorkflowService does it, drops the backups.
+    objrepo.ingest_recon(project.id, URL, [RENAMED], mark_missing=False)
+    element = objrepo.load(project.id).element_by_key(KEY)
+    assert [loc.value for loc in element.locators] == [loc["value"] for loc in RENAMED["locators"]]
+    assert not any(loc.options.get("name") == "Login" for loc in element.locators)
+    heal = element.heals[-1]
+    assert [loc["value"] for loc in heal.old_locators] == old_values
+    assert heal.old_fingerprint == before.fingerprint
+
+    # Revert reads the heal record, so the pre heal list and fingerprint come back exactly.
+    _, element, heal = _healing(objrepo, artifacts).revert_heal(project.id, applied.id, None)
+    assert heal.status == "reverted"
+    assert [loc.value for loc in element.locators] == old_values
+    assert element.fingerprint == before.fingerprint
+
+    # Known gap (spec 0011 follow up): the next harvest adds the healed candidate as a new element,
+    # because a reverted heal no longer holds its fingerprint the way a pending suggestion does.
+    objrepo.ingest_recon(project.id, URL, [RENAMED], mark_missing=False)
+    page = objrepo.load(project.id).pages[0]
+    renamed_fp = ObjectRepositoryService.fingerprint(RENAMED)
+    assert [e.fingerprint for e in page.active_elements()].count(renamed_fp) == 1
+    assert len(page.active_elements()) == 2
+
+
 def test_list_heals_filters_by_status_newest_first(objrepo, project, artifacts):
     _seed(objrepo, project.id)
     _suggest(objrepo, project.id, artifacts)

@@ -127,6 +127,24 @@ Decisions, each against a runner up:
 - **A refused revert keeps the 409 (chosen)**: the way out is a manual locator edit in the drawer. The runner up, restoring the locators with an empty fingerprint, would make the next scan add the element again as a duplicate.
 - *Found by a cross check on 2026-12-08*: the first draft of this amendment missed the automatic apply path and said reject was never checked.
 
+## Amendment (2026-12-08): heal backups and the report surface
+
+**Context**: `/check verify` ran a real heal on 2026-12-08 (run `5d58d3d2`). The heal worked and the rerun passed, but two promises did not hold. First, AC-7 put the old locators on the element as backups, and the rerun's harvest replaced them a few seconds later, because spec 0004 AC-2 says a harvest replaces the locators of an element recon owns. Each spec was built as written; they disagree. The unit tracer missed it because its fake execution service never ingests a harvest. Second, AC-11's `Passed after heal` label and `Self healing` section exist only in `state.execution_report`, which nothing saves or shows.
+
+Decisions, each against a runner up:
+- **Backups live on the heal record (chosen)**: AC-7 now says the element's backups last until the next harvest, and the heal's `old_locators` is the lasting copy. It needs no code change: revert already reads the heal, and the drawer already shows old and new locators. The backups were the locators that had just failed in the browser, so losing them costs little.
+- **A harvest keeps old locators as backups (runner up)**: changes spec 0004 for every scan and harvest. After each label change, stale locators would pile up to the cap and slow `orx`, which waits on each failing one.
+- **Skip the harvest replace for an element healed in the same run**: narrow, but it adds a special case to `ingest_recon` and still loses the backups at the next scan.
+- **The saved healing card is the report (chosen)**: each self healing run already has a saved record (2026-12-03 amendment) with every AC-11 field. Only the old locator, confidence, and method aren't drawn yet. A small frontend change, no route or migration.
+- **Add the section to the execution HTML report (runner up)**: also reaches PDF exports, but needs `report_service.py` to read heal records per execution, for a report rarely opened for a single run. Worth revisiting if exports of healed runs are asked for.
+- **Rewrite AC-11 to what the card shows today**: no work, but drops the old locator and confidence, which a tester needs to judge a heal.
+
+Notes from the cross check (another model, 2026-12-08), checked against the code:
+- The heal is now the only lasting copy of the old locators, and retention (AC-16) keeps only the latest applied or accepted heal per element plus the last 10 other decided ones. An older applied heal can age out with its `old_locators`. That's acceptable, because revert applies only to the latest heal.
+- Accept (AC-12) also merges old locators onto the element as backups, and the next harvest clears them. That's the same rule, so it's consistent.
+- A harvest runs from the run directory even when no rerun happened (for example when `max_attempts` is reached), so the backups clear in that case too. The rule "nothing reads the element's backups" holds.
+- The 10 display decisions (headline placement and conditions, row layout, null handling, the shared renderer, the cache bust target) went into AC-11 and build step 23 rather than being left to the build.
+
 ## Migration notes
 
 The migration is additive and needs no data change:
