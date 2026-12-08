@@ -873,6 +873,16 @@ class LocatorHealingService:
         if element.locators_version != heal.locators_version:
             raise ObjectRepositoryConflict("element changed, review again")
 
+    @staticmethod
+    def _require_free_fingerprint(page: ObjectPage, element: ObjectElement) -> None:
+        """Accept and revert move a fingerprint onto the element. Another element
+        on the page may hold it by now (a later harvest or heal), soft deleted
+        ones included, like the unique index. Refuse so both stores agree."""
+        if not element.fingerprint:
+            return
+        if any(other.id != element.id and other.fingerprint == element.fingerprint for other in page.elements):
+            raise ObjectRepositoryConflict("another element on this page already has this fingerprint, review again")
+
     def list_heals(self, project_id: UUID, status: str | None = None) -> list[tuple[ObjectPage, LocatorHeal]]:
         """The project's heals on active elements, newest first (no pagination;
         retention bounds the list)."""
@@ -896,6 +906,7 @@ class LocatorHealingService:
             page, element, heal = self._find_heal(unit.repository, project_id, heal_id)
             captured["before"] = _main_locator(_locator_dicts(element))
             decide(element, heal, _now())
+            self._require_free_fingerprint(page, element)
             trim_heals(element)
             return page, element, heal
 

@@ -1,5 +1,5 @@
-# Verify: AI Accessibility Testing Agent · spec 0011 · 2026-11-25
-_Steps derived from spec 0011 acceptance criteria. `/check verify` runs these; `/test` locks the durable ones._
+# Verify: AI Accessibility Testing Agent · spec 0021 · 2026-11-25
+_Steps derived from spec 0021 acceptance criteria. `/check verify` runs these; `/test` locks the durable ones._
 
 Setup:
 - Run `alembic upgrade head`, then `pnpm --dir backend/playwrightt install`, then start the backend.

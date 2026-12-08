@@ -110,7 +110,7 @@ def _self_healing_enabled(row) -> bool:
     value = getattr(row, "self_healing_enabled", None)
     return True if value is None else bool(value)
 def _a11y_fields(row) -> dict:
-    """Spec 0011, AC-13: the project's accessibility settings, defaulting a missing
+    """Spec 0021, AC-13: the project's accessibility settings, defaulting a missing
     or unknown stored value instead of failing the whole project load."""
     enabled = getattr(row, "a11y_enabled", None)
     mode = getattr(row, "a11y_gate_mode", None)

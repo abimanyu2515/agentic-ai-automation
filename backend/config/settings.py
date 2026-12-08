@@ -188,7 +188,7 @@ class ObjectRepositoryConfig(BaseModel):
     healing: HealingConfig = HealingConfig()
 
 
-# axe-core tags the accessibility scan may request (spec 0011). A tag outside
+# axe-core tags the accessibility scan may request (spec 0021). A tag outside
 # this set fails when the config loads, not partway through a run.
 KNOWN_AXE_WCAG_TAGS = frozenset({
     "wcag2a", "wcag2aa", "wcag2aaa", "wcag21a", "wcag21aa", "wcag22aa",
@@ -197,7 +197,7 @@ KNOWN_AXE_WCAG_TAGS = frozenset({
 
 
 class AccessibilityConfig(BaseModel):
-    """Accessibility scans (spec 0011). A11Y_* env vars override some values."""
+    """Accessibility scans (spec 0021). A11Y_* env vars override some values."""
     enabled: bool = True
     wcag_tags: list[str] = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
     max_pages: int = Field(default=10, ge=1)
@@ -435,7 +435,7 @@ class Settings(BaseSettings):
         _override(raw, "repository", "max_overflow", "DB_MAX_OVERFLOW", cast=int)
         _override(raw, "repository", "pool_timeout", "DB_POOL_TIMEOUT", cast=int)
 
-        # Accessibility scan settings from .env (spec 0011)
+        # Accessibility scan settings from .env (spec 0021)
         raw.setdefault("accessibility", {})
         _override(raw, "accessibility", "enabled", "A11Y_ENABLED", cast=_bool)
         _override(raw, "accessibility", "max_pages", "A11Y_MAX_PAGES", cast=int)

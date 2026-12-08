@@ -44,7 +44,8 @@ cd backend && npx playwright test --project=chromium
 ## Specs
 
 Feature documentation is stored in `docs/`. Architecture specifications may be added under `docs/specs/`.
-Each spec is a numbered folder, `docs/specs/NNNN-title/`, holding `index.md`, `rationale.md`, and `verify.md`.
+Each spec is a numbered folder, `docs/specs/NNNN-title/`, holding `index.md`, `rationale.md`, and `verify.md`. Each number is used once; take the next unused number for a new spec.
+EU AI Act and GDPR documents live in `docs/compliance/` (spec 0018). `backend/tests/test_compliance_docs.py` fails when they drift from the code.
 
 ## Rules
 
@@ -59,6 +60,7 @@ Each spec is a numbered folder, `docs/specs/NNNN-title/`, holding `index.md`, `r
 * After any SQLAlchemy database error, roll back and clear the session before another database operation. Do not reuse a failed transaction.
 * Settings load from `.env` first, then `backend/config/override.yaml` (written by the settings page), then `backend/config/default_config.yaml`. Keep secrets and per machine values in `.env`.
 * Update the relevant documentation when an API route, workflow stage, project setting, or execution behavior changes.
+* When a change adds an outbound service, an LLM provider, a retention limit, or a workflow node, update `docs/compliance/` (`providers.md`, `data-flow.md`, `retention.md`, `system-description.md`) in the same change.
 
 ## Agent skills
 

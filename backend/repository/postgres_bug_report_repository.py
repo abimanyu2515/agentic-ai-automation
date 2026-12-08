@@ -95,7 +95,7 @@ class PostgresBugReportRepository(BugReportRepository):
                     BugReportDB.error_signature == signature,
                     BugReportDB.status.in_([s.value for s in OPEN_STATUSES]),
                     BugReportDB.deleted_at.is_(None),
-                    # Spec 0011, AC-6: accessibility bugs are not functional matches.
+                    # Spec 0021, AC-6: accessibility bugs are not functional matches.
                     BugReportDB.failure_category.is_distinct_from(ACCESSIBILITY_CATEGORY),
                 )
                 .order_by(BugReportDB.created_at.desc())

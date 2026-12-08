@@ -14,7 +14,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 1 | Project management | Existing product | existing |
 | 2 | Requirement to execution workflow | Existing product | existing |
 | 3 | Project creation with target URL | Project setup | done |
-| 4 | Role based LLM routing | LLM reliability | in-progress |
+| 4 | Role based LLM routing | LLM reliability | done |
 | 5 | Object repository | Locator reliability | in-progress |
 | 6 | Chat assistant | Assistant | in-progress |
 | 7 | Permission checks on data changing routes | Assistant | done |
@@ -29,7 +29,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 16 | AI Transparency | Quality checks | done |
 | 17 | Compliance documents | Quality checks | done |
 | 18 | SQLite fallback schema sync | Platform reliability | done |
-| 19 | Read route access checks | Platform reliability | in-progress |
+| 19 | Read route access checks | Platform reliability | done |
 | 20 | AI accessibility testing agent | Quality checks | in-progress |
 | 21 | Golden dataset per project | Quality checks | planned |
 | 22 | Script containment | Quality checks | done |
@@ -63,7 +63,7 @@ Let internal QA users provide the target application URL while creating a projec
 
 ## LLM reliability
 
-### 4. Role based LLM routing · in-progress
+### 4. Role based LLM routing · done
 Send test data and script generation to Gemini (rotating between two models, at most two calls at a time, with a pause after rate limits) and every other agent to NVIDIA, so bursts finish instead of exhausting one provider's request limit.
 **Done when:** each caller reaches its role's provider, generation calls rotate, queue and recover from 429s without using up retries, unset role values fall back to `LLM_*`, and Master Settings shows both roles without keys.
 - [x] Design it (spec): `/architect role based LLM routing`
@@ -75,7 +75,7 @@ Send test data and script generation to Gemini (rotating between two models, at 
   - [x] Shared role pool with rotation, cap, pacing, 429 failover and deadline, covering AC-3 through AC-8 and AC-13
   - [x] Logging, LangSmith tags, settings endpoints and Master Settings display, covering AC-10 and AC-11
 - [x] Verify it: `/check verify role based LLM routing`
-- [ ] Test it: `/test role based LLM routing`
+- [x] Test it: `/test role based LLM routing`
 
 ## Locator reliability
 
@@ -193,7 +193,7 @@ Run the AI failure analysis (with its knowledge retrieval stage) on failed runs 
 This feature checks every page a test visits, and pages chosen on request, against WCAG 2.2 AA with axe-core. The AI explains each problem and suggests a fix. Serious problems become reviewed Jira bugs, and each run gets a release gate result (pass, warn, or blocked) that CI can read.
 **Done when:** a test run produces an accessibility report with AI guidance in execution details and in the HTML and PDF reports, serious findings become deduplicated bug drafts, the gate endpoint returns the run's or batch's status, a standalone scan (with optional login) works from the project page, and a scan failure never changes a run's result.
 - [x] Design it (spec): `/architect AI accessibility testing agent`
-- Spec: [0011](../specs/0011-accessibility-agent/index.md)
+- Spec: [0021](../specs/0021-accessibility-agent/index.md)
 - Code: `backend/playwrightt/lib/a11y-scan-session.ts`, `backend/services/playwright_runner.py`, `backend/services/accessibility_service.py`, `backend/agents/accessibility_agent.py`, `backend/models/accessibility.py`, `backend/repository/accessibility_repository.py`, `backend/repository/postgres_accessibility_repository.py`, `backend/graph/workflow.py`, `backend/main.py`, `backend/services/bug_report_service.py`, `backend/agents/bug_reporting_agent.py`, `backend/services/execution_service.py`, `backend/services/project_configuration.py`, `backend/playwrightt/lib/execution-engine.ts`, `frontend/js/accessibility.js`, `backend/services/accessibility_scan_service.py`, `backend/playwrightt/lib/a11y-standalone-scan.ts`, `backend/services/accessibility_report_section.py`, `backend/templates/components/accessibility_section.html`, `backend/services/report_service.py`
 - [x] Build it: `/develop AI accessibility testing agent`
   - [x] Thin thread: axe hook, storage, agent, execution API, and UI section, covering AC-1, AC-2, AC-3, AC-5, AC-8, AC-12, AC-15
@@ -204,7 +204,7 @@ This feature checks every page a test visits, and pages chosen on request, again
 - [ ] Verify it: `/check verify AI accessibility testing agent`
 - [ ] Test it: `/test AI accessibility testing agent`
 
-### 12. Batch run identity · in-progress · from spec 0011
+### 12. Batch run identity · in-progress · from spec 0021
 Give every run its own batch id instead of reusing `test_cycle_id`, so the accessibility batch gate and the batch report work on PostgreSQL, batches can belong to a real test cycle, and the batch picker shows real batches.
 **Done when:** backend and workspace batches save a `batch_id` on both stores, a batch can start inside a real cycle, the gate (with `in_progress`) and the guarded batch HTML report read by `batch_id`, the UI groups by it, and old JSON runs are moved over once.
 - [x] Design it (spec): `/architect accessibility gate batch identity`
@@ -220,7 +220,7 @@ Give every run its own batch id instead of reusing `test_cycle_id`, so the acces
 - [ ] Verify it: `/check verify batch run identity`
 - [ ] Test it: `/test batch run identity`
 
-### 13. Visual Regression Agent · in-progress · from spec 0011
+### 13. Visual Regression Agent · in-progress · from spec 0021
 Screenshot the pages each test visits, compare them with approved baselines, let a person approve or reject changes, and give each run a visual release gate. A vision LLM triages changes for the reviewer.
 **Done when:** runs on both runners capture visited pages for projects that turn it on, first captures become baselines, changes show a diff and an AI verdict, approve and reject update the baseline and the live gate, standalone checks and baseline revert work, and HTML, PDF, and JUnit reports carry the section.
 - [x] Design it (spec): [0013](../specs/0013-visual-regression-agent/index.md)
@@ -300,7 +300,7 @@ Bring an older `local_fallback.db` up to the current model when the app starts, 
 - [x] Verify it: `/check verify sqlite fallback schema sync`
 - [x] Test it: `/test sqlite fallback schema sync`
 
-### 19. Read Route Access Checks · in-progress · from spec 0009
+### 19. Read Route Access Checks · done · from spec 0009
 Require a login, the module's view permission and project access on every read route, so project data, run artifacts and reports are hidden from people outside the project. Follows spec 0009, which did the same for routes that change data.
 **Done when:** every `GET` route answers 401 without a login or the workspace secret, a user outside a project gets 403 or 404 on its data, links, streams and the workspace page keep working, and the route audit fails on a new open read route.
 - [x] Design it (spec): [0020](../specs/0020-read-route-access-checks/index.md)
@@ -310,7 +310,7 @@ Require a login, the module's view permission and project access on every read r
   - [x] Every other project scoped and record based read, the object repository reads, lists, dashboard totals and token usage (AC-2 to AC-6)
   - [x] Global reads and the workspace: settings, external tools, harvest settings, the proxy routes, the secret on workspace calls (AC-7, AC-8)
   - [x] Artifacts, streams and the main UI: cookie loads, checks before streaming, refresh before opening, stream reconnect, Stakeholder and settings views, empty `PENDING_GET` (AC-3, AC-4, AC-9 to AC-12, AC-14)
-- [ ] Verify it: `/check verify read route access checks`
+- [x] Verify it: `/check verify read route access checks` (spec 0020 accepted 2026-12-08)
 - [x] Test it: `/test read route access checks`
 
 ## Frontend platform
@@ -360,9 +360,9 @@ Both dashboards show a "who did what, when" timeline of the project's meaningful
 - A unique constraint on `role_permissions` (role, permission); the service already stores a repeated ID once (from the admin write fixes, 2026-12-07)
 - A one time cleanup of memberships and live placeholder `projects` rows left by projects deleted before `release_deleted_project` (from the admin write fixes, 2026-12-07)
 
-- Accessibility keyboard and focus walk, Phase 2 (from spec 0011)
+- Accessibility keyboard and focus walk, Phase 2 (from spec 0021)
 - Visual regression tablet and mobile viewports, bug drafts from rejected changes, and baseline retention (from spec 0013)
-- Accessibility SARIF export, scheduled scans, and change aware page selection (from spec 0011)
+- Accessibility SARIF export, scheduled scans, and change aware page selection (from spec 0021)
 - Permission checks on the batch stream and execution read routes (from spec 0012)
 - Login and project access on all 33 FastAPI read routes that are open today, after the Next.js cutover. This includes the spec 0012 item above (from spec 0014)
 - One run page for backend and workspace runs (from spec 0014)

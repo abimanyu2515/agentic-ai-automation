@@ -2,7 +2,7 @@
 
 ## Context
 
-Functional tests check behavior, and the accessibility agent checks WCAG rules. Neither notices when a page still works but looks wrong: a stylesheet that failed to load, overlapping elements, a missing logo, or an unintended theme change. Spec 0011 deferred visual regression as its Phase 3 and left the URL recorder and post-test revisit hooks in `a11y-scan-session.ts` for it to reuse.
+Functional tests check behavior, and the accessibility agent checks WCAG rules. Neither notices when a page still works but looks wrong: a stylesheet that failed to load, overlapping elements, a missing logo, or an unintended theme change. Spec 0021 deferred visual regression as its Phase 3 and left the URL recorder and post-test revisit hooks in `a11y-scan-session.ts` for it to reuse.
 
 Forces:
 - **Two execution paths.** The Python runner and the workspace engine must both be covered, as for accessibility.
@@ -48,5 +48,5 @@ Choices inside Option 1:
 - **Visual capture is off by default.** It adds a second page visit per test.
 
 ## References
-- Spec 0011 (accessibility agent), its Phase 3 follow-up.
+- Spec 0021 (accessibility agent), its Phase 3 follow-up.
 - The `pixelmatch` approach (per-pixel threshold and diff image), reimplemented with numpy.

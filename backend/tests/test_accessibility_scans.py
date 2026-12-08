@@ -1,4 +1,4 @@
-"""Accessibility Agent, slices 4 to 6 (spec 0011): standalone scans and their routes,
+"""Accessibility Agent, slices 4 to 6 (spec 0021): standalone scans and their routes,
 the workspace webhook path, the scan-settings route, the report sections and JUnit
 suite, the shared redaction helper, and the per rule caps.
 

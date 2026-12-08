@@ -16,7 +16,7 @@ This workspace is a Next.js application and a local Playwright test runner used 
 | `frontend/components/` | Execution results and artifact presentation |
 | `frontend/lib/playwright/object-harvest.js` | Shared element extractor used by reconnaissance, the engine, and the Python runner |
 | `frontend/lib/playwright/object-harvest-session.ts` | Harvest timing during a run: settle rule, once per path, deadline, redaction |
-| `frontend/lib/playwright/a11y-scan-session.ts` / `a11y-standalone-scan.ts` | Accessibility scans after a run, and standalone scans (spec 0011) |
+| `frontend/lib/playwright/a11y-scan-session.ts` / `a11y-standalone-scan.ts` | Accessibility scans after a run, and standalone scans (spec 0021) |
 | `frontend/lib/playwright/visual-capture.ts` / `visual-standalone-scan.ts` | Visual regression screenshots after a run, and standalone checks (spec 0013) |
 | `frontend/lib/server/backend.ts` | `backendUrl()` and the webhook secret header for calls to FastAPI. Server side only: never import it from a client component |
 | `frontend/lib/server/run-guard.ts` | The only place that decides who may touch a run. Every route under `app/api/` uses it, and `tests/run-guard.test.ts` fails when one does not |

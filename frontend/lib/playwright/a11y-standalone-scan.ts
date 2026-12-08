@@ -1,4 +1,4 @@
-// Standalone accessibility scan (spec 0011, AC-10, AC-11).
+// Standalone accessibility scan (spec 0021, AC-10, AC-11).
 //
 // The backend writes `scan-input.json` into the run folder and runs a fixed
 // template spec that calls runStandaloneScan(). The result goes to the same
@@ -74,7 +74,7 @@ export async function hasVisiblePassword(page: any): Promise<boolean> {
 }
 
 // The first pass check (AC-11): skip pages that need a session, and any page
-// that left the project origin (spec 0011: scans stay on that origin).
+// that left the project origin (spec 0021: scans stay on that origin).
 function publicPassCheck(origin: string) {
   return async (page: any, url: string, record: A11yPageRecord): Promise<boolean> => {
     const landed = page.url();

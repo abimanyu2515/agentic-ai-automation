@@ -762,6 +762,70 @@ def test_accept_reject_revert_on_the_sql_store(sql_store, artifacts):
     _decisions_round_trip(objrepo, project_id, artifacts, store=store)
 
 
+def _revert_into_a_taken_fingerprint(objrepo, project_id, artifacts, store=None):
+    """A heal moves the fingerprint off the element, then a harvest of the old
+    button adds a new element holding the old fingerprint. Revert is a 409 and
+    saves nothing, on both stores (AC-12, AC-17)."""
+    from backend.services.object_repository_service import ObjectRepositoryConflict
+
+    store = store or objrepo.store
+    before = _seed(objrepo, project_id)
+    applied = _apply(objrepo, project_id, artifacts, store)
+    assert applied.status == "applied"
+    objrepo.ingest_recon(project_id, URL, [ORIGINAL], mark_missing=False)
+    assert [e.fingerprint for e in store.load(project_id).pages[0].elements].count(before.fingerprint) == 1
+    with pytest.raises(ObjectRepositoryConflict, match="another element on this page already has"):
+        _healing(objrepo, artifacts, store=store).revert_heal(project_id, applied.id, None)
+    element = store.load(project_id).element_by_key(KEY)
+    assert element.heals[-1].status == "applied"
+    assert element.fingerprint == ObjectRepositoryService.fingerprint(RENAMED)
+
+
+def _accept_into_a_taken_fingerprint(objrepo, project_id, artifacts, store=None):
+    """Another element took the suggestion's candidate fingerprint after the
+    suggestion was saved. Accept is a 409 and saves nothing (AC-12, AC-17)."""
+    from backend.services.object_repository_service import ObjectRepositoryConflict
+
+    store = store or objrepo.store
+    before = _seed(objrepo, project_id)
+    suggestion = _suggest(objrepo, project_id, artifacts, store)
+    assert suggestion.status == "suggested" and suggestion.candidate_fingerprint
+    objrepo.ingest_recon(project_id, URL, [CANCEL], mark_missing=False)
+
+    def take(unit):
+        for page in unit.repository.pages:
+            for e in page.elements:
+                if e.id != before.id:
+                    e.fingerprint = suggestion.candidate_fingerprint
+
+    store.mutate(project_id, take)
+    with pytest.raises(ObjectRepositoryConflict, match="another element on this page already has"):
+        _healing(objrepo, artifacts, store=store).accept_heal(project_id, suggestion.id, None)
+    element = store.load(project_id).element_by_key(KEY)
+    assert element.heals[-1].status == "suggested"
+    assert element.fingerprint == before.fingerprint
+
+
+def test_revert_refuses_a_taken_fingerprint_on_the_json_store(objrepo, project, artifacts):
+    _revert_into_a_taken_fingerprint(objrepo, project.id, artifacts)
+
+
+def test_revert_refuses_a_taken_fingerprint_on_the_sql_store(sql_store, artifacts):
+    store, project_id = sql_store
+    objrepo = ObjectRepositoryService(project_repo=_Projects(project_id), store=store)
+    _revert_into_a_taken_fingerprint(objrepo, project_id, artifacts, store=store)
+
+
+def test_accept_refuses_a_taken_fingerprint_on_the_json_store(objrepo, project, artifacts):
+    _accept_into_a_taken_fingerprint(objrepo, project.id, artifacts)
+
+
+def test_accept_refuses_a_taken_fingerprint_on_the_sql_store(sql_store, artifacts):
+    store, project_id = sql_store
+    objrepo = ObjectRepositoryService(project_repo=_Projects(project_id), store=store)
+    _accept_into_a_taken_fingerprint(objrepo, project_id, artifacts, store=store)
+
+
 def test_reverting_an_automatic_heal_and_deleted_elements_are_not_found(objrepo, project, artifacts):
     from backend.services.object_repository_service import ObjectRepositoryNotFound
 

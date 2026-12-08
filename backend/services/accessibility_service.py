@@ -1,5 +1,5 @@
 """
-Accessibility report processing (spec 0011).
+Accessibility report processing (spec 0021).
 
 `AccessibilityService.process` turns the raw axe-core results of one run
 (`a11y.json`, or the workspace webhook's `a11y` field) into a stored

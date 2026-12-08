@@ -5,7 +5,7 @@
 
 ## Summary
 
-This spec adds a Visual Regression Agent, the Phase 3 follow up of spec 0011. It checks whether the project's pages still look the way a person last approved.
+This spec adds a Visual Regression Agent, the Phase 3 follow up of spec 0021. It checks whether the project's pages still look the way a person last approved.
 
 - **Capture.** After each test run, the agent takes a full page screenshot of every page the test visited. It reuses the URL recorder from the accessibility scan session. A standalone "Run visual check" dialog captures chosen pages on demand.
 - **Compare.** A deterministic pixel diff compares each screenshot with the page's approved baseline. The first capture of a page becomes its baseline.

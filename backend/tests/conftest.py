@@ -261,7 +261,7 @@ def offline_log_analysis():
 
 @pytest.fixture(autouse=True)
 def offline_accessibility_enrichment():
-    """Spec 0011, AC-4: unless a test injects an LLM, AccessibilityService uses
+    """Spec 0021, AC-4: unless a test injects an LLM, AccessibilityService uses
     OfflineAnalysisLLM, so enrichment takes its axe fallback and no test calls a
     live provider. Restored by hand, like offline_log_analysis."""
     from backend.services.accessibility_service import AccessibilityService
@@ -310,7 +310,7 @@ def offline_bug_reports(request):
 
 @pytest.fixture(autouse=True)
 def offline_accessibility_reports():
-    """Every test gets an empty in memory accessibility report store (spec 0011), so
+    """Every test gets an empty in memory accessibility report store (spec 0021), so
     graph runs never write reports to the dev database. Yields the store."""
     from backend.repository.accessibility_repository import (
         InMemoryAccessibilityReportRepository,

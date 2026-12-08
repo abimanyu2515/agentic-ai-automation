@@ -508,7 +508,7 @@ Example transformations:
             error = ET.SubElement(tc_el, "error", message="Execution Error")
             error.text = execution_result.error_message or "Tooling Error"
 
-        # Spec 0011, AC-14: the run's accessibility report, in every output.
+        # Spec 0021, AC-14: the run's accessibility report, in every output.
         a11y_report = get_accessibility_report_by_execution(project_id, execution_result.id)
         append_accessibility_junit(root, a11y_report)
         # Spec 0013, AC-11: and its visual regression report, when it has one.
@@ -1309,7 +1309,7 @@ Example transformations:
                 business_rules=[]  # Could be extracted from requirements in future
             )
             print("[ReportService] Step 11 - analyze_execution() completed")
-            # Spec 0011, AC-14: rendered by components/accessibility_section.html,
+            # Spec 0021, AC-14: rendered by components/accessibility_section.html,
             # so the HTML and the PDF made from it both carry the section.
             a11y_report = get_accessibility_report_by_execution(project_id, execution_result.id)
             context.accessibility = accessibility_template_context(a11y_report)
@@ -1392,7 +1392,7 @@ Example transformations:
         """
         Generate JUnit XML report (shared between legacy and professional engines).
         The root is `testsuites`, holding this suite and the `accessibility`
-        suite (spec 0011, AC-14).
+        suite (spec 0021, AC-14).
         """
         execution_id_str = str(execution_result.id)
         junit_path = output_dir / f"junit_{execution_id_str}.xml"

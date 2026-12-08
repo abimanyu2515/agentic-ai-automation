@@ -475,13 +475,17 @@ def workspace_or_permission(module: str, action: str):
 
 
 def workspace_or_project_permission(module: str, action: str):
-    """Read routes CI and the workspace may call (spec 0011 AC-9, spec 0020
+    """Read routes CI and the workspace may call (spec 0021 AC-9, spec 0020
     AC-8): a valid `X-Webhook-Secret`, else a signed in user with the module
     permission and project access. `project_id` comes from the path, or from
-    the query on routes without one. Returns the user, or None for the workspace."""
+    the query on routes without one. Returns the user, or None for the workspace.
+
+    `project_id` is read raw, after the identity check: a typed parameter here
+    would let FastAPI answer 422 for a missing or malformed ID before the
+    caller is checked, so an anonymous request would skip the 401 (spec 0020,
+    AC-1). The route still declares and validates its own `project_id`."""
     async def dependency(
         request: Request,
-        project_id: UUID,
         credentials: HTTPAuthorizationCredentials | None = Depends(security_scheme),
         db: Session = Depends(get_db),
     ) -> UserDB | None:
@@ -490,6 +494,11 @@ def workspace_or_project_permission(module: str, action: str):
             _check_secret(request, presented, WORKSPACE_SECRET_VAR, "workspace")
             return None
         user = await get_current_user(request=request, credentials=credentials, db=db)
+        raw = request.path_params.get("project_id") or request.query_params.get("project_id")
+        try:
+            project_id = UUID(str(raw))
+        except ValueError:
+            raise HTTPException(status_code=422, detail="project_id must be a UUID")
         authorize_project(user, db, project_id, module, action, request)
         return user
     dependency.workspace_or_user = True  # marker for the route audit (spec 0009, AC-12)

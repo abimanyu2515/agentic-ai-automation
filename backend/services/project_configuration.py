@@ -199,7 +199,7 @@ def capture_project_snapshot(project: Any, require_ready: bool = True) -> dict[s
     ProjectConfigurationError("PROJECT_NOT_READY") for an incomplete project.
     Holds no secret: credentials are looked up by `credential_reference`.
 
-    `require_ready=False` (spec 0011, workspace runs finalized after the fact)
+    `require_ready=False` (spec 0021, workspace runs finalized after the fact)
     skips every readiness check and fills the same keys from the raw project,
     so a run that already happened still gets a snapshot. Every value stays a
     string."""
@@ -226,7 +226,7 @@ def capture_project_snapshot(project: Any, require_ready: bool = True) -> dict[s
         }
     return {
         **base,
-        # Spec 0011, AC-8 and AC-13: the accessibility settings this run uses, so a
+        # Spec 0021, AC-8 and AC-13: the accessibility settings this run uses, so a
         # later settings change never rewrites its gate. Strings, like the rest.
         "a11y_enabled": "true" if getattr(project, "a11y_enabled", True) is not False else "false",
         "a11y_gate_mode": str(getattr(project, "a11y_gate_mode", None) or "warn"),

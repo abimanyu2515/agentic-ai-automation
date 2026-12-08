@@ -1,4 +1,4 @@
-// Accessibility scan during execution (spec 0011, AC-1, AC-2, AC-3).
+// Accessibility scan during execution (spec 0021, AC-1, AC-2, AC-3).
 //
 // Two steps, so the test's own steps are never slowed or disturbed:
 //   1. While the test runs, the recorder only notes each URL the main frame
@@ -31,7 +31,7 @@ export interface A11yScanSettings {
   budgetMs: number;
   maxNodesPerRule: number;
   // Element screenshots of critical and serious violation nodes, across the
-  // whole run (spec 0011, AC-7). 0 or no folder turns them off.
+  // whole run (spec 0021, AC-7). 0 or no folder turns them off.
   maxShots?: number;
   shotDir?: string;
 }
