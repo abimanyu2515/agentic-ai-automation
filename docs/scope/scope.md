@@ -31,7 +31,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 18 | SQLite fallback schema sync | Platform reliability | done |
 | 19 | Read route access checks | Platform reliability | done |
 | 20 | AI accessibility testing agent | Quality checks | in-progress |
-| 21 | Golden dataset per project | Quality checks | planned |
+| 21 | Golden dataset per project | Quality checks | in-progress |
 | 22 | Script containment | Quality checks | done |
 | 23 | One database session per request | Platform reliability | done |
 
@@ -281,10 +281,18 @@ Write down what the system is, its risk class, where data goes, which outside se
 - [x] Verify it: `/check verify compliance documents`
 - [x] Test it: `/test compliance documents`
 
-### 21. Golden dataset per project · planned · needs a decision
+### 21. Golden dataset per project · in-progress
 Score each project's test cases against that project's own golden test cases, instead of the one hotel app PDF every project uses today. Surfaced by the golden dataset comparison fix on 2026-12-07.
 **Done when:** a project can provide its own golden dataset, the Test Cases match column compares against it, a project without one shows `N/A`, and no project is scored against another project's data.
-- [ ] Design it (spec): `/architect golden dataset per project`
+- Spec: [0023](../specs/0023-golden-dataset-per-project/index.md)
+- [x] Design it (spec): `/architect golden dataset per project`
+- [ ] Build it: `/develop golden dataset per project`
+  - [ ] CSV/XLSX upload to a judged score: store, permissions, preview and confirm, LLM judge, scoring job, column, hotel PDF removed (AC-1 to AC-5, AC-9 to AC-11, AC-15 to AC-21, AC-23, AC-25)
+  - [ ] Hand edits, CSV template, summary, promote to golden (AC-12, AC-13, AC-14, AC-22, AC-25)
+  - [ ] JSON, PDF, DOCX, and Jira import with LLM extraction (AC-6, AC-7, AC-8, AC-24)
+  - [ ] API and compliance docs (AC-26)
+- [ ] Verify it: `/check verify golden dataset per project`
+- [ ] Test it: `/test golden dataset per project`
 
 ## Platform reliability
 
@@ -330,6 +338,8 @@ Give each API request one shared database session, so a request never needs two 
 - SQLite fallback handling for renamed, retyped or dropped columns, or a reset command (from spec 0019)
 - Cleanup of old `local_fallback.db.bak-` backups (from spec 0019)
 - Wrap the final `create_all` retry failure in `SchemaSyncError` with a clearer message (from spec 0019)
+- Move the one scoring run per project guard into the database if the backend runs several workers (from spec 0023)
+- Score golden matches automatically after test case generation, once the token cost of a run is measured (from spec 0023)
 
 - Retention limits for executions, run artifacts and screenshots, token usage, and uploaded knowledge files (from spec 0018 gaps)
 - Region and DPA columns in the provider list (from spec 0018)
