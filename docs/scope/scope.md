@@ -34,6 +34,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 21 | Golden dataset per project | Quality checks | planned |
 | 22 | Script containment | Quality checks | done |
 | 23 | Next.js frontend and workspace | Frontend platform | in-progress |
+| 24 | Dashboard activity feed | Frontend platform | in-progress |
 
 ## Existing product
 
@@ -330,6 +331,20 @@ Move the whole user interface from the HTML and JavaScript served on port 8000 t
 - [ ] Verify it: `/check verify Next.js frontend and workspace`
 - [ ] Test it: `/test Next.js frontend and workspace`
 
+### 24. Dashboard activity feed · in-progress
+Both dashboards show a "who did what, when" timeline of the project's meaningful events (authoring, approvals, runs, scans, heals, Jira sync, bugs filed), read from `audit_logs` and refreshed every 30 seconds.
+**Done when:** every catalog event writes one entry with a summary and actor, both dashboards show the feed with Load more and links, and a user sees only entries from projects they can open, on the JSON provider and PostgreSQL alike.
+- [x] Design it (spec): `/architect dashboard activity feed`
+- Spec: [dashboard-activity-feed](../specs/dashboard-activity-feed/index.md)
+- Code: `backend/services/audit_service.py`, `backend/services/activity_feed.py`, `backend/database/db_models.py`, `backend/database/alembic/`, `backend/main.py`, `backend/services/execution_service.py`, `backend/services/workflow_service.py`, `backend/services/bug_report_service.py`, `backend/services/chat_actions.py`, `frontend/components/dashboard/`, `frontend/lib/api/activity.ts`
+- [ ] Build it: `/develop dashboard activity feed`
+  - [ ] Thread: schema, write path, project feed route, and the project dashboard card with run finish entries (task 1), covering AC-1, AC-3, AC-6 to AC-13
+  - [ ] Every event: runs and batches, authoring, approvals, and quality events (tasks 2 to 5), covering AC-4 and AC-5
+  - [ ] All projects feed and card (task 6), covering AC-2 and AC-9
+  - [ ] Browser test and docs (task 7), covering AC-1, AC-2, and AC-14
+- [ ] Verify it: `/check verify dashboard activity feed`
+- [ ] Test it: `/test dashboard activity feed`
+
 ## Deferred
 
 - SQLite fallback handling for renamed, retyped or dropped columns, or a reset command (from spec 0019)
@@ -362,6 +377,9 @@ Move the whole user interface from the HTML and JavaScript served on port 8000 t
 - Aria snapshot and live inspect evidence for self healing (from spec 0011)
 - Self healing on the batch and webhook execution paths (from spec 0011)
 - Merge a healed element with an existing duplicate element (from spec 0011)
+
+- A retention limit for `audit_logs`, which now grows with every run (from spec dashboard-activity-feed)
+- Category filter chips on the activity feed (from spec dashboard-activity-feed)
 
 ## Legend
 

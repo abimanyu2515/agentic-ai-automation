@@ -14,8 +14,8 @@ _The parity list for AC-11, plus the checks that are easy to miss. Do each parit
 
 **Dashboard**
 - [ ] All projects view for Superadmin and Admin. Project, release, and cycle scope for a project
-- [ ] Every metric, chart, workflow timeline, and activity entry. Create a release and a cycle
-- [ ] Requirement documents: show, hide, and open
+- [ ] Every metric, chart, and workflow timeline. Create a release and a cycle. The activity feed, the trend badges, and the health footer are dropped on purpose (see task 10, *Intended changes*)
+- [ ] ~~Requirement documents: show, hide, and open~~ Dropped on purpose: the old section showed hardcoded samples for one project ID and opened nothing (see task 10, *Intended changes*)
 - [ ] Accessibility scans: start, progress, report, bug link (spec 0011)
 - [ ] Visual checks: start, progress, baselines, compare, approve, reject, approve all (spec 0013)
 
@@ -326,3 +326,104 @@ _The old views are `frontend-legacy/js/object-repository.js`, `renderDocuments` 
 
 ### Acceptance criteria coverage
 - AC-10 · hidden object repository and document actions · AC-11 · every UI step · AC-12 · `?page=` survives a reload · AC-16 · scan and indexing pick up after leaving · AC-21 · 1024 px, keyboard, axe · AC-23 · tests and build
+
+## Dashboards, accessibility scans, and visual checks (task 10, added 2026-12-07)
+
+_The old views are `renderDashboardMetrics` and `renderWorkflowTimeline` in `frontend-legacy/js/app.js`, plus `frontend-legacy/js/accessibility.js` and `visual.js`. Behavior is the same as there, with the changes listed under *Intended changes*._
+
+### UI / manual
+- [ ] Project dashboard: the seven metric cards, Execution status, Execution summary, Execution trend, Scenario approval, Recent executions, Workflow progress, Requirement distribution, Test case priority, and Defect status all show the same numbers as the old dashboard for the same project → AC-11
+- [ ] Choose a release and a cycle in the top bar, then press **Release** and **Test cycle** → the subtitle names the release or cycle, and the numbers match the old dashboard's Release Info and Test Cycle Info tabs → AC-11
+- [x] With no release in the project, press **Release** → "No release chosen, showing the whole project", and the whole project's numbers → AC-11
+- [x] Sign in as Superadmin or Admin, open `/dashboard` → "All projects, combined", the summary names "All projects (combined)", and no scan panels show. As a Tester → "Only administrators see all projects together." → AC-10, AC-11
+- [ ] A role without `Executions.view` → Workflow progress still shows, with Automated execution as Pending → AC-11
+- [ ] **Run accessibility scan**: the pages of the project are ticked, a wildcard pattern is disabled with its reason, a path on another site is refused, more pages than the limit disables the start button → AC-11
+- [ ] Start a scan, go to Requirements, come back → it still shows Running, then its row with gate, status, pages, and findings, without a reload → AC-11, AC-16
+- [ ] **View** a scan → focus moves to its heading. Open a violation → its element screenshot loads. A finding with a bug report has **Open bug report**, which opens Bugs with that report → AC-11
+- [ ] **Run visual check**, then **View** it → counts, one row per page, **Approve all N changes** when changes wait. **Review** a changed page → Side by side, Diff, and Slider all show images. Approve → the toast, and the gate updates → AC-11
+- [ ] Reject a change → "Change rejected. The baseline is unchanged." → AC-11
+- [ ] **Baselines** → Show and Hide each image. **Revert to vN** on a baseline at v2 or later → the toast, and the version goes down → AC-11
+- [ ] A role without `Executions.edit` → both start buttons are disabled with the reason, and no Approve, Reject, Approve all, or Revert buttons → AC-10
+- [ ] A finished backend run page → Accessibility and Visual regression sections below the evidence, with the same reports as the old execution details. A run from before scanning existed → "This execution has no accessibility report…" → AC-11
+- [ ] Leave an image open for 20 minutes, then open another finding's screenshot → it still loads (the login is refreshed) → AC-6
+- [x] The dashboard at 1024 px in both themes, by keyboard alone: no sideways page scroll, the scan dialog keeps focus inside and closes with Escape → AC-21
+
+### Intended changes from the old views
+- The trend badges on the metric cards ("+2% change", "+N this week") are gone. FastAPI sends no trend, and the old badges were made up from the counts
+- The health footer (LangSmith, Jira, RAG store, Playwright, database) is gone. Every dot always said "Connected" or "Healthy", whatever the real state
+- The Requirement documents section is gone. It showed hardcoded sample cards for one project ID, and **open** did nothing. Real knowledge documents are on the Documents page
+- The Recent activity feed is gone. It listed only the actions of the current tab, and lost them on reload. A real feed needs a source first (for example the audit log), which is a decision for `/architect`
+- The first metric card says **Requirements**, not "No of documents uploaded", because it counts requirements. "Execution Percentage" is now **Execution coverage**
+- The scope tabs fall back to the whole project, and say so, when no release or cycle is chosen. The old tabs showed unfiltered numbers under a release label
+- Workflow progress shows only on a project dashboard. On the all projects dashboard there is no one project to follow
+- Images (element screenshots, visual captures, baselines) load by their address with the login cookie, not as blobs with a token. A failed image refreshes the login once and tries again
+
+### Value sourcing
+- [x] Metric cards, charts, summary, and recent runs: `GET /projects/{id}/dashboard-metrics?scope=&id=`, or `GET /dashboard/all-metrics` on `/dashboard`. Fail rate: 100 minus `passRatio`, "0%" with no runs
+- [ ] Scope ID: the release or cycle chosen in the top bar (`release:<project>` and `cycle:<project>` in `localStorage`, checked against `GET /projects/{id}/releases` and `GET /releases/{id}/cycles`)
+- [ ] Workflow progress: `GET /projects/{id}/requirements`, `/scenarios` (`approved`), `/testcases` (`playwright_script` not empty), and `/executions`. A 403 counts as an empty list
+- [ ] Scan panels: `GET /accessibility/reports?source=scan` and `GET /visual/reports?source=scan`, asked every 3 seconds while one is queued or running. Baselines: `GET /visual/baselines`
+- [ ] Start, approve, reject, approve all, and revert buttons: `Executions.edit` in the `permissions` of `/auth/me`. FastAPI still decides
+- [ ] Run page sections: `GET /executions/{id}/accessibility` and `GET /executions/{id}/visual`
+
+### Commands
+- [x] `pnpm --dir frontend test` → `tests/task-10-dashboard.test.ts` passes (workflow steps, rates, scope fallback, chart rows, scan coverage, typed paths, visual words) → AC-11
+- [x] `pnpm --dir frontend exec playwright test -c playwright.e2e.config.ts e2e/task-10-dashboard.spec.ts` with the app running → 7 pass, including read only roles and axe in both themes → AC-10, AC-11, AC-21
+- [x] `pnpm --dir frontend build` → passes → AC-23
+
+### Acceptance criteria coverage
+- AC-6 · images refresh the login once · AC-10 · read only scans, Admin only `/dashboard` · AC-11 · every UI step · AC-16 · a scan keeps going after you leave · AC-21 · 1024 px, keyboard, axe · AC-23 · tests and build
+
+## Token utilization, LangSmith, and Settings (task 11, added 2026-12-08)
+
+_The old views are `frontend-legacy/js/token-utilization.js`, and the LangSmith and Settings views in `frontend-legacy/js/app.js`. Behavior is the same as there, with the changes listed under *Intended changes*._
+
+### UI / manual
+- [ ] `/token-utilization`: the KPI cards (calls, tokens, cost, average latency, error rate) show the same numbers as the old page for the same range and filters, with the change against the previous period under each → AC-11
+- [ ] Change the range, the bucket, and the split. Reload → the choices are kept. Choose a project → `?project=` is in the address, and a copied link opens the same view → AC-11
+- [ ] Press an agent or model in the breakdown table → it becomes a filter. Sort a column → the arrow and order change. Open a call row → its detail shows below it. Page through the calls → AC-11
+- [ ] Turn on automatic refresh → the numbers update every 30 seconds without a flash of empty cards → AC-11
+- [ ] **Export CSV** → a CSV file downloads, with the filters you chose → AC-11
+- [ ] With an unpriced model in the data → the alert names it. The budget card shows month to date, projected, and its state; edit the budget and threshold, save → the toast and the new values → AC-11
+- [ ] Pricing: override one model's input and output price, save, then **Reset** it → it goes back to the LiteLLM price. A negative or empty price shows its message and saves nothing → AC-11
+- [ ] A role with `TokenUsage.view` but not `TokenUsage.edit` → no budget edit and no pricing edit. A role without `TokenUsage.view` → the page is not in the menu, and the address shows no access → AC-10
+- [x] `/projects/{id}/langsmith` as Superadmin → provider, model, totals, and one row per agent match the old LangSmith view. Any other role → no access → AC-10, AC-11
+- [ ] Settings, General: change the LLM model and the workflow mode, save, reload → kept, and `backend/config/override.yaml` has them. The LLM key field starts empty; leaving it empty keeps the saved key → AC-11
+- [ ] Settings, External tools: add a tool from a preset, edit it, delete it after the confirm dialog → AC-11
+- [ ] Settings, Project: pick a project, change the accessibility gate, visual threshold, and mask selectors (more than 20 is refused), save → kept after reload. Leave the password empty → the stored password is unchanged → AC-11
+- [ ] Settings, Roles and permissions: tick a permission for a role, save → the matrix keeps it after reload → AC-11
+- [ ] Settings, Users: create a user, reset a password, deactivate and activate, map a user to a project. Each uses a dialog, never a browser prompt → AC-11
+- [x] Settings, Audit log: the latest 100 entries, with the project and the changed fields → AC-11
+- [ ] Settings, Admin: **Reset demo data** asks first, then sends you to the start page with a fresh project list → AC-11
+- [x] Sign in as Tester → only the tabs that role may open show. Open a hidden tab by its address → no access, naming the missing permissions → AC-10
+- [x] `/token-utilization`, `/settings/general`, and `/settings/users` at 1024 px in both themes, by keyboard alone: no sideways page scroll, dialogs keep focus and close with Escape → AC-21
+
+### Intended changes from the old views
+- Roles and permissions rows come from the list FastAPI sends, not a fixed list in the page
+- The automatic bucket is labeled **Automatic** and picks hour or day from the range
+- Settings tabs a role cannot use are hidden, not shown and then refused
+- Browser `prompt` and `alert` calls are replaced by dialogs and toasts (new user, password reset, project mapping, deletes, reset demo data)
+- Mapping a user to a project uses a project picker, not a typed project ID
+- The LLM key and project password fields start empty, because FastAPI never sends them back
+- Charts use the five design chart colors in facet order, and every series after the fifth is muted
+- Call rows expand in place to show their detail, instead of a separate panel
+- Budget and pricing edits are hidden without `TokenUsage.edit`
+- After a demo data reset you land on the start page, with cached data cleared
+
+### Value sourcing
+- [ ] KPIs, deltas, budget: `GET /token-usage/summary` with the range and filters. Timeline: `GET /token-usage/timeseries`. Tables: `GET /token-usage/breakdown?group_by=` and `GET /token-usage/calls`. Filter options and color order: `GET /token-usage/facets`
+- [ ] Prices: `GET /token-usage/pricing`. Budget and overrides saved with `PUT /token-usage/settings`. Export: `GET /token-usage/export.csv`
+- [x] Saved choices: `token_utilization_prefs` in `localStorage`. Project filter: `?project=`
+- [x] LangSmith: `GET /projects/{id}/traces`
+- [ ] General: `GET` and `PUT /settings`. External tools: `/external-tools`. Project tab: `GET` and `PUT /projects/{id}`
+- [ ] Roles and permissions: `GET /admin/roles` and `/admin/permissions`. Users: `/admin/users`. Audit: `GET /admin/audit-logs`. Reset: `POST /admin/reset-demo-data`
+- [ ] Which tabs and buttons show: the `permissions` of `/auth/me`. FastAPI still decides
+
+### Commands
+- [x] `pnpm --dir frontend test` → `tests/task-11-settings.test.ts` passes (prefs, ranges, formats, colors, sorting, budget, price overrides, tab access, form schemas, masks) → AC-11
+- [x] `pnpm --dir frontend exec playwright test -c playwright.e2e.config.ts e2e/task-11-settings.spec.ts` with the app running → 17 pass, including hidden tabs and axe in both themes → AC-10, AC-11, AC-21
+- [x] `pnpm --dir frontend build` → passes → AC-23
+- [x] Read only check against the real FastAPI through port 3000 as Superadmin → the answers of settings, token usage, admin, and traces match the new types
+
+### Acceptance criteria coverage
+- AC-10 · hidden tabs and edits, Superadmin only LangSmith · AC-11 · every UI step · AC-21 · 1024 px, keyboard, axe · AC-23 · tests and build

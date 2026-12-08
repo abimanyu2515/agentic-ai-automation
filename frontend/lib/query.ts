@@ -29,6 +29,23 @@ export const keys = {
   objectElements: (projectId: string, pageId: string) => ['object-elements', projectId, pageId],
   objectHeals: (projectId: string, status: string) => ['object-heals', projectId, status],
   objectScan: (projectId: string, scanId: string) => ['object-scan', projectId, scanId],
+  dashboard: (projectId: string, scope: string, id: string | null) => ['dashboard', projectId, scope, id],
+  allDashboard: ['dashboard', 'all'],
+  scanReports: (projectId: string, kind: string) => ['scan-reports', projectId, kind],
+  scanReport: (projectId: string, kind: string, reportId: string) => ['scan-report', projectId, kind, reportId],
+  runScan: (projectId: string, kind: string, executionId: string) => ['run-scan', projectId, kind, executionId],
+  baselines: (projectId: string) => ['baselines', projectId],
+  traces: (projectId: string) => ['traces', projectId],
+  // Global, not of one project.
+  settings: ['settings'],
+  externalTools: ['external-tools'],
+  roles: ['roles'],
+  permissionMatrix: ['permission-matrix'],
+  users: ['users'],
+  auditLogs: ['audit-logs'],
+  /** Every request of the Token utilization page starts with this. */
+  tokenUsage: ['token-usage'],
+  tokenUsageView: (view: string, ...params: unknown[]) => ['token-usage', view, ...params],
 };
 
 declare module '@tanstack/react-query' {

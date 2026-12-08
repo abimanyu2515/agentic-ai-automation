@@ -18,8 +18,9 @@ export const routes = {
   login: (next?: string) => withQuery('/login', { next }),
   allProjectsDashboard: () => '/dashboard',
   projects: () => '/projects',
-  tokenUtilization: () => '/token-utilization',
-  settings: (tab = 'general') => `/settings/${tab}`,
+  tokenUtilization: (query?: { project?: string }) => withQuery('/token-utilization', query),
+  /** The project tab takes `?project=`. */
+  settings: (tab = 'general', query?: { project?: string }) => withQuery(`/settings/${tab}`, query),
   dashboard: (projectId: string) => inProject(projectId, 'dashboard'),
   requirements: (projectId: string) => inProject(projectId, 'requirements'),
   scenarios: (projectId: string, query?: { requirement?: string }) => withQuery(inProject(projectId, 'scenarios'), query),
@@ -86,9 +87,8 @@ export function fromOldHash(hash: string, lastProjectId: string | null): string 
  * `path` is the address, without the project. Goes away at the cutover.
  */
 export function oldViewOf(path: string, isProjectPage: boolean): string | null {
-  const views = isProjectPage
-    ? Object.entries(OLD_PROJECT_VIEWS)
-    : [['dashboard', 'dashboard'], ['token-utilization', 'token-utilization'], ['settings', 'settings']];
+  // Every page without a project has moved (task 11).
+  const views = isProjectPage ? Object.entries(OLD_PROJECT_VIEWS) : [];
   const page = isProjectPage ? path : path.split('/')[0];
   return views.find(([, address]) => address === page)?.[0] ?? null;
 }

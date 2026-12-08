@@ -26,6 +26,7 @@ import { cn } from '@/lib/utils';
 import { HealCardView, savedHealCard } from './healing';
 import { AppStateCard, Counts, ProgressCard, StreamStatus, useLiveStream } from './live';
 import { BugReportButton, JiraLink, TriageFindings } from './triage';
+import { RunScans } from '@/components/scans/run-scans';
 
 /** Null for a 404, so "not there" and "could not load" stay apart. */
 async function orNull<T>(load: () => Promise<T>): Promise<T | null> {
@@ -260,6 +261,7 @@ function FinishedRun({ projectId, executionId, detail, healing }: {
               <EvidenceItem title="Video" kind="video" href={run.video_path ? files.runVideo(projectId, executionId) : null} />
             </CardContent>
           </Card>
+          <RunScans projectId={projectId} executionId={executionId} />
         </>
       )}
     </div>

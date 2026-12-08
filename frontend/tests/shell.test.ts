@@ -43,7 +43,9 @@ test('an old link finds its new page, in the last project', () => {
 
 test('a page that has not moved yet knows its old view, and an unknown one has none', () => {
   expect(oldViewOf('test-cases/review', true)).toBe('testcase-approval');
-  expect(oldViewOf('settings/general', false)).toBe('settings');
+  // Every page without a project has moved (task 11).
+  expect(oldViewOf('settings/general', false)).toBeNull();
+  expect(oldViewOf('token-utilization', false)).toBeNull();
   expect(oldViewOf('nothing', true)).toBeNull();
   expect(oldViewOf('nothing', false)).toBeNull();
 });

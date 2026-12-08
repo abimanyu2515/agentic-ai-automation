@@ -1,0 +1,293 @@
+import { z } from 'zod';
+import type { Me } from '@/lib/api/auth';
+import type { Project, ProjectSettings } from '@/lib/api/projects';
+import type { Permission, PermissionMatrix, Settings, SettingsUpdate } from '@/lib/api/settings';
+import { type Need, can } from '@/lib/permissions';
+
+// Master Settings (spec 0014, task 11): the rules of the old Settings view in
+// `frontend-legacy/js/app.js`, without the DOM.
+
+export interface SettingsTab {
+  id: string;
+  label: string;
+  /** All of them, the permissions of the routes the tab reads. */
+  needs: Need[];
+}
+
+export const SETTINGS_TABS: SettingsTab[] = [
+  { id: 'general', label: 'General Settings', needs: ['Settings.view'] },
+  { id: 'external-tools', label: 'External Tools', needs: ['Settings.view'] },
+  { id: 'project', label: 'Project Settings', needs: ['Settings.view'] },
+  { id: 'rbac', label: 'Access Rights (RBAC)', needs: ['Roles.view', 'Permissions.view'] },
+  { id: 'users', label: 'User Management', needs: ['Users.view'] },
+  { id: 'audit', label: 'Audit Logs', needs: ['Settings.view'] },
+  // The only action here needs Settings.edit, so the tab is hidden without it (AC-10).
+  { id: 'admin', label: 'Admin Controls', needs: ['Settings.edit'] },
+];
+
+export const settingsTab = (id: string) => SETTINGS_TABS.find((tab) => tab.id === id) ?? null;
+export const canOpenTab = (user: Pick<Me, 'role' | 'permissions'>, tab: SettingsTab) => tab.needs.every((need) => can(user, need));
+
+// ── General settings ────────────────────────────────────────────────
+
+export const LLM_PROVIDERS = [
+  ['openai', 'OpenAI'], ['groq', 'Groq'], ['nvidia', 'Nvidia Integrate'], ['gemini', 'Gemini'], ['ollama', 'Ollama / Local LLM'],
+  ['anthropic', 'Anthropic Claude'],
+] as const;
+export const WORKFLOW_MODES = [['sequential', 'Sequential Process'], ['parallel', 'Parallel Branches'], ['langgraph', 'LangGraph Orchestrated']] as const;
+export const HUMAN_REVIEW = [['true', 'Enable Manual Review'], ['false', 'Fully Automated (Auto-Approve)']] as const;
+export const BROWSERS = [['chromium', 'Chromium (Chrome)'], ['firefox', 'Firefox'], ['webkit', 'WebKit (Safari)']] as const;
+export const HEADLESS = [['true', 'Headless (Background)'], ['false', 'Headed (Visual Screen)']] as const;
+export const RAG_ENABLED = [['true', 'Active (Use RAG context)'], ['false', 'Inactive (Direct LLM generation)']] as const;
+export const RAG_PROVIDERS = [['ragflow', 'RAGFlow Platform'], ['qdrant', 'Qdrant DB'], ['chroma', 'Chroma DB (Local)']] as const;
+export const TRUE_FALSE = [['true', 'True'], ['false', 'False']] as const;
+
+export const LLM_ROLE_LABELS: Record<string, string> = {
+  generation: 'Generation (test data and scripts)',
+  analysis: 'Analysis (all other agents)',
+  chat: 'Chat assistant',
+  retrieval: 'Retrieval (knowledge grading and query rewrites)',
+};
+
+const fraction = (label: string) => z.number({ error: `${label} must be a number.` })
+  .min(0, `${label} must be from 0 to 1.`).max(1, `${label} must be from 0 to 1.`);
+const yesNo = z.enum(['true', 'false']);
+
+export const generalSchema = z.object({
+  llmProvider: z.string().min(1, 'Choose an LLM provider.'),
+  llmModel: z.string().trim(),
+  llmTemperature: fraction('Temperature'),
+  llmKey: z.string(),
+  llmBase: z.string().trim(),
+  workflowMode: z.string().min(1),
+  humanReview: yesNo,
+  evaluationThreshold: fraction('The evaluation threshold'),
+  scenarioCount: z.number({ error: 'The scenario count must be a number.' }).int('Use a whole number.')
+    .min(1, 'Use 1 to 100 scenarios.').max(100, 'Use 1 to 100 scenarios.'),
+  duplicateThreshold: fraction('The duplicate threshold'),
+  rejectionFloor: fraction('The rejection floor'),
+  browserType: z.string().min(1),
+  headless: yesNo,
+  ragEnabled: yesNo,
+  ragProvider: z.string().min(1),
+  ragBase: z.string().trim(),
+  ragKey: z.string().trim(),
+  jiraBaseUrl: z.string().trim(),
+  jiraEmail: z.string().trim(),
+  jiraToken: z.string(),
+  jiraProjectKey: z.string().trim(),
+  jiraIssueType: z.string().trim(),
+  jiraStatuses: z.string(),
+  jiraVerifySsl: yesNo,
+});
+export type GeneralValues = z.infer<typeof generalSchema>;
+
+/** The form, filled from `GET /settings` with the old view's defaults. Keys are never shown. */
+export function generalValues(settings: Settings): GeneralValues {
+  const jira = settings.jira;
+  return {
+    llmProvider: settings.llm.provider || 'openai',
+    llmModel: settings.llm.model || '',
+    llmTemperature: settings.llm.temperature ?? 0.2,
+    llmKey: '',
+    llmBase: settings.llm.api_base || '',
+    workflowMode: settings.workflow.mode || 'sequential',
+    humanReview: settings.workflow.human_review_enabled ? 'true' : 'false',
+    evaluationThreshold: settings.workflow.evaluation_threshold ?? 0.75,
+    scenarioCount: settings.generation.scenario_count || 3,
+    duplicateThreshold: settings.evaluation.duplicate_similarity_threshold ?? 0.75,
+    rejectionFloor: settings.evaluation.relevance_rejection_threshold ?? 0.3,
+    browserType: settings.browser.type || 'chromium',
+    headless: settings.browser.headless ? 'true' : 'false',
+    ragEnabled: settings.rag.enabled ? 'true' : 'false',
+    ragProvider: settings.rag.vector_db_provider || 'chroma',
+    ragBase: settings.rag.ragflow_api_base || 'http://localhost:9380',
+    ragKey: '',
+    jiraBaseUrl: jira?.base_url ?? '',
+    jiraEmail: jira?.email ?? '',
+    jiraToken: jira?.api_token ?? '',
+    jiraProjectKey: jira?.project_key || 'QA',
+    jiraIssueType: jira?.default_issue_type || 'Story',
+    jiraStatuses: (jira?.resolved_statuses ?? []).join(', '),
+    jiraVerifySsl: jira?.verify_ssl === false ? 'false' : 'true',
+  };
+}
+
+/** What the old view saved. The RAGFlow key goes only when a new one was typed (spec 0006). */
+export function settingsUpdate(values: GeneralValues): SettingsUpdate {
+  return {
+    llm: {
+      provider: values.llmProvider,
+      model: values.llmModel,
+      temperature: values.llmTemperature,
+      api_key: values.llmKey || null,
+      api_base: values.llmBase || null,
+    },
+    workflow: {
+      mode: values.workflowMode,
+      human_review_enabled: values.humanReview === 'true',
+      evaluation_threshold: values.evaluationThreshold,
+    },
+    browser: { type: values.browserType, headless: values.headless === 'true' },
+    generation: { scenario_count: values.scenarioCount },
+    evaluation: {
+      duplicate_similarity_threshold: values.duplicateThreshold,
+      relevance_rejection_threshold: values.rejectionFloor,
+    },
+    rag: {
+      enabled: values.ragEnabled === 'true',
+      vector_db_provider: values.ragProvider,
+      ragflow_api_base: values.ragBase,
+      ...(values.ragKey ? { ragflow_api_key: values.ragKey } : {}),
+    },
+    jira: {
+      base_url: values.jiraBaseUrl || 'https://your-domain.atlassian.net',
+      email: values.jiraEmail,
+      api_token: values.jiraToken,
+      project_key: values.jiraProjectKey || 'QA',
+      default_issue_type: values.jiraIssueType || 'Story',
+      verify_ssl: values.jiraVerifySsl === 'true',
+      resolved_statuses: values.jiraStatuses.split(',').map((status) => status.trim()).filter(Boolean),
+    },
+  };
+}
+
+// ── External tools ──────────────────────────────────────────────────
+
+/** The tools of the old list, with the name and address each one starts with. */
+export const EXTERNAL_TOOLS = [
+  { type: 'adio', label: 'Adio', name: 'Adio Integration', url: 'https://api.adio.com' },
+  { type: 'langsmith', label: 'LangSmith', name: 'LangSmith Tracing', url: 'https://api.smith.langchain.com' },
+  { type: 'ragflow', label: 'RAGFlow', name: 'RAGFlow Knowledge Base', url: 'http://localhost:9380' },
+  { type: 'jira', label: 'JIRA', name: 'JIRA Integration', url: 'https://your-domain.atlassian.net' },
+  { type: 'custom', label: 'Custom Tool', name: '', url: '' },
+] as const;
+
+export const externalToolSchema = z.object({
+  tool_name: z.string().trim().min(1, 'Tool name is required.'),
+  api_key: z.string().min(1, 'API key is required.'),
+  api_url: z.string().trim().min(1, 'API URL is required.'),
+  description: z.string(),
+});
+
+// ── Access rights ───────────────────────────────────────────────────
+
+export const ACTIONS = ['view', 'create', 'edit', 'delete', 'approve'] as const;
+
+/**
+ * The modules of the grid, in the order FastAPI lists them. The old grid had a
+ * fixed list with an `Execution` module that does not exist, and no row for
+ * Executions, Projects, ObjectRepository, or Knowledge, so saving it dropped
+ * those permissions of the role.
+ */
+export function matrixModules(permissions: Permission[]): string[] {
+  return [...new Set(permissions.map(({ module }) => module))];
+}
+
+export const permissionOf = (permissions: Permission[], module: string, action: string) =>
+  permissions.find((p) => p.module.toLowerCase() === module.toLowerCase() && p.action.toLowerCase() === action.toLowerCase()) ?? null;
+
+export const permissionIdsOf = (matrix: PermissionMatrix, roleId: string) =>
+  new Set(matrix.role_permissions.filter(({ role_id }) => role_id === roleId).map(({ permission_id }) => permission_id));
+
+// ── Users ───────────────────────────────────────────────────────────
+
+/** The global roles a new user may get, as in the old form. */
+export const USER_ROLES = ['Superadmin', 'Admin', 'Project Manager', 'Tester', 'Stakeholder'] as const;
+
+export const newUserSchema = z.object({
+  full_name: z.string().trim().min(1, 'Full name is required.'),
+  email: z.email('Enter a valid email address.'),
+  password: z.string().min(1, 'Initial password is required.'),
+  role: z.enum(USER_ROLES),
+});
+
+// ── Audit logs ──────────────────────────────────────────────────────
+
+export function auditTone(action: string): 'success' | 'destructive' | 'warning' | 'secondary' {
+  if (action === 'CREATE' || action === 'LOGIN') return 'success';
+  if (action === 'DELETE') return 'destructive';
+  if (action === 'UPDATE') return 'warning';
+  return 'secondary';
+}
+
+/** The project name when the user can open it, else the start of its ID. "System" without one. */
+export function auditProject(projectId: string | null, projects: Pick<Project, 'id' | 'name'>[]): string {
+  if (!projectId) return 'System';
+  return projects.find(({ id }) => id === projectId)?.name ?? `${projectId.split('-')[0]}…`;
+}
+
+export const auditChanges = (changes: unknown) => JSON.stringify(changes ?? null);
+
+// ── Project settings ────────────────────────────────────────────────
+
+export const GATE_MODES = {
+  a11y: [['off', 'Off: always pass'], ['warn', 'Warn: flag serious problems'], ['block', 'Block: fail the gate on serious problems']],
+  visual: [['off', 'Off: always pass'], ['warn', 'Warn: flag unreviewed changes'], ['block', 'Block: fail the gate on unreviewed or rejected changes']],
+} as const;
+export const A11Y_SEVERITIES = [['serious', 'Serious and critical problems'], ['critical', 'Critical problems only']] as const;
+export const MAX_MASKS = 20;
+
+export const projectSettingsSchema = z.object({
+  targetUrl: z.string().trim().min(1, 'Target URL is required.')
+    .regex(/^https?:\/\/\S+$/i, { message: 'Enter a valid absolute HTTP or HTTPS URL.', abort: true }),
+  username: z.string().trim(),
+  password: z.string(),
+  isSafe: z.boolean(),
+  bugAutoSubmit: z.boolean(),
+  bugConfidence: z.number({ error: 'Minimum triage confidence must be a number from 0 to 100.' })
+    .min(0, 'Minimum triage confidence must be a number from 0 to 100.').max(100, 'Minimum triage confidence must be a number from 0 to 100.'),
+  selfHealing: z.boolean(),
+  a11yEnabled: z.boolean(),
+  a11yGate: z.enum(['off', 'warn', 'block']),
+  a11ySeverity: z.enum(['serious', 'critical']),
+  visualEnabled: z.boolean(),
+  visualGate: z.enum(['off', 'warn', 'block']),
+  visualThreshold: z.number({ error: 'The visual change threshold must be a number from 0 to 100.' })
+    .min(0, 'The visual change threshold must be a number from 0 to 100.').max(100, 'The visual change threshold must be a number from 0 to 100.'),
+  masks: z.string().refine((text) => maskSelectors(text).length <= MAX_MASKS, `Use at most ${MAX_MASKS} mask selectors.`),
+});
+export type ProjectSettingsValues = z.infer<typeof projectSettingsSchema>;
+
+export const maskSelectors = (text: string) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+
+/** The form, filled from the project with the old view's defaults. The password is never shown. */
+export function projectSettingsValues(project: Project): ProjectSettingsValues {
+  return {
+    targetUrl: project.target_url ?? '',
+    username: project.target_username ?? '',
+    password: '',
+    isSafe: project.is_safe_test_environment === true,
+    bugAutoSubmit: project.bug_auto_submit === true,
+    bugConfidence: Math.round((project.bug_auto_submit_min_confidence ?? 0.85) * 100),
+    // Spec 0011: on when the answer predates the field.
+    selfHealing: project.self_healing_enabled !== false,
+    a11yEnabled: project.a11y_enabled !== false,
+    a11yGate: project.a11y_gate_mode ?? 'warn',
+    a11ySeverity: project.a11y_block_severity ?? 'serious',
+    visualEnabled: project.visual_enabled === true,
+    visualGate: project.visual_gate_mode ?? 'warn',
+    visualThreshold: project.visual_threshold_percent ?? 0.1,
+    masks: (project.visual_mask_selectors ?? []).join('\n'),
+  };
+}
+
+export function projectSettings(values: ProjectSettingsValues): ProjectSettings {
+  return {
+    target_url: values.targetUrl,
+    target_username: values.username,
+    // Empty keeps the stored password: FastAPI changes it only when one is sent.
+    target_password: values.password,
+    is_safe_test_environment: values.isSafe,
+    bug_auto_submit: values.bugAutoSubmit,
+    bug_auto_submit_min_confidence: values.bugConfidence / 100,
+    self_healing_enabled: values.selfHealing,
+    a11y_enabled: values.a11yEnabled,
+    a11y_gate_mode: values.a11yGate,
+    a11y_block_severity: values.a11ySeverity,
+    visual_enabled: values.visualEnabled,
+    visual_gate_mode: values.visualGate,
+    visual_threshold_percent: values.visualThreshold,
+    visual_mask_selectors: maskSelectors(values.masks),
+  };
+}

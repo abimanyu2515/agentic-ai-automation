@@ -105,8 +105,8 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
-/** Send a request and read its JSON answer. Throws `ApiError` when it is refused. */
-export async function api<T>(path: string, { method = 'GET', json, body: form, headers, signal }: RequestOptions = {}): Promise<T> {
+/** Send a request, refreshing the login once on a 401, and throw `ApiError` when it is refused. */
+async function request(path: string, { method = 'GET', json, body: form, headers, signal }: RequestOptions): Promise<Response> {
   const init: RequestInit = { method, signal, headers, body: form };
   if (json !== undefined) {
     init.headers = { ...headers, 'Content-Type': 'application/json' };
@@ -120,8 +120,21 @@ export async function api<T>(path: string, { method = 'GET', json, body: form, h
     if (refreshes !== before || (await refreshLogin())) response = await send(path, init);
   }
 
-  const body = await response.json().catch(() => null);
   if (response.status >= 500) reportTrouble();
-  if (!response.ok) throw new ApiError(response.status, messageOf(body, response.status), detailOf(body));
-  return body as T;
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(response.status, messageOf(body, response.status), detailOf(body));
+  }
+  return response;
+}
+
+/** Send a request and read its JSON answer. Throws `ApiError` when it is refused. */
+export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const response = await request(path, options);
+  return (await response.json().catch(() => null)) as T;
+}
+
+/** Send a request and read its answer as text, for a file such as a CSV export. */
+export async function apiText(path: string, options: RequestOptions = {}): Promise<string> {
+  return (await request(path, options)).text();
 }
