@@ -474,7 +474,7 @@ def workspace_or_permission(module: str, action: str):
 
 
 def workspace_or_project_permission(module: str, action: str):
-    """Read routes CI and the workspace may call (spec 0011 AC-9, spec 0020
+    """Read routes CI and the workspace may call (spec 0021 AC-9, spec 0020
     AC-8): a valid `X-Webhook-Secret`, else a signed in user with the module
     permission and project access. `project_id` comes from the path, or from
     the query on routes without one. Returns the user, or None for the workspace.

@@ -1,4 +1,4 @@
-# 0011. AI Accessibility Testing Agent: WCAG scans with AI guidance, bugs, and a release gate
+# 0021. AI Accessibility Testing Agent: WCAG scans with AI guidance, bugs, and a release gate
 
 **Date**: 2026-11-25
 **Status**: In Progress

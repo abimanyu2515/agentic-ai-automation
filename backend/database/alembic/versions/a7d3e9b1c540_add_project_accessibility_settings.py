@@ -1,6 +1,6 @@
 """Add project accessibility settings.
 
-Adds the Accessibility Agent's project settings (spec 0011, AC-13):
+Adds the Accessibility Agent's project settings (spec 0021, AC-13):
 `a11y_enabled` (default true), `a11y_gate_mode` (default `warn`), and
 `a11y_block_severity` (default `serious`). Existing projects get the defaults.
 

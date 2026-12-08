@@ -1,7 +1,7 @@
 """Allow one active standalone accessibility scan per project.
 
 A partial unique index on `accessibility_reports(project_id)` covers only
-standalone scans that are still queued or running (spec 0011, AC-10), so a
+standalone scans that are still queued or running (spec 0021, AC-10), so a
 second scan for the same project is refused even across worker processes.
 
 Revision ID: b8e2d6f4a913

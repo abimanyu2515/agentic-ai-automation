@@ -1,5 +1,5 @@
 """
-Accessibility report persistence (spec 0011, AC-15).
+Accessibility report persistence (spec 0021, AC-15).
 
 `AccessibilityReportRepository` is the interface. `InMemoryAccessibilityReportRepository`
 keeps reports in a dict (tests). `JsonAccessibilityReportRepository` stores them in

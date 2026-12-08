@@ -1,4 +1,4 @@
-"""PostgreSQL accessibility report store (spec 0011, AC-15).
+"""PostgreSQL accessibility report store (spec 0021, AC-15).
 
 Each call uses its own short lived session. Any failure rolls the session back
 and closes it before the error is raised, so a failed transaction is never reused.

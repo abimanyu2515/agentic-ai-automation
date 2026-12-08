@@ -1,4 +1,4 @@
-"""Accessibility Agent, slice 3 (spec 0011): accessibility bug drafts (AC-6), Jira
+"""Accessibility Agent, slice 3 (spec 0021): accessibility bug drafts (AC-6), Jira
 labels and the element screenshot (AC-7), the screenshot route (AC-12), and the
 bug store lookups that keep functional and accessibility bugs apart."""
 

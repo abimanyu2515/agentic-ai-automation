@@ -411,7 +411,7 @@ def on_startup():
         except Exception:
             logging.getLogger(__name__).exception("Chat startup recovery failed")
 
-    # Accessibility (spec 0011, AC-10): scans a restart left queued or running
+    # Accessibility (spec 0021, AC-10): scans a restart left queued or running
     # past the stale limit are closed as timed out.
     try:
         AccessibilityScanService().expire_stale()
@@ -664,7 +664,7 @@ class ProjectUpdate(BaseModel):
     bug_auto_submit_min_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     # Spec 0011: heal broken object repository locators after a run.
     self_healing_enabled: bool | None = None
-    # Accessibility Agent (spec 0011, AC-13): a null leaves the value unchanged.
+    # Accessibility Agent (spec 0021, AC-13): a null leaves the value unchanged.
     a11y_enabled: bool | None = None
     a11y_gate_mode: A11yGateModeSetting | None = None
     a11y_block_severity: A11yBlockSeveritySetting | None = None
@@ -3541,7 +3541,7 @@ def get_accessibility_scan_settings(
     project_id: UUID,
     caller: str = Depends(require_workspace_secret),
 ):
-    """Spec 0011, AC-1 and AC-8: the execution engine reads this once at run start
+    """Spec 0021, AC-1 and AC-8: the execution engine reads this once at run start
     and echoes the gate fields back in its `completed` webhook. `enabled` is the
     engine's final answer: the project's switch AND the global one."""
     project = get_project_repository().get_project(project_id)
@@ -4359,7 +4359,7 @@ def dismiss_bug_report(
     return _run_bug_report_action(lambda: service.dismiss(project_id, report_id, data.reason, actor=str(user.id)))
 
 
-# ---------------------------------------------------------------- accessibility (spec 0011)
+# ---------------------------------------------------------------- accessibility (spec 0021)
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/accessibility")

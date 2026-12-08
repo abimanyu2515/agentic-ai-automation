@@ -1,5 +1,5 @@
 """
-Standalone accessibility scans (spec 0011, AC-10, AC-11).
+Standalone accessibility scans (spec 0021, AC-10, AC-11).
 
 A user picks pages on the project page and starts a scan. `start` checks the
 request, saves the report as `queued`, and writes the audit entry; `run` (in a

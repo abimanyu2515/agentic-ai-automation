@@ -226,7 +226,7 @@ class ExecutionAgent(BaseAgent):
             project_config=self.project_config,
         )
 
-        # Spec 0011, AC-1: the runner scans the pages each test visits when the
+        # Spec 0021, AC-1: the runner scans the pages each test visits when the
         # project and the global switch allow it. AccessibilityAgent reads the same switch.
         from backend.services.accessibility_service import AccessibilityService
         try:

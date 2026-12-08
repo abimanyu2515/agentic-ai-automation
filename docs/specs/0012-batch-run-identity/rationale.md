@@ -4,7 +4,7 @@
 
 `ExecutionResult.test_cycle_id` carries two meanings. A real test cycle is a row in `test_cycles` under a release of the project. The UI filters a cycle's runs by it, and workspace runs started from a cycle send it in their webhook. A batch is a set of runs started together. `ExecutionService.start_batch_run` puts a fresh `uuid4()` into the same field, and the workspace page invents a random "cycle" id for a batch when no cycle is selected (`runBatchSequentially` in `backend/playwrightt/app/page.tsx`).
 
-The stores disagree about the second meaning. `executions.test_cycle_id` in PostgreSQL is a foreign key to `test_cycles`, and `PostgresProjectRepository.save_execution_result` saves an unknown id as null. The JSON store keeps any id. So on PostgreSQL every batch loses its identity at save time. Spec 0011's batch gate (AC-9), which was specified as "the batch id is the runs' `test_cycle_id`", returns 404 for a batch that ran. `compile_combined_batch_report_html` reports "No executions found". A `/debug` session on 2026-11-26 patched `_saved_or` to put the id back on the in memory copy, which saved the accessibility report's `batch_id` but not the run's.
+The stores disagree about the second meaning. `executions.test_cycle_id` in PostgreSQL is a foreign key to `test_cycles`, and `PostgresProjectRepository.save_execution_result` saves an unknown id as null. The JSON store keeps any id. So on PostgreSQL every batch loses its identity at save time. Spec 0021's batch gate (AC-9), which was specified as "the batch id is the runs' `test_cycle_id`", returns 404 for a batch that ran. `compile_combined_batch_report_html` reports "No executions found". A `/debug` session on 2026-11-26 patched `_saved_or` to put the id back on the in memory copy, which saved the accessibility report's `batch_id` but not the run's.
 
 The overlap also hurts on the JSON store. A backend batch can never belong to a real cycle, because its cycle field is taken. The executions UI groups by `test_cycle_id` to build its batch picker, so every workspace run in a cycle shows up as one large "batch". The workspace engine decides whether to keep the browser open between cases by checking `testCycleId`, so a workspace batch outside a cycle closes the browser after every case.
 
@@ -18,7 +18,7 @@ Drop the foreign key on `executions.test_cycle_id` (or stop the save guard from 
 
 **Pros**:
 - The smallest code change, a single migration, and no new field anywhere.
-- Spec 0011 and the gate route stay as written.
+- Spec 0021 and the gate route stay as written.
 
 **Cons**:
 - It cements the double meaning. A batch still can't belong to a real cycle, and the cycle view still can't tell a batch from a cycle.

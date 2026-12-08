@@ -1,5 +1,5 @@
 """
-Accessibility reports (spec 0011).
+Accessibility reports (spec 0021).
 
 One report holds the axe-core results of one test run (`source=execution`)
 or of one standalone scan (`source=scan`): the pages scanned, the findings

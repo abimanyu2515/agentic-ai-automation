@@ -42,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `POST /api/v1/projects/{id}/batches/execute` takes an optional `?test_cycle_id=` and returns the `batch_id`. `GET .../batches/{batch_id}/html` builds the batch report, and `GET .../batches/{batch_id}/stream` streams the batch's events.
   - Workspace batches send one `batch_id` per batch run and no longer invent a test cycle id. The batch picker and the accessibility batch gate group runs by `batch_id`, and the gate reports `in_progress` while a backend batch is still running.
   - Existing JSON runs whose `test_cycle_id` matched no cycle are moved to `batch_id` once. Alembic migration `c2a8f5e17b49` adds `executions.batch_id` and its index.
-- **Accessibility Agent** (spec 0011, guide: `docs/features/accessibility-agent.md`): checks pages against WCAG 2.2 AA with axe-core, explains each problem with AI, and gives each run a release gate.
+- **Accessibility Agent** (spec 0021, guide: `docs/features/accessibility-agent.md`): checks pages against WCAG 2.2 AA with axe-core, explains each problem with AI, and gives each run a release gate.
   - Every test run scans the pages it visits, on the Python runner and the workspace engine, without slowing the test. A scan failure never changes a run's result.
   - Findings are merged by rule and element, redacted, and explained by one `analysis` LLM call, with axe's text as the fallback.
   - Release gate (`PASS`, `WARN`, `BLOCKED`, `NOT_SCANNED`) per run and per batch: `GET /api/v1/projects/{id}/accessibility/gate`, readable by CI with the workspace secret.

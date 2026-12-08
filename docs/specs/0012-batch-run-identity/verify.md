@@ -1,7 +1,7 @@
 # Verify: batch run identity · spec 0012 · updated 2026-11-26 (report auth, empty batch gate)
 _Steps derived from spec 0012 acceptance criteria. `/check verify` runs these; `/test` locks the durable ones._
 
-_Not built yet, so not verifiable: the spec 0011 text updates (part of task 14). The UI backend batch start is specified in AC-15 to AC-17 (slice 7) and verifiable once built._
+_Not built yet, so not verifiable: the spec 0021 text updates (part of task 14). The UI backend batch start is specified in AC-15 to AC-17 (slice 7) and verifiable once built._
 
 ## UI / manual
 - [ ] Start a backend batch of two cases on the JSON store (`POST /api/v1/projects/{id}/batches/execute`) → both runs read back from `GET /executions` with the response's `batch_id`, and `test_cycle_id` is null → AC-1, AC-11

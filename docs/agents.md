@@ -389,7 +389,7 @@ Each section is size-capped. Vault credentials and the test case's test data val
 **File**: `backend/agents/accessibility_agent.py`
 **Service**: `backend/services/accessibility_service.py` (`AccessibilityService`)
 **Prompt**: `backend/prompts/agents/accessibility/roles_and_responsibilities.md`
-**Spec**: [0011](specs/0011-accessibility-agent/index.md) · guide: [features/accessibility-agent.md](features/accessibility-agent.md)
+**Spec**: [0021](specs/0021-accessibility-agent/index.md) · guide: [features/accessibility-agent.md](features/accessibility-agent.md)
 
 Checks the pages each test visited against WCAG 2.2 AA with axe-core and stores one accessibility report per run. The runner only records URLs during the test, then scans them in `afterEach` (`backend/playwrightt/lib/a11y-scan-session.ts`), so the test's own steps are never slowed.
 

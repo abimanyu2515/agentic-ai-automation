@@ -5,7 +5,7 @@
 **Verdict**: Changes requested
 
 ## Summary
-This change adds the Accessibility Agent (spec 0011) and batch run identity (spec 0012). It scans pages with axe, explains findings with one LLM call, drafts bugs, gates releases, and gives every batch its own `batch_id`. The code is careful and well covered by tests. Secrets are redacted, paths are checked, the report HTML is escaped, and the batch report is opened safely with a token. One major problem stands out. The workspace webhook runs the slow LLM step before it answers, so every workspace run can be held up for minutes. The rest are minor items.
+This change adds the Accessibility Agent (spec 0021) and batch run identity (spec 0012). It scans pages with axe, explains findings with one LLM call, drafts bugs, gates releases, and gives every batch its own `batch_id`. The code is careful and well covered by tests. Secrets are redacted, paths are checked, the report HTML is escaped, and the batch report is opened safely with a token. One major problem stands out. The workspace webhook runs the slow LLM step before it answers, so every workspace run can be held up for minutes. The rest are minor items.
 
 ## Major
 
@@ -71,7 +71,7 @@ This change adds the Accessibility Agent (spec 0011) and batch run identity (spe
 **Why it matters**: A `javascript:` value would survive escaping. The webhook needs the workspace secret, so the risk is low, but the fix is one line.
 **Suggested fix**: Keep the value only when it starts with `http://` or `https://`.
 
-### 🟡 Spec 0011 still says the batch id is `test_cycle_id`, `docs/specs/0011-accessibility-agent/index.md:46`
+### 🟡 Spec 0021 still says the batch id is `test_cycle_id`, `docs/specs/0021-accessibility-agent/index.md:46`
 **Problem**: AC-9, the `batch_id` data model row, the value sourcing row, and build task 11 still describe `test_cycle_id`. Spec 0012 build task 14 says to update them, and it is not done.
 **Why it matters**: The spec contradicts the code that ships.
 **Suggested fix**: Update those four places to `ExecutionResult.batch_id`.

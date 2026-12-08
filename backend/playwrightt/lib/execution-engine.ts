@@ -112,7 +112,7 @@ async function loadHarvest(): Promise<{ settings: HarvestSettings; source: strin
 }
 
 // The gate fields the engine read at run start, echoed back in every
-// `completed` webhook (spec 0011, *Workspace run settings*).
+// `completed` webhook (spec 0021, *Workspace run settings*).
 interface A11yEcho {
   enabled: boolean;
   gate_mode: string;
@@ -138,7 +138,7 @@ function a11yOff(error: string | null): A11yRunConfig {
   };
 }
 
-// Accessibility scan settings, read once per run (spec 0011, AC-1, AC-8). Any
+// Accessibility scan settings, read once per run (spec 0021, AC-1, AC-8). Any
 // failure means scanning is off for that run, the same rule as harvest.
 async function loadA11y(projectId: string | undefined, testCaseId: string | undefined): Promise<A11yRunConfig> {
   if (!projectId || projectId === 'demo-project') return a11yOff('no_project');
@@ -361,7 +361,7 @@ export class ExecutionEngine {
     // Spec 0013: the visual capture of every attempt in this run.
     let visualConfig: VisualRunConfig = visualOff();
     let visualReport: VisualRawReport | null = null;
-    // The fields every `completed` webhook carries (spec 0011).
+    // The fields every `completed` webhook carries (spec 0021).
     const a11yFields = (): Record<string, unknown> => {
       const fields: Record<string, unknown> = a11yConfig.echo
         ? { a11y_settings: a11yConfig.echo }
@@ -807,7 +807,7 @@ export class ExecutionEngine {
             }
           }
 
-          // Spec 0011, AC-1: during the test the recorder only notes settled URLs;
+          // Spec 0021, AC-1: during the test the recorder only notes settled URLs;
           // axe runs after the test's own steps, in the finally below.
           let a11yRecorder: A11yRecorder | null = null;
           if (a11yConfig.settings.enabled || visualConfig.settings.enabled) {

@@ -221,7 +221,7 @@ class BugReportService:
         report.touch()
         self.bug_repo.save(report)
 
-    # ---------------------------------------------------------------- accessibility (spec 0011)
+    # ---------------------------------------------------------------- accessibility (spec 0021)
 
     @property
     def accessibility_repo(self):

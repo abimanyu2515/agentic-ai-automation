@@ -400,7 +400,7 @@ export const API = {
     if (typeof selfHealingEnabled === 'boolean') {
       body.self_healing_enabled = selfHealingEnabled;
     }
-    // { enabled: boolean, gateMode: 'off'|'warn'|'block', blockSeverity: 'critical'|'serious' } (spec 0011).
+    // { enabled: boolean, gateMode: 'off'|'warn'|'block', blockSeverity: 'critical'|'serious' } (spec 0021).
     if (accessibility) {
       if (typeof accessibility.enabled === 'boolean') body.a11y_enabled = accessibility.enabled;
       if (accessibility.gateMode) body.a11y_gate_mode = accessibility.gateMode;
@@ -752,12 +752,12 @@ export const API = {
     return request(`/projects/${projectId}/executions/${executionId}`);
   },
 
-  // Spec 0011: the run's accessibility report, or {gate_status: NOT_SCANNED, gate_reason}.
+  // Spec 0021: the run's accessibility report, or {gate_status: NOT_SCANNED, gate_reason}.
   async getExecutionAccessibility(projectId, executionId) {
     return request(`/projects/${projectId}/executions/${executionId}/accessibility`);
   },
 
-  // Spec 0011: an element screenshot of a finding, as a Blob (the route needs the
+  // Spec 0021: an element screenshot of a finding, as a Blob (the route needs the
   // Bearer token, so a plain <img src> cannot load it).
   async getAccessibilityScreenshot(projectId, reportId, name) {
     return request(
@@ -766,12 +766,12 @@ export const API = {
     );
   },
 
-  // Spec 0011, AC-10: the standalone scan dialog's page checklist.
+  // Spec 0021, AC-10: the standalone scan dialog's page checklist.
   async getAccessibilityScanPages(projectId) {
     return request(`/projects/${projectId}/accessibility/scan-pages`);
   },
 
-  // Spec 0011, AC-10, AC-11: start a standalone scan; returns {report_id, status}.
+  // Spec 0021, AC-10, AC-11: start a standalone scan; returns {report_id, status}.
   async startAccessibilityScan(projectId, paths, includeLogin = false) {
     return request(`/projects/${projectId}/accessibility/scans`, {
       method: 'POST',
@@ -779,14 +779,14 @@ export const API = {
     });
   },
 
-  // Spec 0011: paged report summaries (no findings), newest first.
+  // Spec 0021: paged report summaries (no findings), newest first.
   async listAccessibilityReports(projectId, { source = null, limit = 20, offset = 0 } = {}) {
     const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
     if (source) params.set('source', source);
     return request(`/projects/${projectId}/accessibility/reports?${params.toString()}`);
   },
 
-  // Spec 0011: one full report with findings.
+  // Spec 0021: one full report with findings.
   async getAccessibilityReport(projectId, reportId) {
     return request(`/projects/${projectId}/accessibility/reports/${reportId}`);
   },

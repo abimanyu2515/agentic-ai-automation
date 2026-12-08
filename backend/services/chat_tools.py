@@ -553,7 +553,7 @@ class ChatToolbox:
                 "severity": r.severity,
                 "jira_key": r.jira_key or r.duplicate_of_jira_key,
                 "failure_category": r.failure_category,
-                # Spec 0011: a bug from a standalone accessibility scan has no run.
+                # Spec 0021: a bug from a standalone accessibility scan has no run.
                 "execution_id": _str_or_none(r.execution_id),
                 "occurrences": len(r.occurrences),
                 "updated": r.updated_at.isoformat(),

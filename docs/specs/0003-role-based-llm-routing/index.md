@@ -1,7 +1,7 @@
 # 0003. Route LLM calls by role with model rotation and rate limit protection
 
 **Date**: 2026-11-02
-**Status**: In Progress
+**Status**: Accepted
 
 ## Summary
 

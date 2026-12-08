@@ -3,7 +3,7 @@ AccessibilityAgent
 
 Purpose:
     Turns the axe-core scan of every executed run into a stored accessibility
-    report with findings, counts, and a release gate result (spec 0011).
+    report with findings, counts, and a release gate result (spec 0021).
 
 Workflow Position:
     ExecutionAgent (the runner scans the pages each test visits)

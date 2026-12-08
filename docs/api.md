@@ -869,7 +869,7 @@ Needs `Settings.view`, or the workspace secret (spec 0020). The execution engine
 
 ### `GET /api/v1/accessibility/scan-settings?project_id=...`
 
-Header secret `WORKSPACE_WEBHOOK_SECRET` (spec 0011). The execution engine reads it once at the top of each run, before the `started` webhook. `enabled` is the engine's final scan decision: the project's `a11y_enabled` and the global `accessibility.enabled`. An unknown project is `404`. Any failure (timeout of 2 seconds, non 200, bad JSON) means the engine does not scan that run.
+Header secret `WORKSPACE_WEBHOOK_SECRET` (spec 0021). The execution engine reads it once at the top of each run, before the `started` webhook. `enabled` is the engine's final scan decision: the project's `a11y_enabled` and the global `accessibility.enabled`. An unknown project is `404`. Any failure (timeout of 2 seconds, non 200, bad JSON) means the engine does not scan that run.
 
 ```json
 {"enabled": true, "gate_mode": "warn", "block_severity": "serious", "wcag_tags": ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"], "max_pages": 10, "page_budget_ms": 30000, "max_element_screenshots": 10, "max_nodes_per_rule": 50, "webhook_payload_max_bytes": 1000000}
@@ -893,7 +893,7 @@ Spec 0012: a `completed` payload from a workspace run of several selected cases 
 
 ### Execution webhook `a11y`, `a11y_settings`, and `a11y_settings_error`
 
-Both `completed` payloads carry the run's accessibility fields (spec 0011):
+Both `completed` payloads carry the run's accessibility fields (spec 0021):
 
 - `a11y_settings`: `{enabled, gate_mode, block_severity}`, exactly as the engine read them from `scan-settings`. Sent whenever that read succeeded, even when `enabled` is `false`.
 - `a11y_settings_error`: the reason the read failed (`timeout`, `http_<status>`, `bad_json`, `no_project`), sent instead of `a11y_settings`. Only logged; it never changes the gate.
@@ -987,7 +987,7 @@ A ready project's configuration is captured at that moment as `project_config_sn
 
 ## Accessibility
 
-Accessibility reports written by the Accessibility Agent (spec 0011, guide: [features/accessibility-agent.md](features/accessibility-agent.md)). Read routes need `Executions.view` and starting a scan needs `Executions.edit`, both with access to the project. A report or run from another project returns `404`. An automated scan does not certify WCAG conformance.
+Accessibility reports written by the Accessibility Agent (spec 0021, guide: [features/accessibility-agent.md](features/accessibility-agent.md)). Read routes need `Executions.view` and starting a scan needs `Executions.edit`, both with access to the project. A report or run from another project returns `404`. An automated scan does not certify WCAG conformance.
 
 A report has `source` (`execution` or `scan`), `status` (`queued`, `running`, `succeeded`, `failed`), `error` (`scan_error`, `login_failed`, `timeout`, or `null`), `login_status` (`not_requested`, `succeeded`, `failed`), `pages[]` (`{url, title, scanned_at, requires_login, error}`, where `error` is `budget`, `csp_blocked`, `requires_login`, `navigation_failed`, `axe_error`, or `null`), `findings[]`, `counts` (`{critical, serious, moderate, minor, needs_review}`), `gate_status` (`PASS`, `WARN`, `BLOCKED`, `NOT_SCANNED`), `gate_reason` (`disabled`, `scan_error`, or `null`), and `gate_mode` (the mode the run used).
 
@@ -1109,11 +1109,11 @@ The execution detail (`GET .../executions/{id}`) includes `bug_report_id`.
 
 Project settings (`PUT /api/v1/projects/{project_id}`) accept `bug_auto_submit` (boolean, default `false`) and `bug_auto_submit_min_confidence` (0 to 1, default `0.85`; anything else is `422`). Both are returned on the project. With auto-submit on, a draft whose triage confidence reaches the threshold is submitted as soon as it is drafted.
 
-**Accessibility bugs (spec 0011).** After a run is scanned, each violation at or above the project's `a11y_block_severity` becomes a draft with `failure_category: "Accessibility Issue"` (critical maps to severity `critical`, serious to `major`). One open bug covers one finding signature per project, across runs and scans: a repeat adds an occurrence (and a Jira comment once filed). A `dismissed` bug ignores repeats, and a `resolved` bug gets a new draft. `needs_review` findings never create bugs. Accessibility bugs follow `bug_auto_submit` (there is no confidence threshold), carry the Jira labels `accessibility`, `a11y_<rule_id>`, and `wcag_<criterion>`, attach the element screenshot when one was captured, and never change the run's `bug_report_id` or `jira_bug_id`. The run's own `bug-report` route only returns its functional bug.
+**Accessibility bugs (spec 0021).** After a run is scanned, each violation at or above the project's `a11y_block_severity` becomes a draft with `failure_category: "Accessibility Issue"` (critical maps to severity `critical`, serious to `major`). One open bug covers one finding signature per project, across runs and scans: a repeat adds an occurrence (and a Jira comment once filed). A `dismissed` bug ignores repeats, and a `resolved` bug gets a new draft. `needs_review` findings never create bugs. Accessibility bugs follow `bug_auto_submit` (there is no confidence threshold), carry the Jira labels `accessibility`, `a11y_<rule_id>`, and `wcag_<criterion>`, attach the element screenshot when one was captured, and never change the run's `bug_report_id` or `jira_bug_id`. The run's own `bug-report` route only returns its functional bug.
 
 Element screenshots: `GET /api/v1/projects/{project_id}/accessibility/reports/{report_id}/screenshots/{name}` (`Executions.view` and project access) returns the PNG a finding's `screenshot_path` names. A name with a path in it, a name no finding of that report records, a missing file, or a report from another project is `404`. The scan captures critical and serious violation nodes only, up to `accessibility.max_element_screenshots` (default 10) per run.
 
-Project settings also accept the Accessibility Agent settings (spec 0011): `a11y_enabled` (boolean, default `true`), `a11y_gate_mode` (`off`, `warn`, or `block`, default `warn`), and `a11y_block_severity` (`critical` or `serious`, default `serious`). Any other value is `422`, and a `null` leaves the value unchanged. All three are returned on the project and copied into each run's `project_config_snapshot` when it starts, so the run's accessibility gate always uses the settings it started with.
+Project settings also accept the Accessibility Agent settings (spec 0021): `a11y_enabled` (boolean, default `true`), `a11y_gate_mode` (`off`, `warn`, or `block`, default `warn`), and `a11y_block_severity` (`critical` or `serious`, default `serious`). Any other value is `422`, and a `null` leaves the value unchanged. All three are returned on the project and copied into each run's `project_config_snapshot` when it starts, so the run's accessibility gate always uses the settings it started with.
 
 ### Sync a failed run as a Jira bug
 

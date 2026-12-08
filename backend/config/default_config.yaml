@@ -118,7 +118,7 @@ notifications:
     timeout_seconds: 15
 
 accessibility:
-  # Accessibility scans with axe-core (spec 0011). A11Y_ENABLED, A11Y_MAX_PAGES,
+  # Accessibility scans with axe-core (spec 0021). A11Y_ENABLED, A11Y_MAX_PAGES,
   # A11Y_PAGE_BUDGET_MS, and A11Y_MAX_LLM_FINDINGS override these.
   enabled: true
   wcag_tags: [wcag2a, wcag2aa, wcag21a, wcag21aa, wcag22aa]
