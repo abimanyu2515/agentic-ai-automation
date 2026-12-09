@@ -76,7 +76,7 @@ The JUnit download rebuilds the visual suite from the live report each time, so 
 
 ## Storage
 
-Images are kept under `visual.storage_dir` (default `backend/playwrightt/artifacts/visual`), as `<project>/baselines/` and `<project>/reports/<report>/{current,diff}/`. They are served only through the authenticated image routes, and only for files a report or baseline records. Reports and baselines are stored in `backend/database/visual_store.json`, or in the `visual_reports` and `visual_baselines` tables with PostgreSQL. Deleting a project removes its reports, baselines, and images.
+Images are kept under `visual.storage_dir` (default `frontend/artifacts/visual`), as `<project>/baselines/` and `<project>/reports/<report>/{current,diff}/`. They are served only through the authenticated image routes, and only for files a report or baseline records. Reports and baselines are stored in `backend/database/visual_store.json`, or in the `visual_reports` and `visual_baselines` tables with PostgreSQL. Deleting a project removes its reports, baselines, and images.
 
 ## Configuration
 

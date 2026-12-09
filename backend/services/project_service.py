@@ -206,6 +206,7 @@ class ProjectService:
             scenario_name=f"{orig.scenario_name} (Copy)",
             description=orig.description,
             priority=orig.priority,
+            path_type=orig.path_type,
             confidence=orig.confidence,
             generated_at=datetime.now(timezone.utc)
         )

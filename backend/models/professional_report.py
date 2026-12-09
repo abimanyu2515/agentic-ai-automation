@@ -100,6 +100,9 @@ class ProfessionalReportContext(BaseModel):
     # Spec 0013, AC-11: the run's visual regression section
     # (visual_report_section.visual_template_context); None hides it.
     visual: Optional[dict] = None
+    # Spec 0014, AC-9: the run's page in the app (report_service.run_page_url);
+    # None hides the "Open the run" link.
+    run_page_url: Optional[str] = None
     # Spec 0024, AC-5: the run's failure analysis section
     # (failure_analysis_report_section.failure_analysis_template_context); None hides it.
     failure_analysis: Optional[dict] = None

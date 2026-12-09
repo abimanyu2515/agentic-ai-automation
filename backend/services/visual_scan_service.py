@@ -42,6 +42,7 @@ from backend.services.accessibility_scan_service import (
     _path_key,
 )
 from backend.services.visual_regression_service import VisualRegressionService, read_visual_file
+from backend.services.workspace_paths import ENGINE_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ SCAN_INPUT_FILE = "scan-input.json"
 ERROR_TIMEOUT = "timeout"
 ERROR_LOGIN_FAILED = "login_failed"
 _SCAN_TIMEOUT_MARGIN_SECONDS = 120
-_SCAN_MODULE = Path(__file__).parent.parent / "playwrightt" / "lib" / "visual-standalone-scan"
+_SCAN_MODULE = ENGINE_ROOT / "visual-standalone-scan"
 
 _TEMPLATE = """\
 import {{ test }} from '@playwright/test';

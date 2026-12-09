@@ -29,6 +29,7 @@ from backend.services.accessibility_report_section import (
     draw_accessibility_pdf,
     get_accessibility_report_by_execution,
 )
+from backend.services.workspace_paths import ARTIFACTS_ROOT, PUBLIC_ARTIFACTS_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,13 @@ def _attr_url(url: str) -> str:
     """Spec 0012, AC-14: a URL attribute value. Its parts are already
     `urllib.parse.quote`d; this escapes the whole for the attribute."""
     return html.escape(url, quote=True)
+
+
+def run_page_url(execution_id) -> str:
+    """The app page of a run, for the "Open the run" link of both report engines.
+    The app finds the project and the kind of run from the ID (spec 0014, *Report links*)."""
+    from backend.config.settings import get_settings
+    return f"{get_settings().playwright.workspace_url.rstrip('/')}/execution/{execution_id}"
 
 def map_timeline_event_to_step(event_data: dict, index: int, project_id: UUID, execution_id: UUID, test_case=None) -> dict:
     """
@@ -62,7 +70,7 @@ def map_timeline_event_to_step(event_data: dict, index: int, project_id: UUID, e
 
     # Dynamic fallback for error events: scan screenshots folder
     if not screenshot_filename and (evt_type == "error" or "error" in event_name.lower()):
-        screenshots_dir = Path("backend/playwrightt/public/artifacts") / str(execution_id) / "screenshots"
+        screenshots_dir = PUBLIC_ARTIFACTS_ROOT / str(execution_id) / "screenshots"
         if screenshots_dir.exists():
             screenshot_files = list(screenshots_dir.glob("*.png"))
             if screenshot_files:
@@ -76,7 +84,7 @@ def map_timeline_event_to_step(event_data: dict, index: int, project_id: UUID, e
 
     screenshot_url = None
     if screenshot_filename:
-        workspace_dir = Path("backend/playwrightt/public/artifacts") / str(execution_id) / "screenshots" / screenshot_filename
+        workspace_dir = PUBLIC_ARTIFACTS_ROOT / str(execution_id) / "screenshots" / screenshot_filename
         if workspace_dir.exists():
             screenshot_url = str(workspace_dir.absolute())
 
@@ -369,8 +377,14 @@ Example transformations:
             try:
                 import urllib.request
                 import json
-                url = f"http://127.0.0.1:3000/api/status?id={execution_id_str}"
-                with urllib.request.urlopen(url, timeout=1) as response:
+                from backend.config.settings import get_settings
+                from backend.dependencies.auth_dependencies import WORKSPACE_SECRET_HEADER
+                # The workspace answers only signed in users and this secret (spec 0014, AC-7).
+                status_request = urllib.request.Request(
+                    f"http://127.0.0.1:3000/api/status?id={execution_id_str}",
+                    headers={WORKSPACE_SECRET_HEADER: get_settings().webhooks.workspace_secret},
+                )
+                with urllib.request.urlopen(status_request, timeout=1) as response:
                     data = json.loads(response.read().decode('utf-8'))
                     raw_timeline = data.get("timeline", [])
             except Exception:
@@ -378,7 +392,7 @@ Example transformations:
                 
         if not raw_timeline:
             # 2. Try to parse from Next.js report.html file on disk if it exists
-            next_report_path = Path("backend/playwrightt/public/artifacts") / execution_id_str / "report.html"
+            next_report_path = PUBLIC_ARTIFACTS_ROOT / execution_id_str / "report.html"
             if next_report_path.exists():
                 try:
                     import re
@@ -409,7 +423,7 @@ Example transformations:
             print(f"[ReportService] Failed to load test case {execution_result.test_case_id} for mapping: {tc_err}")
 
         # Next.js artifacts screenshot directory
-        next_screenshots_dir = Path("backend/playwrightt/public/artifacts") / execution_id_str / "screenshots"
+        next_screenshots_dir = PUBLIC_ARTIFACTS_ROOT / execution_id_str / "screenshots"
         next_screenshots_dir.mkdir(parents=True, exist_ok=True)
 
         failure_screenshot_name = None
@@ -426,7 +440,7 @@ Example transformations:
 
         # Copy all step screenshots from the testcase execution run directory
         import shutil
-        run_dir = Path("backend/playwrightt/artifacts") / str(execution_result.test_case_id)
+        run_dir = ARTIFACTS_ROOT / str(execution_result.test_case_id)
         src_screenshots_dir = run_dir / "screenshots"
         if src_screenshots_dir.exists():
             for png in src_screenshots_dir.glob("*.png"):
@@ -571,6 +585,8 @@ Example transformations:
             f"Verification aborted at step {len(mapped_steps)}. Visual logs have been persisted for failure diagnostics."
         )
 
+        # Rerun is a button on the run page, so the report carries no script (AC-9).
+        open_run_url = run_page_url(execution_id_str)
         banner_html = ""
         is_error = execution_result.status.value in ("failed", "error")
         escaped_error_msg = ""
@@ -583,8 +599,7 @@ Example transformations:
             <div class="error-title">Test Execution Failed</div>
             <div class="error-msg">{escaped_error_msg}</div>
             <div style="margin-top: 16px; display: flex; gap: 12px; align-items: center;">
-                <button class="btn-rerun" onclick="rerunTestCase('{execution_result.test_case_id}')">Rerun Execution</button>
-                <a href="http://localhost:3000/execution/{execution_id_str}" target="_blank" class="btn-workspace">Open in Playwright Workspace</a>
+                <a href="{_attr_url(open_run_url)}" target="_blank" rel="noopener" class="btn-workspace">Open the run</a>
             </div>
         </div>
         """
@@ -593,8 +608,7 @@ Example transformations:
         <div class="success-banner">
             <div class="success-title">Test Execution Passed</div>
             <div style="margin-top: 16px; display: flex; gap: 12px; align-items: center;">
-                <button class="btn-rerun" onclick="rerunTestCase('{execution_result.test_case_id}')">Rerun Execution</button>
-                <a href="http://localhost:3000/execution/{execution_id_str}" target="_blank" class="btn-workspace">Open in Playwright Workspace</a>
+                <a href="{_attr_url(open_run_url)}" target="_blank" rel="noopener" class="btn-workspace">Open the run</a>
             </div>
         </div>
         """
@@ -730,24 +744,6 @@ Example transformations:
             font-size: 18px;
             font-weight: bold;
             color: #a7f3d0;
-        }}
-        .btn-rerun {{
-            background-color: #3b82f6;
-            color: #ffffff;
-            border: none;
-            padding: 10px 20px;
-            border-radius: 6px;
-            font-weight: bold;
-            font-size: 14px;
-            cursor: pointer;
-            transition: background-color 0.2s;
-        }}
-        .btn-rerun:hover {{
-            background-color: #2563eb;
-        }}
-        .btn-rerun:disabled {{
-            background-color: #4b5563;
-            cursor: not-allowed;
         }}
         .btn-workspace {{
             background-color: #1e293b;
@@ -944,34 +940,6 @@ Example transformations:
         {visual_html_section(visual_report)}
     </div>
 
-    <script>
-    async function rerunTestCase(testCaseId) {{
-        const btn = document.querySelector('.btn-rerun');
-        if (!btn) return;
-        btn.disabled = true;
-        btn.innerHTML = '🔄 Re-running...';
-        try {{
-            const port = window.location.port;
-            const backendUrl = port === '3000' ? 'http://localhost:8000' : '';
-            const projectId = '{project_id}';
-            const response = await fetch(`${{backendUrl}}/api/v1/projects/${{projectId}}/testcases/${{testCaseId}}/execute`, {{
-                method: 'POST'
-            }});
-            if (response.ok) {{
-                const data = await response.json();
-                alert('Test case execution started! Redirecting to live simulation...');
-                window.open(`http://localhost:3000/execution/${{data.execution_id}}`, '_blank');
-            }} else {{
-                alert('Failed to trigger execution. Please try again from the dashboard.');
-            }}
-        }} catch (err) {{
-            alert('Error: ' + err.message);
-        }} finally {{
-            btn.disabled = false;
-            btn.innerHTML = '🔄 Rerun Execution';
-        }}
-    }}
-    </script>
 </body>
 </html>
 """
@@ -979,7 +947,7 @@ Example transformations:
         html_path.write_text(html_content, encoding="utf-8")
 
         # Overwrite Next.js artifact report.html as well for local browser viewing
-        next_report_dir = Path("backend/playwrightt/public/artifacts") / execution_id_str
+        next_report_dir = PUBLIC_ARTIFACTS_ROOT / execution_id_str
         next_report_dir.mkdir(parents=True, exist_ok=True)
         next_report_path = next_report_dir / "report.html"
         next_report_path.write_text(html_content, encoding="utf-8")
@@ -1354,6 +1322,8 @@ Example transformations:
             # Spec 0013, AC-11: components/visual_section.html; None hides it.
             visual_report = get_visual_report_by_execution(project_id, execution_result.id)
             context.visual = visual_template_context(visual_report)
+            # Spec 0014, AC-9: components/header.html links to the run's page in the app.
+            context.run_page_url = run_page_url(execution_result.id)
             context.failure_analysis = failure_analysis_template_context(execution_result)
             print(f"[ExecutionAnalyzer] Analysis complete")
         
@@ -1669,7 +1639,7 @@ Example transformations:
             
             # If empty, try to parse from Next.js report on disk
             if not raw_timeline:
-                next_report_path = Path("backend/playwrightt/public/artifacts") / str(ex.id) / "report.html"
+                next_report_path = PUBLIC_ARTIFACTS_ROOT / str(ex.id) / "report.html"
                 if next_report_path.exists():
                     try:
                         import re

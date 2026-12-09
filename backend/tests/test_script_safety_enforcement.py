@@ -16,10 +16,11 @@ from backend.services.playwright_runner import PlaywrightRunner
 from backend.services.project_service import ProjectService
 from backend.services.script_safety import BLOCKED_SCRIPT, ScriptSafetyUnavailable, UnsafeScriptError
 from backend.services.workflow_service import WorkflowService
+from backend.services.workspace_paths import FRONTEND_ROOT
 
 pytestmark = pytest.mark.skipif(
     shutil.which("node") is None
-    or not (Path(script_safety.__file__).resolve().parents[1] / "playwrightt" / "node_modules" / "typescript").exists(),
+    or not (FRONTEND_ROOT / "node_modules" / "typescript").exists(),
     reason="the Playwright workspace is not installed",
 )
 

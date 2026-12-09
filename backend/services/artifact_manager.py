@@ -1,14 +1,13 @@
+import json
 import logging
 import shutil
 from pathlib import Path
 from typing import Any, Optional
 from uuid import UUID
 
-logger = logging.getLogger(__name__)
+from backend.services.workspace_paths import PUBLIC_ARTIFACTS_ROOT, SESSIONS_ROOT, VALIDATION_ROOT
 
-# One folder per execution, which the reports' screenshot URLs read. The Python
-# runner's own folder is per test case, and the next run overwrites it.
-PUBLIC_ARTIFACTS_ROOT = Path(__file__).parent.parent / "playwrightt" / "public" / "artifacts"
+logger = logging.getLogger(__name__)
 
 
 def _file_inside(path: Path, root: Path) -> Path | None:
@@ -123,3 +122,44 @@ class ArtifactManager:
             "console": self.console,
             "timeline": self.timeline
         }
+
+
+# Folders of ARTIFACTS_ROOT that belong to no single test case. `visual` holds
+# the approved baselines (spec 0014, AC-3).
+_KEPT_RUN_FOLDERS = frozenset({"visual", SESSIONS_ROOT.name, VALIDATION_ROOT.name})
+
+
+def _workspace_run_ids(public_root: Path) -> set[str] | None:
+    """The runs the workspace still tracks, or None when its list can't be read."""
+    path = public_root / "active_executions.json"
+    try:
+        return set(json.loads(path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return set()
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def remove_orphaned_run_folders(execution_ids: set[str], test_case_ids: set[str]) -> None:
+    """Delete the run folders of executions and test cases that no longer exist.
+    A workspace run in progress has no execution record yet, so its evidence
+    stays. When the workspace's list can't be read, all evidence stays."""
+    from backend.services.playwright_runner import ARTIFACTS_ROOT
+
+    workspace_ids = _workspace_run_ids(PUBLIC_ARTIFACTS_ROOT)
+    if workspace_ids is None:
+        logger.warning("The workspace run list can't be read, so no execution evidence was removed")
+    else:
+        _remove_folders_except(PUBLIC_ARTIFACTS_ROOT, {"default"} | execution_ids | workspace_ids)
+    _remove_folders_except(ARTIFACTS_ROOT, _KEPT_RUN_FOLDERS | test_case_ids)
+
+
+def _remove_folders_except(root: Path, keep: set[str] | frozenset[str]) -> None:
+    if not root.exists():
+        return
+    for folder in root.iterdir():
+        if folder.is_dir() and folder.name not in keep:
+            try:
+                shutil.rmtree(folder)
+            except OSError as exc:
+                logger.warning("Failed to remove orphaned run folder %s: %s", folder.name, exc)

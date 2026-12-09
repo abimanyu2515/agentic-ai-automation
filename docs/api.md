@@ -2,6 +2,8 @@
 
 Base URL: `/api/v1`
 
+FastAPI serves no UI (spec `nextjs-frontend`, AC-22). `GET /` answers `307` to `playwright.workspace_url`, keeping the query (an old hash such as `#/executions` stays in the browser and the app's start page reads it). Every other path outside `/api`, `/docs`, `/redoc`, and `/openapi.json` answers `404`. The browser reaches this API through the app on port 3000.
+
 Authentication: JWT Bearer token in the `Authorization` header, or the login cookie (see [Auth](#auth)). When both are sent, only the Bearer token counts.
 
 ## Server busy (spec 0022)
@@ -55,7 +57,9 @@ A test case resolves to its project through scenario, requirement, project. A br
 
 Spec 0012: the batch start takes an optional `?test_cycle_id=<uuid>`. Every run of the batch is saved with that cycle and with the `batch_id` the response returns (`{"status": "started", "batch_id": "uuid"}`). A cycle that doesn't exist, or whose release belongs to another project, is `404 Test cycle not found`, and nothing is queued. Without it, the runs have no cycle.
 
-`GET /projects/{id}/batches/{batch_id}/html` builds one HTML report from the runs saved with that `batch_id` in this project. It needs `Executions.view` and project access through the Bearer token or the login cookie. Another project's batch, or a batch with no runs, is `404` (`No executions found for this batch`). Any other failure is logged and returns `500` without the error text. Every value in the report is HTML escaped, and the report has no script. The executions UI fetches it with the token and opens it as a `blob:` page with a `<base>` tag and a `Content-Security-Policy` `<meta>` (`default-src 'none'`), so a reload or bookmark of that page doesn't work; you reopen it from the app.
+`GET /projects/{id}/batches/{batch_id}/html` builds one HTML report from the runs saved with that `batch_id` in this project. It needs `Executions.view` and project access through the Bearer token or the login cookie. Another project's batch, or a batch with no runs, is `404` (`No executions found for this batch`). Any other failure is logged and returns `500` without the error text. Every value in the report is HTML escaped, and the report has no script. The old UI fetches it with the token and opens it as a `blob:` page with a `<base>` tag and a `Content-Security-Policy` `<meta>` (`default-src 'none'`), so a reload or bookmark of that page doesn't work; you reopen it from the app.
+
+`GET /projects/{id}/executions/{execution_id}/html` and the batch report above both answer with the header `Content-Security-Policy: script-src 'none'; object-src 'none'; base-uri 'self'` (spec 0014, AC-9), so a script in a report never runs, also when you open its address directly. The Next.js app shows them at `/projects/{id}/executions/{execution_id}/report` and `/projects/{id}/batches/{batch_id}/report`, in a frame without `allow-scripts`. When the run report answers `404`, the app shows the workspace engine's own file from `/api/artifacts/{execution_id}/report`, which sends the same header. A run report has no Rerun button and no script: Rerun is a button on the run page. Its **Open the run** link is `{playwright.workspace_url}/execution/{execution_id}`, which finds the project and opens the run page of its kind.
 
 `GET /projects/{id}/batches/{batch_id}/stream` sends the batch's event log as server sent events, from its first event, and ends after `Completed` or `Error`. A browser `EventSource` can't send a Bearer token, so it signs in with the login cookie. Login, `Executions.view` and project access are checked before streaming starts and refuse with a plain `401`, `403` or `404` (spec 0020, AC-10); an open stream is never cut off when the token expires. It streams only a backend batch whose log was started by this project. For anything else (an unknown id, an id that isn't a UUID, another project's batch, or a batch from before a server restart) it sends one event and ends:
 
@@ -138,11 +142,26 @@ Spec 0020. Every `GET` route checks its caller too: `401` without a login (a Bea
 | `/settings`, `/object-repository/harvest-settings` | `Settings.view` | or the secret |
 | `/external-tools` | `Settings.view` | none |
 
-Every other read route (accessibility, visual, gates, knowledge, healing runs, bug reports, chat, members and admin) already ran these checks. Artifact responses (screenshots, video, trace, PDF, HTML, JUnit) send `X-Frame-Options: DENY`. Reads use the cookie safely only while CORS keeps `allow_credentials` off with a `*` origin; a test fails if that changes.
+Every other read route (accessibility, visual, gates, knowledge, healing runs, bug reports, chat, members and admin) already ran these checks. Artifact responses (screenshots, video, trace, PDF, HTML, JUnit) send `X-Frame-Options: DENY`. Reads use the cookie safely because FastAPI has no CORS middleware, so no other origin can read an answer; a test fails if one is added.
 
 **Browser**: links, new tabs and the two live streams use the login cookie. Before opening a file in a new tab, and when the page becomes visible again, the UI refreshes the login if the access token expires within 60 seconds. When a live stream errors before its run finished, the UI asks the stream URL for its status: on `401` it refreshes once, clears the log and reopens the stream (which replays every event); on `403` or `404` it shows the reason; a network drop shows "Disconnected". A role without `Settings.view` doesn't load settings, and one without `Scenarios.view` or `TestCases.view` (the seeded Stakeholder) doesn't request them.
 
 **Workspace**: the workspace page never calls FastAPI from the browser. It calls its own server routes, `GET /api/backend/projects`, `/api/backend/projects/{projectId}/testcases` and `/api/backend/workspace`, which check every ID is a UUID, forward one fixed backend path with `X-Webhook-Secret`, and pass the answer back. The execution engine and `/api/status` send the secret on their reads too. Set the same `WORKSPACE_WEBHOOK_SECRET` for the backend and the workspace (`.env.local`); without it the workspace routes answer `503` with a message naming the missing variable, the workspace lists nothing, and runs go with harvesting off. These routes need no login, so anyone who can reach the workspace can read every project through them. They stay private only because the workspace listens on `127.0.0.1` and its `proxy.ts` refuses any `Host` other than `localhost` or `127.0.0.1`. Never expose the workspace on another address or behind a public reverse proxy.
+
+**Permission check** (spec 0014): `GET /api/v1/auth/authorize?module=<Module>&action=<action>` with exactly one of `project_id` or `execution_id`. It runs the same checks as the routes above and returns `{"project_id": "uuid"}`. It answers `401` without a login, `403` without the permission or project access, `404` for an unknown project or execution, and `422` when neither or both IDs are sent. It changes nothing.
+
+**Next.js routes on port 3000** (spec 0014) ask that route with the caller's login cookie before they do anything. They answer `503` when FastAPI cannot be reached, so a check that cannot be made never allows a request.
+
+| Route | Needs |
+|---|---|
+| `POST /api/execute` (`projectId` is required) | `Executions.create` |
+| `PUT /api/status?id=&action=` (`pause`, `resume`, `stop`) | `Executions.create` |
+| `GET /api/status` with exactly one of `id` or `projectId` | `Executions.view`, or `WORKSPACE_WEBHOOK_SECRET` in `X-Webhook-Secret` |
+| `GET /api/stream?id=` | `Executions.view`, checked when the stream opens |
+| `GET /api/artifacts?id=`, `GET /api/artifacts/{id}/...` | `Executions.view` |
+| `/api/v1/*` | Forwarded to FastAPI, which decides |
+
+`GET /api/status?projectId=` returns only that project's runs: `{executions, queue, current, busy, workspaceIds}`. `busy` is true when another project's run is active, and `workspaceIds` names the runs started in the workspace. Files under `/artifacts/` have no static address. Runs wait for each other, one at a time.
 
 ---
 
@@ -390,6 +409,7 @@ Returns all scenarios for the project across all requirements.
     "scenario_name": "string",
     "description": "string",
     "priority": "string",
+    "path_type": "happy_path|negative|edge_case, or the type of a test data row",
     "confidence": 0.95,
     "approved": false,
     "rejected": false,
@@ -551,7 +571,7 @@ Spec 0023. Each project keeps its own golden test cases (the reference cases a t
 | `/golden-cases?confirm=true` | DELETE | `GoldenDataset.delete` | Deletes every case; `400` without `confirm=true` |
 | `/golden-scoring-runs` | POST | `GoldenDataset.create` | Starts a scoring run (`202`) |
 | `/golden-scoring-runs/{run_id}` | GET | `GoldenDataset.view` | Progress of a run |
-| `/testcases/golden-dataset-comparison` | GET | `TestCases.view` | Stored scores per test case |
+| `/testcases/golden-dataset-comparison` | GET | `TestCases.view` | Stored scores per test case. Optional `requirement_id` keeps only that requirement's test cases |
 
 A project holds at most 2,000 golden cases; a confirm, add, or promote that would go past it answers `422` and saves nothing. Any add, edit, or delete makes every stored score of the project stale. Limits live under `golden_dataset:` in `backend/config/default_config.yaml`.
 
@@ -960,7 +980,7 @@ Header secret `WORKSPACE_WEBHOOK_SECRET` (spec 0013). The execution engine reads
 
 ### Execution webhook `visual` and `visual_settings`
 
-Spec 0013: both `completed` payloads carry `visual_settings` (`{enabled, gate_mode}` as the engine read them) and, when the engine captured, `visual`. That field holds the page metadata only (`{status, error, viewport, pages: [{url, path_key, file, width, height, error}], elapsed_ms, truncated}`), capped at `webhook_payload_max_bytes`. The PNGs stay in the engine's run folder (`backend/playwrightt/artifacts/<test case id>/visual-shots/`), where the backend reads them. An echoed `gate_mode` replaces the project's value in a run snapshot built at finalize time, and `enabled` decides whether the run is compared. The diff runs before the webhook responds. AI triage of changed pages runs after the response.
+Spec 0013: both `completed` payloads carry `visual_settings` (`{enabled, gate_mode}` as the engine read them) and, when the engine captured, `visual`. That field holds the page metadata only (`{status, error, viewport, pages: [{url, path_key, file, width, height, error}], elapsed_ms, truncated}`), capped at `webhook_payload_max_bytes`. The PNGs stay in the engine's run folder (`frontend/artifacts/<test case id>/visual-shots/`), where the backend reads them. An echoed `gate_mode` replaces the project's value in a run snapshot built at finalize time, and `enabled` decides whether the run is compared. The diff runs before the webhook responds. AI triage of changed pages runs after the response.
 
 ### Execution webhook `batch_id` and `test_cycle_id`
 
@@ -1799,7 +1819,7 @@ Login also sets two `HttpOnly`, `SameSite=Lax` cookies that last 7 days: `agenti
 
 * The cookies are `Secure` when the request came over `https`. Behind a TLS proxy, forward `X-Forwarded-Proto` and make sure uvicorn trusts the proxy (`--forwarded-allow-ips`).
 * A write that relies on a cookie must come from the same origin, otherwise it is `403` `Cross-origin request refused`. Bearer requests are not affected.
-* CORS does not allow credentials, so pages on another origin cannot use the cookies. Serve the UI and `/api` from one origin.
+* FastAPI has no CORS middleware, so pages on another origin cannot read the API. The Next.js app on port 3000 serves the UI and forwards `/api/v1` from the same origin.
 
 ### Logout
 

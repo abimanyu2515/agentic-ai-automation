@@ -1,6 +1,6 @@
 # App guide
 
-<!-- Hand written from docs/workflow.md and the screens in frontend/index.html. Keep it in step with them by hand, and under CHAT_GUIDE_CHARS (default 8000 characters). Comments are stripped before the guide goes to the model. -->
+<!-- Hand written from docs/workflow.md and the pages in frontend/app/. Keep it in step with them by hand, and under CHAT_GUIDE_CHARS (default 8000 characters). Comments are stripped before the guide goes to the model. -->
 
 ## What the app does
 

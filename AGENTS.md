@@ -19,22 +19,26 @@ Tracer Bullet (carry one working flow through the user interface, API, validatio
 pip install -r requirements.txt
 
 # Install Playwright workspace dependencies
-pnpm --dir backend/playwrightt install
+pnpm --dir frontend install
 
-# Start the backend and served frontend
+# Start the backend (API only; port 8000 redirects to the app)
 uvicorn backend.main:app --reload --port 8000
+
+# Start the app on port 3000, in a second terminal
+pnpm --dir frontend dev
 
 # Apply database migrations (PostgreSQL only; the JSON provider creates its tables at startup)
 alembic upgrade head
 
-# Build the Playwright execution workspace
-pnpm --dir backend/playwrightt build
+# Build the Next.js app. It fails on any TypeScript error
+pnpm --dir frontend build
+
+# Run the Next.js unit tests, then its browser tests (start the backend and the app first)
+pnpm --dir frontend test
+pnpm --dir frontend test:e2e
 
 # Run backend tests
 pytest -q
-
-# Run browser tests in backend/e2e (start the backend first; most of these tests sign in to it)
-cd backend && npx playwright test --project=chromium
 ```
 
 ## Specs
@@ -54,7 +58,7 @@ EU AI Act and GDPR documents live in `docs/compliance/` (spec 0018). `backend/te
 * Use dependency injection in `backend/graph/workflow.py` so agent and runner tests do not require live LLM or browser calls.
 * Use pytest for Python tests and Playwright tests for browser behavior. Keep generated artifacts and local databases out of source changes.
 * After any SQLAlchemy database error, roll back and clear the session before another database operation. Do not reuse a failed transaction.
-* Settings load from `.env` first, then `backend/config/default_config.yaml`. Keep secrets and per machine values in `.env`.
+* Settings load from `.env` first, then `backend/config/override.yaml` (written by the settings page), then `backend/config/default_config.yaml`. Keep secrets and per machine values in `.env`.
 * Update the relevant documentation when an API route, workflow stage, project setting, or execution behavior changes.
 * When a change adds an outbound service, an LLM provider, a retention limit, or a workflow node, update `docs/compliance/` (`providers.md`, `data-flow.md`, `retention.md`, `system-description.md`) in the same change.
 
@@ -65,12 +69,11 @@ Declined: vercel React best practices, Next.js best practices, web design guidel
 ## Context files
 
 * [backend/AGENTS.md](backend/AGENTS.md): Backend API, workflow, persistence, agent, and execution conventions
-* [frontend/AGENTS.md](frontend/AGENTS.md): Single page application and API client conventions
 * [backend/database/AGENTS.md](backend/database/AGENTS.md): Database providers, sessions, and migrations
 * [backend/repository/AGENTS.md](backend/repository/AGENTS.md): Repository transactions and persistence mappings
 * [backend/tests/AGENTS.md](backend/tests/AGENTS.md): Backend test doubles and project configuration fixtures
 * [backend/agents/AGENTS.md](backend/agents/AGENTS.md): Workflow agents, prompts, and state contract
-* [backend/playwrightt/AGENTS.md](backend/playwrightt/AGENTS.md): Next.js and Playwright execution workspace conventions
+* [frontend/AGENTS.md](frontend/AGENTS.md): Next.js and Playwright execution workspace conventions
 * [backend/graph/AGENTS.md](backend/graph/AGENTS.md): LangGraph construction, node registration, and routing
 * [backend/services/AGENTS.md](backend/services/AGENTS.md): Business services, execution, credentials, and grounded script generation
 

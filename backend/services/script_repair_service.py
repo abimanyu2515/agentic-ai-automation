@@ -438,7 +438,7 @@ class ScriptRepairService:
             if rejected is None:  # the validator is unavailable: save nothing
                 state.healing_note = (
                     "The TypeScript checker is not available, so a repaired script can't be checked and nothing was "
-                    "changed. Run `pnpm --dir backend/playwrightt install` and run it again."
+                    "changed. Run `pnpm --dir frontend install` and run it again."
                 )
                 return None
             new_script, issues = candidate, rejected

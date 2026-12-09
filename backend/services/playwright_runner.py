@@ -52,11 +52,11 @@ from pydantic import BaseModel
 
 from backend.services.script_environment import script_environment
 from backend.services.script_safety import ScriptSafetyUnavailable, check_script
+from backend.services.workspace_paths import ARTIFACTS_ROOT, ENGINE_ROOT, FRONTEND_ROOT
 
-ARTIFACTS_ROOT = Path(__file__).parent.parent / "playwrightt" / "artifacts"
-_HARVEST_SESSION_MODULE = Path(__file__).parent.parent / "playwrightt" / "lib" / "object-harvest-session"
-_A11Y_SESSION_MODULE = Path(__file__).parent.parent / "playwrightt" / "lib" / "a11y-scan-session"
-_VISUAL_CAPTURE_MODULE = Path(__file__).parent.parent / "playwrightt" / "lib" / "visual-capture"
+_HARVEST_SESSION_MODULE = ENGINE_ROOT / "object-harvest-session"
+_A11Y_SESSION_MODULE = ENGINE_ROOT / "a11y-scan-session"
+_VISUAL_CAPTURE_MODULE = ENGINE_ROOT / "visual-capture"
 # Room left after the axe budget for opening and closing the scan pages.
 _A11Y_HOOK_MARGIN_MS = 20000
 
@@ -572,7 +572,7 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
                     on_log(f"[Warning] Failed to load credentials from vault: {e}")
 
         popen_kwargs = {
-            "cwd": Path(__file__).parent.parent / "playwrightt",
+            "cwd": FRONTEND_ROOT,
             "stdout": subprocess.PIPE,
             "stderr": subprocess.STDOUT,
             "text": True,

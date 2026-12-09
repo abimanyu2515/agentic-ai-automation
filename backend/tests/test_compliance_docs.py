@@ -15,6 +15,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from backend.services.workspace_paths import FRONTEND_ROOT
+
 REPO = Path(__file__).resolve().parents[2]
 DOCS = REPO / "docs" / "compliance"
 PROVIDERS_MD = "docs/compliance/providers.md"
@@ -38,9 +40,10 @@ NETWORK_MODULES = (
     "httpx", "requests", "aiohttp", "smtplib", "urllib.request",
     "litellm", "langsmith", "openai", "anthropic", "jira",
 )
-PY_EXCLUDED_PREFIXES = ("backend/tests/", "backend/e2e/")
+PY_EXCLUDED_PREFIXES = ("backend/tests/",)
 EXCLUDED_DIRS = {".venv", "node_modules", "__pycache__"}
-TS_EXCLUDED_DIRS = {"node_modules", ".next", "artifacts"}
+# Like PY_EXCLUDED_PREFIXES: the app's own unit and browser tests are not shipped code.
+TS_EXCLUDED_DIRS = {"node_modules", ".next", "artifacts", "tests", "e2e"}
 TS_NETWORK = re.compile(r"\bfetch\(|\baxios\b")
 BACKTICKED = re.compile(r"`([^`]+)`")
 NUMBER = re.compile(r"\d+(\.\d+)?")
@@ -143,7 +146,7 @@ def python_files_with_network_imports() -> dict[str, set[str]]:
 
 
 def ts_files_with_network_calls() -> list[str]:
-    root = REPO / "backend" / "playwrightt"
+    root = FRONTEND_ROOT
     result = []
     for path in sorted(root.rglob("*")):
         if path.suffix not in (".ts", ".tsx") or TS_EXCLUDED_DIRS & set(path.relative_to(root).parts):

@@ -47,7 +47,7 @@ uvicorn backend.main:app --reload --port 8000
 ## Gotchas
 
 * The default repository provider is JSON. The SQLAlchemy database also exists for authentication and optional PostgreSQL persistence.
-* Playwright scripts are generated and executed through the separate `backend/playwrightt` workspace. Runtime artifacts are rooted under `backend/playwrightt/artifacts/`.
+* Playwright scripts are generated and executed through the Next.js app in `frontend/`. Runtime artifacts are rooted under `frontend/artifacts/`. Take these paths from `backend/services/workspace_paths.py`.
 * A project URL must come from the selected project. `backend/config/default_config.yaml` intentionally has an empty global Playwright URL.
 * Scripts never get the server's environment (spec 0014). A variable a script process needs goes in `backend/services/script_environment.py` or `playwright.env_passthrough`.
 * A test case runs only when a person approved it (spec 0015). A new run path calls `require_approved` from `backend/services/approval_service.py`, when it queues and again when it starts. `is_frozen` is not an approval.
@@ -58,8 +58,9 @@ uvicorn backend.main:app --reload --port 8000
 * Avoid editing generated artifacts, local databases, vault data, or cached files unless the task specifically targets them.
 * Chat routes depend on `require_chat_enabled`. Chat settings live under `chat:` in `default_config.yaml`, and `CHAT_*` env vars override them. Unset `CHAT_LLM_*` values fall back to the `analysis` LLM role.
 * LLM roles are `generation`, `analysis`, `chat`, and `retrieval` (`backend/config/settings.py`).
+* `PUT /api/v1/settings` rewrites the whole `backend/config/override.yaml`. A malformed file there is ignored silently, so check it first when a saved setting has no effect.
 * `JWT_SECRET_KEY` signs login tokens and has no default. Startup fails when it is missing, shorter than 32 characters, or the old key from git history. `decode_token` needs the expected type, `ACCESS` or `REFRESH`.
-* `get_current_user` accepts a Bearer token or the `agentic_access` cookie. Writes that use the cookie must be same origin. Keep CORS `allow_credentials` off while any origin is allowed.
+* `get_current_user` accepts a Bearer token or the `agentic_access` cookie. Writes that use the cookie must be same origin. FastAPI has no CORS middleware since the cutover; do not add one, because cookie reads are safe only while no other origin can read the API.
 * An empty `WORKSPACE_WEBHOOK_SECRET` or `JIRA_WEBHOOK_SECRET` closes the routes that need it with 503. A missing secret never opens a route.
 * A read that names a record by ID checks the record belongs to the project and answers 404 when it doesn't, the same as a missing record (spec 0020). A route without `{project_id}` resolves the project from the record (`_project_of_execution`, `_project_of_test_case`) and calls `authorize_project`. Lists and totals filter with `accessible_project_ids`.
 * An auth dependency that checks the login in its own body (like `workspace_or_project_permission`) reads `project_id` raw from `request.path_params` or `request.query_params` after that check. A typed `project_id: UUID` parameter there lets FastAPI answer 422 before the login is checked, so an anonymous caller skips the 401 (spec 0020, AC-1). The route keeps its own typed `project_id`.
@@ -69,6 +70,6 @@ uvicorn backend.main:app --reload --port 8000
 
 ## Context files
 
-* [playwrightt/AGENTS.md](playwrightt/AGENTS.md): Next.js and Playwright execution workspace conventions
+* [../frontend/AGENTS.md](../frontend/AGENTS.md): Next.js and Playwright execution workspace conventions
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

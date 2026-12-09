@@ -83,7 +83,6 @@ Dependencies:
 
 import yaml
 import re
-import mimetypes
 from pathlib import Path
 from typing import Literal, Optional, Union, List
 from uuid import UUID
@@ -100,9 +99,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Body, Query, status, BackgroundTasks, UploadFile, File, Depends, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse, FileResponse
-from fastapi.responses import JSONResponse, Response
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from backend.config.settings import get_settings
@@ -207,7 +204,7 @@ from backend.dependencies.auth_dependencies import (
     ACCESS_COOKIE, REFRESH_COOKIE, clear_login_cookies, refuse_cross_origin_write, set_login_cookie,
 )
 from backend.services.auth_service import REFRESH, hash_password, verify_password, create_access_token, create_refresh_token, decode_token, signing_key
-from backend.services.artifact_manager import find_published_screenshot, find_run_artifact
+from backend.services.artifact_manager import find_published_screenshot, find_run_artifact, remove_orphaned_run_folders
 from backend.services.audit_service import log_audit
 from backend.services.project_membership import assign_user, release_deleted_project
 from backend.services.role_permissions import replace_role_permissions
@@ -283,10 +280,6 @@ def get_visual_scan_service() -> VisualScanService:
     return VisualScanService()
 
 
-# Windows Python installations may not register the JavaScript MIME type.
-# Register it explicitly so browser module scripts are executed by StaticFiles.
-mimetypes.add_type("application/javascript", ".js")
-
 # ==========================================================
 # FastAPI Application Initialization
 # ==========================================================
@@ -340,14 +333,6 @@ def _warn_chat_multi_worker() -> None:
         )
 
 
-@app.middleware("http")
-async def disable_frontend_asset_caching(request: Request, call_next):
-    response = await call_next(request)
-    if request.url.path in {"/", "/index.html"} or request.url.path.startswith("/js/"):
-        response.headers["Cache-Control"] = "no-store"
-    return response
-
-
 @app.exception_handler(PoolTimeoutError)
 async def pool_exhausted_handler(request: Request, exc: PoolTimeoutError):
     """Spec 0022, AC-8: no connection within pool_timeout is overload, not a bug."""
@@ -390,15 +375,9 @@ async def project_create_validation_handler(request: Request, exc: RequestValida
         )
     return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
-# Enable CORS for development. Credentials stay off: with any origin allowed,
-# they would let other sites read the API with the user's login cookie.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# No CORS middleware: the browser talks only to the Next.js app on port 3000,
+# which forwards to this server, so no other origin needs to read the API
+# (spec nextjs-frontend, *Key invariants*).
 
 
 # ==========================================================
@@ -597,6 +576,7 @@ def resolve_scenario_response(s) -> ScenarioResponse:
         scenario_name=s.scenario_name,
         description=s.description,
         priority=s.priority,
+        path_type=s.path_type,
         confidence=s.confidence,
         approved=s.approved,
         rejected=s.rejected,
@@ -915,6 +895,8 @@ def get_project(
     # Admin has Projects.view, so requiring it would lock testers out.
     p = require_project_access(user, project_id, db, projects=project_service, request=request)
     return resolve_project_response(p)
+
+
 class DashboardRecentExecution(BaseModel):
     id: UUID
     test_case_id: UUID
@@ -1203,6 +1185,28 @@ def get_me(user: UserDB = Depends(get_current_user), db: Session = Depends(get_d
         "chat_enabled": bool(settings.chat.enabled),
         "workspace_url": settings.playwright.workspace_url,
     }
+
+
+@app.get("/api/v1/auth/authorize")
+def authorize(
+    request: Request,
+    module: str,
+    action: str,
+    project_id: UUID | None = None,
+    execution_id: UUID | None = None,
+    user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """May this user do `action` on the project, or on the project of a run?
+    The Next.js app asks here before it touches a run (spec 0014, AC-7)."""
+    if (project_id is None) == (execution_id is None):
+        raise HTTPException(status_code=422, detail="Send exactly one of project_id or execution_id")
+    if execution_id is not None:
+        project_id = project_service.repo.get_execution_project_id(execution_id)
+        if project_id is None:
+            raise HTTPException(status_code=404, detail="Execution not found")
+    authorize_project(user, db, project_id, module, action, request)
+    return {"project_id": str(project_id)}
 
 
 # ==========================================================
@@ -1990,13 +1994,18 @@ def get_test_cases(
 # Registered before /testcases/{test_case_id} so the path is never read as an id.
 # Spec 0023, AC-21: reads stored scores only; stays on TestCases.view.
 @app.get("/api/v1/projects/{project_id}/testcases/golden-dataset-comparison")
-def get_golden_dataset_comparison(
+def golden_dataset_comparison(
     project_id: UUID,
+    requirement_id: Optional[UUID] = Query(None),
     user: UserDB = Depends(require_project_permission("TestCases", "view")),
 ):
-    return GoldenScoringService().comparison(
-        project_id, project_service.get_test_cases_for_project(project_id)
-    )
+    test_cases = project_service.get_test_cases_for_project(project_id)
+    if requirement_id is not None:
+        scenario_ids = {
+            s.id for s in project_service.get_scenarios_for_project(project_id) if s.requirement_id == requirement_id
+        }
+        test_cases = [tc for tc in test_cases if tc.scenario_id in scenario_ids]
+    return GoldenScoringService().comparison(project_id, test_cases)
 
 
 # Golden dataset per project (spec 0023). Fixed /golden-cases paths stay
@@ -3175,6 +3184,11 @@ def get_execution_pdf(
     raise HTTPException(status_code=404, detail="PDF report not found")
 
 
+# Names in a report come from tested sites and users, so its scripts stay off,
+# also when the address is opened directly (spec 0014, AC-9).
+REPORT_HEADERS = {"Content-Security-Policy": "script-src 'none'; object-src 'none'; base-uri 'self'"}
+
+
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/html")
 def get_execution_html(
     project_id: UUID,
@@ -3193,7 +3207,7 @@ def get_execution_html(
         print(f"[API] engine: {engine}")
         if html_path and Path(html_path).exists():
             print(f"[API] Serving HTML from: {html_path}")
-            return FileResponse(html_path, headers=_ARTIFACT_HEADERS)
+            return FileResponse(html_path, headers=REPORT_HEADERS)
         else:
             print(f"[API] HTML path does not exist: {html_path}")
                 
@@ -3206,7 +3220,7 @@ def get_execution_html(
             r_info = ReportService().compile_reports_with_engine_selection(project_id, result)
             html_path = r_info.get("html_path")
             if html_path and Path(html_path).exists():
-                return FileResponse(html_path, headers=_ARTIFACT_HEADERS)
+                return FileResponse(html_path, headers=REPORT_HEADERS)
         except Exception as compile_err:
             print(f"[On-the-fly HTML compile error]: {compile_err}")
             
@@ -3233,7 +3247,7 @@ def get_batch_html_report(
     except Exception as exc:
         logging.getLogger(__name__).exception("Batch HTML report failed: batch_id=%s", batch_id)
         raise HTTPException(status_code=500, detail="Batch report could not be built") from exc
-    return HTMLResponse(content=html_content)
+    return HTMLResponse(content=html_content, headers=REPORT_HEADERS)
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/junit")
@@ -5028,16 +5042,9 @@ def reset_demo_data(
             for tc in repo.get_test_cases_for_project(p.id):
                 active_tc_ids.add(str(tc.id))
                 
-        # 1. Clean public/artifacts/<execution_id>
-        public_artifacts_dir = Path("backend/playwrightt/public/artifacts")
-        if public_artifacts_dir.exists():
-            for folder in public_artifacts_dir.iterdir():
-                if folder.is_dir() and folder.name != "default" and folder.name not in active_exec_ids:
-                    try:
-                        shutil.rmtree(folder)
-                    except Exception as fe:
-                        logger.warning(f"Failed to remove orphaned public execution artifact folder {folder.name}: {fe}")
-                        
+        # 1. Clean the run files of the Next.js app
+        remove_orphaned_run_folders(active_exec_ids, active_tc_ids)
+
         # 2. Clean data/reports/
         reports_dir = Path("data/reports")
         if reports_dir.exists():
@@ -5063,16 +5070,6 @@ def reset_demo_data(
                         shutil.rmtree(folder)
                     except Exception as fe:
                         logger.warning(f"Failed to remove orphaned playwright testcase artifact folder {folder.name}: {fe}")
-                        
-        # 4. Clean backend/playwrightt/artifacts/
-        playwrightt_artifacts_dir = Path("backend/playwrightt/artifacts")
-        if playwrightt_artifacts_dir.exists():
-            for folder in playwrightt_artifacts_dir.iterdir():
-                if folder.is_dir() and folder.name not in active_tc_ids:
-                    try:
-                        shutil.rmtree(folder)
-                    except Exception as fe:
-                        logger.warning(f"Failed to remove orphaned playwrightt testcase folder {folder.name}: {fe}")
 
         return {"status": "success", "message": "Demo data reset successfully."}
     except Exception as e:
@@ -5329,4 +5326,18 @@ def get_chat_action(
         raise _chat_http_error(exc)
 
 
-app.mount("/", StaticFiles(directory="frontend", html=True), name="static")
+def redirect_to_app(request: Request) -> RedirectResponse:
+    """FastAPI serves no UI (spec nextjs-frontend, AC-22). Port 8000 sends the
+    browser to the app, keeping the query. The browser keeps an old hash such as
+    `#/executions` across the redirect, and the app's start page reads it. Every
+    other path outside `/api` and the API docs is 404.
+
+    A plain Starlette route, not an API route: it reads no data and checks no
+    login, so it stays out of the route audit and the OpenAPI schema."""
+    address = get_settings().playwright.workspace_url.rstrip("/") + "/"
+    if request.url.query:
+        address += f"?{request.url.query}"
+    return RedirectResponse(address, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+
+
+app.add_route("/", redirect_to_app, methods=["GET", "HEAD"], include_in_schema=False)

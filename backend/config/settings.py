@@ -232,7 +232,7 @@ class VisualConfig(BaseModel):
     ai_triage: bool = True
     max_llm_pages: int = Field(default=10, ge=0)
     llm_timeout_seconds: float = Field(default=60, gt=0)
-    storage_dir: str = "backend/playwrightt/artifacts/visual"
+    storage_dir: str = "frontend/artifacts/visual"
     webhook_payload_max_bytes: int = Field(default=200_000, ge=10_000)
     scan_stale_after_seconds: int = Field(default=900, ge=60)
 

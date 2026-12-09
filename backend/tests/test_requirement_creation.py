@@ -1,7 +1,6 @@
 """Adding requirements manually or by file import must never replace existing ones."""
 
 import io
-from pathlib import Path
 
 import pandas as pd
 import pytest

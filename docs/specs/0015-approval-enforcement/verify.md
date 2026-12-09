@@ -7,7 +7,7 @@ Setup: start the backend and the workspace with the same `WORKSPACE_WEBHOOK_SECR
 - [x] `pytest -q backend/tests/test_chat_action_catalog.py` passes. → AC-2, AC-6, AC-7
 - [x] `pytest -q backend/tests/test_test_data_workflow.py backend/tests/test_workflow_service_langgraph.py` passes. → AC-5, AC-9, AC-10
 - [x] `npx playwright test e2e/approval-enforcement.spec.ts --project=chromium` in `backend/` passes. → AC-2, AC-6, AC-7, AC-10
-- [x] `pytest -q` is green and `pnpm --dir backend/playwrightt build` succeeds.
+- [x] `pytest -q` is green and `pnpm --dir frontend build` succeeds.
 
 ## Real servers and browser runs
 Done on a throwaway copy of the app with its own database and a small local page.

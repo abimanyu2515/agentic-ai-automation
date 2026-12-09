@@ -51,7 +51,7 @@ The weekly healing digest queue removes an entry once every recipient has receiv
 | Data | Where it lives | Suggested limit |
 |---|---|---|
 | Executions and their results | `executions` table, or the JSON project store | 180 days, keeping the latest run per test case |
-| Run artifacts and screenshots | `backend/playwrightt/artifacts/` | 30 days |
+| Run artifacts and screenshots | `frontend/artifacts/`, `frontend/public/artifacts/` | 30 days |
 | Visual baselines and visual report images | `data/projects/<project>/` | Reports 90 days; baselines while active |
 | Token usage records | `token_usage` table, or `backend/database/token_usage.jsonl` | 13 months, so a year can be compared |
 | Approval records and audit log entries | Approval fields on test cases, `audit_logs` table | Keep as long as the test case, audit log 2 years |

@@ -62,6 +62,11 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/accessibility_service.py` | Turns raw axe results into a stored accessibility report and release gate (spec 0021); `process` never raises |
 | `backend/services/accessibility_scan_service.py` | Standalone accessibility scans: same origin paths, one active scan per project, login only on safe test environments |
 | `backend/services/redaction.py` | Secret redaction shared by bug reports and accessibility reports |
+| `backend/services/object_repository_healing.py` | `LocatorHealingService`, stage 1 of self healing: finds, scores, applies, suggests, and reverts locator heals (spec 0011) |
+| `backend/services/project_configuration.py` | Target URL and framework normalization, project readiness, and the configuration snapshot saved with each execution |
+| `backend/services/jira_service.py` / `jira_sync_service.py` | Jira REST client, and scenario and execution result sync to Jira |
+| `backend/services/knowledge_sources.py` | Reads a project source again when an index job runs and builds the text to index (spec 0006) |
+| `backend/services/artifact_manager.py` | Safe lookup of run artifacts, and the published screenshots of each execution |
 
 ## Conventions
 
@@ -92,7 +97,7 @@ Services contain backend business behavior that supports API routes and workflow
 * Heals change locators only through `LocatorHealingService`, inside one `ObjectRepositoryStore.mutate`, and never touch a stored script. `locators_version` changes only on tester edits, heals, accepts, and reverts (spec 0011).
 * Self healing runs only on the backend run of one test case (`run_execution_and_stream`, started by **Run with self healing** or chat). Workspace and batch runs never heal; the automatic saved run path (spec 0011, AC-25 to AC-28) was reverted.
 * Self healing changes a stored script only through `ScriptRepairService`, and only after an automation issue RCA. A `Product Bug` RCA never changes a script. A saved repair holds keys only, and a script whose rerun fails is restored. The LLM never sees or edits the dataset rows of a data driven script. Script heals live in their own store (`script_heal_store.py`), never inside the test case record, so a test case save can't drop them. `WorkflowService` takes the script fields from the store before its post run test case save (spec 0011 amendment).
-* The `orx` strategy mapping exists in three places that must agree: the injected block in `object_repository_script.py`, `playwright_locator` in `object_repository_matcher.py`, and the in page match table in `backend/playwrightt/lib/object-harvest.js`.
+* The `orx` strategy mapping exists in three places that must agree: the injected block in `object_repository_script.py`, `playwright_locator` in `object_repository_matcher.py`, and the in page match table in `frontend/lib/playwright/object-harvest.js`.
 * Every LLM call masks personal data and vault values (spec 0016), and the answer gets the real values back. Don't mask or unmask in agents. A test that captures `completion` messages sees `<EMAIL_1>` style placeholders and an added notice in the system message. A new `@traceable` span takes `process_inputs`/`process_outputs` from `mask_for_trace` (see `_masked_traceable` in `workflow.py`).
 * Stored AI content carries `ai_provenance` per part: `content` on scenarios, `steps`, `test_data` and `script` on test cases, `analysis` on executions, `draft` on bug reports, `new_script` and `old_script` on script heals (spec 0017). A new path that writes one of these stamps it inside `collect_provenance()`, and a hand edit passes `editor=` to `ProjectService`. A prompt that skips `load_prompt` calls `note_prompt`.
 * Get the retriever with `get_retriever()`. With RAG off it is a `NullRetriever`.

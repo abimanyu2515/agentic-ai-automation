@@ -261,6 +261,11 @@ class ProjectRepository(ABC):
         pass
 
     @abstractmethod
+    def get_execution_project_id(self, execution_id: UUID) -> UUID | None:
+        """The project that owns a saved run, or None (spec 0014, AC-7)."""
+        pass
+
+    @abstractmethod
     def get_execution_results_for_batch(self, project_id: UUID, batch_id: UUID) -> list[ExecutionResult]:
         """Spec 0012: the runs of one batch in this project, oldest first."""
         pass

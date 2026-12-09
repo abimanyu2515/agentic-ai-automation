@@ -355,7 +355,7 @@ Executes Playwright TypeScript tests against the target application. Features:
 
 The log analyser. It triages **every** non-passed result in `state.execution_results`. The analysis lives in `backend/services/log_analysis_service.py` (`LogAnalysisService`). The batch run (`ExecutionService.start_batch_run`) and the webhook path (`ExecutionService.finalize_execution`) save a failed run with `analysis_status = pending` first and hand it to the failure analysis queue (`backend/services/failure_analysis_queue.py`, spec 0024). The queue runs the `analysis` retrieval stage when workflow retrieval is on, the same `LogAnalysisService`, and a bug draft for a Product Bug, then saves only the analysis fields while the run is still `pending` and refreshes its knowledge entry, reports, and one Jira comment. A blocked script is analysed inline (no LLM call, status `skipped`). So every failed run is triaged, whichever way it ran, and `analysis_status` (`pending`, `done`, `fallback`, `skipped`) says where it stands.
 
-**Evidence** (`backend/services/log_evidence_collector.py`, text only, no images). It is read from the run folder under `backend/playwrightt/artifacts/`:
+**Evidence** (`backend/services/log_evidence_collector.py`, text only, no images). It is read from the run folder under `frontend/artifacts/`:
 - `report.json`: error message, stack, snippet and location, all errors, and the test's stdout and stderr
 - `trace.zip`: test steps up to the failing step, console errors and warnings, and failed network requests (method, URL without query string, status; never headers or bodies)
 - `error-context.md`: the page snapshot (aria tree) at failure
@@ -391,7 +391,7 @@ Each section is size-capped. Vault credentials and the test case's test data val
 **Prompt**: `backend/prompts/agents/accessibility/roles_and_responsibilities.md`
 **Spec**: [0021](specs/0021-accessibility-agent/index.md) · guide: [features/accessibility-agent.md](features/accessibility-agent.md)
 
-Checks the pages each test visited against WCAG 2.2 AA with axe-core and stores one accessibility report per run. The runner only records URLs during the test, then scans them in `afterEach` (`backend/playwrightt/lib/a11y-scan-session.ts`), so the test's own steps are never slowed.
+Checks the pages each test visited against WCAG 2.2 AA with axe-core and stores one accessibility report per run. The runner only records URLs during the test, then scans them in `afterEach` (`frontend/lib/playwright/a11y-scan-session.ts`), so the test's own steps are never slowed.
 
 How a report is built (`AccessibilityService.process`):
 - **Findings.** Each axe violation is a `violation` finding, each `incomplete` result a `needs_review` finding. Findings with the same rule and normalized selector merge across pages.
@@ -416,7 +416,7 @@ A scan or enrichment error never changes the run's result: the worst case is a s
 **Prompt**: `backend/prompts/agents/visual_regression/roles_and_responsibilities.md`
 **Spec**: [0013](specs/0013-visual-regression-agent/index.md) · guide: [features/visual-regression-agent.md](features/visual-regression-agent.md)
 
-Compares a full page screenshot of each page a test visited with that page's approved baseline, and stores one visual regression report per captured run. The runner reuses the accessibility URL recorder and captures in `afterEach` (`backend/playwrightt/lib/visual-capture.ts`), so the test's own steps are never slowed. It runs only for projects with `visual_enabled` (off by default).
+Compares a full page screenshot of each page a test visited with that page's approved baseline, and stores one visual regression report per captured run. The runner reuses the accessibility URL recorder and captures in `afterEach` (`frontend/lib/playwright/visual-capture.ts`), so the test's own steps are never slowed. It runs only for projects with `visual_enabled` (off by default).
 
 How a report is built (`VisualRegressionService.process`):
 - **Baselines.** A page with no active baseline adopts this capture as version 1 (`new`). Approving a change creates the next version. One version per `(project, path, viewport)` is active.

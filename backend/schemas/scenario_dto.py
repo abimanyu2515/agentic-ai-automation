@@ -20,6 +20,7 @@ class ScenarioResponse(BaseModel):
     scenario_name: str
     description: str
     priority: Priority
+    path_type: str  # happy_path, negative, edge_case, or a test data type
     confidence: float
     approved: bool
     rejected: bool

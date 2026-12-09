@@ -28,6 +28,7 @@ _COOKIE_PATHS = {ACCESS_COOKIE: "/", REFRESH_COOKIE: "/api/v1/auth"}
 # Env var names for the webhook secrets (spec 0009, AC-6 to AC-8).
 WORKSPACE_SECRET_VAR = "WORKSPACE_WEBHOOK_SECRET"
 JIRA_SECRET_VAR = "JIRA_WEBHOOK_SECRET"
+WORKSPACE_SECRET_HEADER = "X-Webhook-Secret"
 
 
 def is_running_tests() -> bool:

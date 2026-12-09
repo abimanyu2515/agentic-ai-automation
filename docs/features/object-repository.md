@@ -18,7 +18,7 @@ await btn.click();
 * **Script generation** harvests too. When the live-verified generator acts on an element the repository doesn't have, it snapshots that page with the same extractor, ingests it with the run harvest rules (adds and updates only, same redaction plus the test case's test data), and matches again. Each path is snapshotted at most once per generation, for at most `harvest_max_pages` paths, and only when `harvest_enabled` is on.
 * **Testers** add and fix pages and elements in the **Object Repository** view, or through the API. A tester edit marks the element `manually_edited`, and neither reconnaissance nor a harvest changes it again.
 
-Reconnaissance and both runners use one extractor, `backend/playwrightt/lib/object-harvest.js`, so a scan and a run see the same element the same way and it ends up as one element.
+Reconnaissance and both runners use one extractor, `frontend/lib/playwright/object-harvest.js`, so a scan and a run see the same element the same way and it ends up as one element.
 
 **What a harvest never stores**: the extractor never reads what was typed into a field. The runner replaces the target username and password with `[redacted]`, and the backend redacts again with the project's vault credentials and every test data value of the test case (case insensitive, values shorter than 3 characters ignored). A locator whose value was redacted is dropped, values that look like tokens (32 or more hex or base64 characters) are dropped, and an element left with no locator is dropped. Snapshot URLs keep the path only.
 
@@ -124,12 +124,12 @@ Module `ObjectRepository`: Admin gets every action, Project Manager gets view, c
 | Render and strip | `backend/services/object_repository_script.py` |
 | Live-verified key matching | `backend/services/object_repository_matcher.py` (`ObjectKeyResolver`), `use_object_keys` in `object_repository_script.py`, `backend/agents/script_generator_agent.py` |
 | Scan job | `backend/services/object_repository_scan.py` |
-| Shared extractor | `backend/playwrightt/lib/object-harvest.js` |
+| Shared extractor | `frontend/lib/playwright/object-harvest.js` |
 | Reconnaissance extraction | `backend/agents/application_reconnaissance_agent.py` (`_extract_object_elements`) |
-| Run markers | `ExecutionService.apply_object_repository_markers`, `backend/playwrightt/lib/execution-engine.ts` (`logs` field) |
-| Harvest timing (both runners) | `backend/playwrightt/lib/object-harvest-session.ts` |
+| Run markers | `ExecutionService.apply_object_repository_markers`, `frontend/lib/playwright/execution-engine.ts` (`logs` field) |
+| Harvest timing (both runners) | `frontend/lib/playwright/object-harvest-session.ts` |
 | Harvest transports | `execution-engine.ts` (`harvest` field), `backend/services/playwright_runner.py` (`harvest.json`) |
 | Harvest cleaning and ingest | `backend/services/object_repository_harvest.py`, `ExecutionService.apply_object_repository_harvest` |
-| View | `frontend/js/object-repository.js` |
+| View | `frontend-legacy/js/object-repository.js` |
 | Migration | `backend/database/alembic/versions/c3f8a1d2e905_add_object_repository.py` |
-| Tests | `backend/tests/test_object_repository.py`, `backend/tests/test_object_harvest_browser.py`, `backend/e2e/object-repository.spec.ts`, `backend/e2e/object-harvest-session.spec.ts` |
+| Tests | `backend/tests/test_object_repository.py`, `backend/tests/test_object_harvest_browser.py`, `backend/e2e/object-repository.spec.ts`, `frontend/e2e/object-harvest-session.spec.ts` |

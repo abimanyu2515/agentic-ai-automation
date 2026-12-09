@@ -6,10 +6,14 @@
                 {{ context.execution_id }}
             </p>
         </div>
-        <div class="header-status">
+        <div class="header-status" style="display: flex; align-items: center; gap: 12px;">
             <span class="badge {{ 'status-pass' if context.execution_status.value == 'PASS' else 'status-fail' if context.execution_status.value == 'FAIL' else 'status-warning' }}">
                 {{ context.execution_status.value }}
             </span>
+            {# Spec 0014, AC-9: a plain link, never a script. Rerun is a button on the run page. #}
+            {% if context.run_page_url %}
+            <a href="{{ context.run_page_url }}" target="_blank" rel="noopener" class="open-run no-print" style="font-size: 14px; font-weight: 600; color: #2563eb; text-decoration: none; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 12px;">Open the run</a>
+            {% endif %}
         </div>
     </div>
     

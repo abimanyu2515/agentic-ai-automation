@@ -1,50 +1,72 @@
-# Frontend
+# Playwright execution workspace
 
 ## Overview
 
-The frontend is a vanilla HTML, CSS, and JavaScript single page application served by the FastAPI backend. It manages authentication, project selection, requirement and test case workflows, execution streams, dashboards, settings, and artifact links through the API client.
+This workspace is a Next.js application and a local Playwright test runner used to execute generated test scripts and present execution artifacts. The Python backend writes a temporary test specification and configuration here, then invokes Playwright from this workspace.
 
 ## Key files
 
 | File | Owns |
 |---|---|
-| `frontend/index.html` | Page layout, navigation, forms, modals, and view containers |
-| `frontend/js/app.js` | Main application state, event handlers, project selection, rendering, and workflow actions |
-| `frontend/js/api.js` | Authenticated API requests and endpoint wrappers |
-| `frontend/js/components.js` | Shared HTML rendering helpers and reusable tables |
-| `frontend/js/token-utilization.js` | Token Utilization view: usage and cost charts, breakdowns, call log, budget and pricing |
-| `frontend/js/chat.js` | Chat assistant floating button and panel (spec 0005) |
-| `frontend/js/chat-context.js` | Pure open item bookkeeping per list view, sent to chat as view context |
-| `frontend/js/object-repository.js` | Object repository view |
-| `frontend/js/bug-reports.js` | Bugs view: review, edit, and submit bug report drafts to Jira |
-| `frontend/js/accessibility.js` / `frontend/js/visual.js` | Accessibility and visual regression sections of execution details, and their scan panels on the project page |
-| `frontend/js/agent-activity.js` | "What the agents are doing" panel: `start` polls the steps of a request, `follow` takes steps from an open stream |
-| `frontend/js/sidebar-toggle.js` | Sidebar open/close button, Ctrl+B shortcut, and the collapsed state hint in `localStorage` |
-| `frontend/js/healing-runs.js` | Self healing runs section of the Execution Workspace page, and the healing card of the live and finished run views |
-| `frontend/js/golden-dataset.js` | Golden dataset panel of the Test Cases page (spec 0023): import preview, hand edits, promote, and scoring runs it polls |
-| `frontend/css/styles.css` | Global layout, themes, forms, tables, and dashboard styling |
+| `frontend/package.json` | Next.js, React, TypeScript, and Playwright dependencies and scripts |
+| `frontend/app/` | Next.js pages and API routes for execution and artifacts |
+| `frontend/lib/playwright/execution-engine.ts` | Browser execution coordination |
+| `frontend/lib/playwright/script-safety.js` | The only copy of the script safety rules (spec 0014). Plain CommonJS, because Python runs it through `script-safety-cli.js` |
+| `frontend/lib/playwright/execution-queue.ts` | Execution queue behavior |
+| `frontend/components/` | Execution results and artifact presentation |
+| `frontend/lib/playwright/object-harvest.js` | Shared element extractor used by reconnaissance, the engine, and the Python runner |
+| `frontend/lib/playwright/object-harvest-session.ts` | Harvest timing during a run: settle rule, once per path, deadline, redaction |
+| `frontend/lib/playwright/a11y-scan-session.ts` / `a11y-standalone-scan.ts` | Accessibility scans after a run, and standalone scans (spec 0021) |
+| `frontend/lib/playwright/visual-capture.ts` / `visual-standalone-scan.ts` | Visual regression screenshots after a run, and standalone checks (spec 0013) |
+| `frontend/lib/server/backend.ts` | `backendUrl()` and the webhook secret header for calls to FastAPI. Server side only: never import it from a client component |
+| `frontend/lib/server/run-guard.ts` | The only place that decides who may touch a run. Every route under `app/api/` uses it, and `tests/run-guard.test.ts` fails when one does not |
+| `frontend/lib/api/client.ts` | Every request of the browser, with one shared login refresh. Typed functions per area sit beside it |
+| `frontend/lib/api/stream.ts` | The live events of a run, with its own reconnect. A page holds at most one run stream |
+| `frontend/lib/routes.ts` | Every address of the app, and the safe `?next=` check |
+| `frontend/proxy.ts` | Refuses requests for any host but localhost, writes from other websites, and static evidence addresses. Sends pages without a login to `/login`. Do not add a matcher or drop `--hostname 127.0.0.1` from the scripts |
+| `frontend/lib/playwright/artifact-path.ts` | Safe paths under `public/artifacts/`. Every route that builds an artifact path from a request uses `artifactPath` |
+| `backend/services/playwright_runner.py` | Python side that creates and invokes generated Playwright tests |
+
+## Commands
+
+```bash
+# Install dependencies
+pnpm install
+
+# Start the workspace development server
+pnpm dev
+
+# Build the workspace
+pnpm build
+
+# Unit tests (tests/*.test.ts), then browser tests (e2e/*.spec.ts)
+pnpm test
+pnpm test:e2e
+```
 
 ## Conventions
 
-* Keep API access in `frontend/js/api.js` and use the shared `request` helper for authentication and error handling.
-* Scope project data requests with the selected project ID.
-* Keep escaped user supplied values rendered with `escapeHTML`.
-* Store the active project ID in `localStorage` only as a selection hint. Reload the project from the backend before using it.
-* Preserve the existing single page view and modal patterns rather than introducing a second frontend framework.
-* Treat the backend project target URL as the source of truth. Do not add demo application URLs as frontend defaults.
-* The chat panel lives outside the view panels, so switching views never resets it. Its open state and active thread are `localStorage` hints only; always load the thread from the server.
-* Modules import each other with a `?v=N` cache busting query. Bump it when you change the imported file.
-* Every `API.<name>` call must exist on the client in `api.js`; `backend/tests/test_frontend_api_calls.py` fails otherwise, since the frontend has no unit test runner.
-* Bump `?v=N` in every file that imports the module, never just one; mismatched queries load two copies of the module. A changed `app.js` also needs its `?v=N` bumped in `index.html`.
-* A view that starts agents has an `agent-activity-layout` wrapper in `index.html` with a `<view>-agent-activity` mount. Call `this.activityPanel(view).start(...)`, pass the returned `id` to the API call, and call `finish(succeeded)` in `finally`. Starting again for the same project and requirement joins the open run.
-* Open a backend file in a new tab (PDF, report, video, screenshot) with `openWithFreshLogin`, so the tab gets a valid login cookie (spec 0020).
-* The backend checks the project role first, and the page only knows the global role. A project read a role may lack passes `{ quietForbidden: true }` and treats a 403 as empty, rather than skipping on `hasPermission`.
-* A control that needs a permission carries `data-requires="Module.action"`. If a table renders it after login, also list the permission in `PERMISSION_GATED_ACTIONS` in `app.js`.
+* Keep generated test files, reports, videos, traces, and screenshots scoped to their execution ID.
+* Preserve the artifact routes because the backend and frontend use them to display reports and browser evidence.
+* Keep TypeScript types explicit at API and execution boundaries.
+* Treat the Python runner as the owner of subprocess execution. Do not add a second direct subprocess path in the Next.js UI.
+* Keep project selection and project target configuration in the backend API. The runner should receive the selected project context rather than infer a demo application.
+* The execution queue is process local and allows one active execution at a time. Keep execution metadata scoped by execution ID.
 
 ## Gotchas
 
-* The frontend is served by FastAPI and is not the primary source for the Next.js execution workspace.
-* Execution status is streamed and rendered asynchronously. Do not assume a request response contains the final execution result.
-* Project settings include credentials, but passwords must remain masked and must not be rendered into normal API responses.
+* The build fails on TypeScript errors. `BACKEND_URL` is fixed in the `/api/v1` rewrite when the app is built, so build again after changing it.
+* The execution queue and the stream subscribers live on `globalThis`, so a code reload in `next dev` keeps them. After you change their classes, restart `next dev`, or the old instance stays in use.
+* Next.js treats `127.0.0.1` and `localhost` as one host and cuts a redirect between them down to its path. `proxy.ts` uses a `Refresh` header for that move.
+* The browser test config is `playwright.e2e.config.ts`. A file named `playwright.config.ts` here would be picked up by generated runs.
+* The workspace uses a `pnpm-lock.yaml`. Prefer pnpm for dependency operations.
+* Generated artifacts under `public/artifacts/` can be large and should not be edited as source files.
+* `lib/object-harvest.js` must stay one plain function expression with no `import`, `export`, or globals, because Python reads its text and embeds it. Never fork a second copy of its element rules.
+* Both `completed` webhook payloads carry `logs` (only `[OBJREPO]` lines) and `harvest`. The harvest listener is attached per execution on the shared page and removed in `finally`.
+* `lib/execution-engine.ts` runs scripts with its own `test()` shim on one shared page, not the Playwright test runner. Declared tests are queued and run one at a time, with cookies and storage cleared between them; running them concurrently made every `page.goto` abort the others (`net::ERR_ABORTED`). After two consecutive tests fail with the same error, the rest are skipped. `slowMo` applies only to headed runs, and strict mode violations are not retried. `expect` is Playwright's own, from `playwright/test`, wrapped in `lib/engine-expect.ts`, so a script gets the same verdict here as in the Python runner; never hand write matchers. Web-first assertions wait `EXPECT_TIMEOUT_MS` (15000 ms) unless the script passes its own `timeout`, so a page that confirms after a server-side delay still passes.
+* The engine's `expect(...).toBeVisible()` treats a hidden radio or checkbox input as visible once one of its `<label>`s is visible, because styled choices (such as Tricentis price options) hide the native input permanently.
+* Scripts run inside the server process. They get a stand-in `process` with only `TARGET_*` values; never put credentials in the real `process.env`, and never compile script text that did not go through `requireSafeScript`.
+* `POST /api/execute` calls `checkRun` for every test case ID and runs the script the backend returns, never the one the browser sent (spec 0015). A failed check means no run. Only a script with no test case ID runs as sent.
+* The execution API returns before the browser work finishes. Queue metadata is written to `public/artifacts/active_executions.json` for local recovery, and the active index is pruned.
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

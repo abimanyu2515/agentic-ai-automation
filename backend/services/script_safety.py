@@ -1,6 +1,6 @@
 """Safety check for Playwright scripts (spec 0014).
 
-The rules live in one place, `backend/playwrightt/lib/script-safety.js`. This
+The rules live in one place, `frontend/lib/playwright/script-safety.js`. This
 module only runs them in Node and returns the result. A script is parsed, never
 executed. When the check cannot run, the script must not run either, so every
 problem raises `ScriptSafetyUnavailable` instead of passing the script.
@@ -18,11 +18,12 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from backend.services.script_environment import script_environment
+from backend.services.workspace_paths import ENGINE_ROOT, FRONTEND_ROOT
 
 logger = logging.getLogger(__name__)
 
-_WORKSPACE = Path(__file__).resolve().parents[1] / "playwrightt"
-_CLI = _WORKSPACE / "lib" / "script-safety-cli.js"
+_WORKSPACE = FRONTEND_ROOT
+_CLI = ENGINE_ROOT / "script-safety-cli.js"
 _TIMEOUT_SECONDS = 60
 _MAX_SHOWN = 5
 
@@ -86,7 +87,7 @@ def check_scripts(scripts: list[str]) -> list[ScriptSafetyResult]:
         )
         if process.returncode != 0:
             raise ScriptSafetyUnavailable(
-                "The script safety check failed to start. Run `pnpm --dir backend/playwrightt install`. "
+                "The script safety check failed to start. Run `pnpm --dir frontend install`. "
                 + process.stderr.decode("utf-8", "replace").strip()[-300:]
             )
         results = [ScriptSafetyResult.model_validate(item) for item in json.loads(process.stdout)]

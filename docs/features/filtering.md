@@ -13,7 +13,7 @@ Implemented two key features:
 
 ### What Changed
 
-**Frontend - Test Cases Table (`frontend/js/components.js`):**
+**Frontend - Test Cases Table (`frontend-legacy/js/components.js`):**
 
 Added new column to display test case reference IDs (e.g., US02-TC01, US02-TC02).
 
@@ -45,7 +45,7 @@ Added new column to display test case reference IDs (e.g., US02-TC01, US02-TC02)
 
 ### What Changed
 
-**Frontend - Reports View (`frontend/index.html`):**
+**Frontend - Reports View (`frontend-legacy/index.html`):**
 
 Added filter controls section above the reports workspace:
 
@@ -69,7 +69,7 @@ Added filter controls section above the reports workspace:
 - **TC Number:** Text input (e.g., "TC01", "TC02")
 - **Status:** Dropdown (All, Passed, Failed, Error, Skipped)
 
-**Frontend - Report Logic (`frontend/js/app.js`):**
+**Frontend - Report Logic (`frontend-legacy/js/app.js`):**
 
 ### Added Methods:
 
@@ -201,17 +201,17 @@ if (usFilter || tcFilter || statusFilter) {
 
 ### Frontend:
 
-1. **`frontend/index.html`**
+1. **`frontend-legacy/index.html`**
    - Added filter controls section to reports view
    - 3 input fields + 2 buttons + results summary div
 
-2. **`frontend/js/app.js`**
+2. **`frontend-legacy/js/app.js`**
    - Modified `renderReports()` to apply filters
    - Added `applyReportFilters()` method
    - Added `clearReportFilters()` method
    - Updated metrics to use `filteredExecutions` instead of `this.executions`
 
-3. **`frontend/js/components.js`**
+3. **`frontend-legacy/js/components.js`**
    - Added "Test Case ID" column header
    - Moved test_case_ref_id to dedicated column
    - Updated colspan in expanded row (5 → 6)

@@ -34,6 +34,8 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 21 | Golden dataset per project | Quality checks | done |
 | 22 | Script containment | Quality checks | done |
 | 23 | One database session per request | Platform reliability | done |
+| 24 | Next.js frontend and workspace | Frontend platform | in-progress |
+| 25 | Dashboard activity feed | Frontend platform | in-progress |
 
 ## Existing product
 
@@ -323,7 +325,7 @@ Bring an older `local_fallback.db` up to the current model when the app starts, 
 Require a login, the module's view permission and project access on every read route, so project data, run artifacts and reports are hidden from people outside the project. Follows spec 0009, which did the same for routes that change data.
 **Done when:** every `GET` route answers 401 without a login or the workspace secret, a user outside a project gets 403 or 404 on its data, links, streams and the workspace page keep working, and the route audit fails on a new open read route.
 - [x] Design it (spec): [0020](../specs/0020-read-route-access-checks/index.md)
-- Code: `backend/main.py`, `backend/dependencies/auth_dependencies.py`, `backend/services/token_usage_service.py`, `backend/tests/test_route_audit.py`, `frontend/js/app.js`, `frontend/js/api.js`, `backend/playwrightt/app/page.tsx`, `backend/playwrightt/app/api/backend/`, `backend/playwrightt/lib/execution-engine.ts`, `backend/playwrightt/app/api/status/route.ts`, `docs/api.md`
+- Code: `backend/main.py`, `backend/dependencies/auth_dependencies.py`, `backend/services/token_usage_service.py`, `backend/tests/test_route_audit.py`, `frontend-legacy/js/app.js`, `frontend-legacy/js/api.js`, `frontend/lib/playwright/execution-engine.ts`, `frontend/app/api/status/route.ts`, `docs/api.md`
 - [x] Build it: `/develop read route access checks`
   - [x] Test cases list end to end: the check, the `GET` route audit, the workspace proxy route, grid tests (AC-1, AC-2, AC-8, AC-13, AC-14)
   - [x] Every other project scoped and record based read, the object repository reads, lists, dashboard totals and token usage (AC-2 to AC-6)
@@ -342,6 +344,38 @@ Give each API request one shared database session, so a request never needs two 
   - [x] Every store on the request session: the 16 `SessionLocal()` sites (plus the healing run and script heal stores and the heal report email lookup), the extended pool test on both providers, the e2e proof, and the 503 in `docs/api.md` (AC-2, AC-4, AC-8, AC-9, AC-10)
 - [x] Verify it: `/check verify one database session per request`
 - [x] Test it: `/test one database session per request`
+
+## Frontend platform
+
+### 24. Next.js frontend and workspace · in-progress
+Move the whole user interface from the HTML and JavaScript served on port 8000 to one Next.js app on port 3000, and move the Playwright execution workspace out of `backend/playwrightt` into that same app. FastAPI keeps login, the database, the agents, and the other backend work.
+**Done when:** every old view works as a React page on port 3000 with cookie login, every run path works from `frontend/`, running a script needs a login and a permission, approved visual baselines still apply, and the old UI is deleted with port 8000 redirecting to the new app.
+- [x] Design it (spec): `/architect Next.js frontend and workspace`
+- Spec: [nextjs-frontend](../specs/nextjs-frontend/index.md)
+- Code: `frontend/`, `backend/services/workspace_paths.py`, `backend/services/playwright_runner.py`, `backend/services/report_service.py`, `backend/dependencies/auth_dependencies.py`, `backend/main.py`
+- [x] Build it: `/develop Next.js frontend and workspace`
+  - [x] Move the folders, guard the run routes, and set up the proxy and tests (tasks 1 to 3), covering AC-1 to AC-4, AC-7, AC-8, AC-15, AC-18, and AC-23
+  - [x] Approve the design tokens, then build login, the shell, Projects, and Requirements end to end (tasks 4 and 5), covering AC-5, AC-6, AC-10, AC-12, AC-16, and AC-19 to AC-21
+  - [x] Scenarios, test cases, review queues, golden dataset, workspace, executions, bugs, and reports (tasks 6, 6a, 7, and 8), covering AC-9, AC-11, AC-13 to AC-16, and AC-24 to AC-28
+  - [x] Test Cases permission fixes: Generate test data on a row checks `Playwright.create`, and the two run buttons follow the rule for buttons that call more than one route (task 6b), covering AC-10
+  - [x] Object repository, documents, Jira traceability, dashboards, token utilization, LangSmith, settings, and chat (tasks 9 to 12), covering AC-11 and AC-17
+  - [x] Parity and access pass, then cutover (tasks 13 and 14), covering AC-1, AC-11, AC-21 to AC-23
+- [ ] Verify it: `/check verify Next.js frontend and workspace`
+- [ ] Test it: `/test Next.js frontend and workspace`
+
+### 25. Dashboard activity feed · in-progress
+Both dashboards show a "who did what, when" timeline of the project's meaningful events (authoring, approvals, runs, scans, heals, Jira sync, bugs filed), read from `audit_logs` and refreshed every 30 seconds.
+**Done when:** every catalog event writes one entry with a summary and actor, both dashboards show the feed with Load more and links, and a user sees only entries from projects they can open, on the JSON provider and PostgreSQL alike.
+- [x] Design it (spec): `/architect dashboard activity feed`
+- Spec: [dashboard-activity-feed](../specs/dashboard-activity-feed/index.md)
+- Code: `backend/services/audit_service.py`, `backend/services/activity_feed.py`, `backend/database/db_models.py`, `backend/database/alembic/`, `backend/main.py`, `backend/services/execution_service.py`, `backend/services/workflow_service.py`, `backend/services/bug_report_service.py`, `backend/services/chat_actions.py`, `frontend/components/dashboard/`, `frontend/lib/api/activity.ts`
+- [ ] Build it: `/develop dashboard activity feed`
+  - [ ] Thread: schema, write path, project feed route, and the project dashboard card with run finish entries (task 1), covering AC-1, AC-3, AC-6 to AC-13
+  - [ ] Every event: runs and batches, authoring, approvals, and quality events (tasks 2 to 5), covering AC-4 and AC-5
+  - [ ] All projects feed and card (task 6), covering AC-2 and AC-9
+  - [ ] Browser test and docs (task 7), covering AC-1, AC-2, and AC-14
+- [ ] Verify it: `/check verify dashboard activity feed`
+- [ ] Test it: `/test dashboard activity feed`
 
 ## Deferred
 
@@ -364,6 +398,8 @@ Give each API request one shared database session, so a request never needs two 
 - Visual regression tablet and mobile viewports, bug drafts from rejected changes, and baseline retention (from spec 0013)
 - Accessibility SARIF export, scheduled scans, and change aware page selection (from spec 0021)
 - Permission checks on the batch stream and execution read routes (from spec 0012)
+- Login and project access on all 33 FastAPI read routes that are open today, after the Next.js cutover. This includes the spec 0012 item above (from spec 0014)
+- One run page for backend and workspace runs (from spec 0014)
 - A batches table with the planned case count, so workspace batches can report `in_progress` (from spec 0012)
 
 - Chat assistant keyboard and screen reader support (from spec 0005)
@@ -378,6 +414,9 @@ Give each API request one shared database session, so a request never needs two 
 - A manual "Run analysis again" action for fallback analyses (from spec 0024)
 - A backfill that analyses recent runs saved before analysis status existed (from spec 0024)
 - Jira finish sync for workspace (UI) runs, which have never had it (from spec 0024)
+
+- A retention limit for `audit_logs`, which now grows with every run (from spec dashboard-activity-feed)
+- Category filter chips on the activity feed (from spec dashboard-activity-feed)
 
 ## Legend
 

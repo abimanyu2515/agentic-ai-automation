@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.services.script_safety import safety_issues
+from backend.services.workspace_paths import FRONTEND_ROOT, VALIDATION_ROOT
 
 
 _ROLE_LOCATOR = re.compile(
@@ -190,18 +191,18 @@ def validate_step_order(script: str, dom_context: dict[str, Any] | None) -> list
 
 
 def _compile_typescript(script: str) -> list[str]:
-    workspace = Path(__file__).resolve().parents[1] / "playwrightt"
-    compiler = workspace / "node_modules" / "typescript" / "lib" / "tsc.js"
+    compiler = FRONTEND_ROOT / "node_modules" / "typescript" / "lib" / "tsc.js"
     node = shutil.which("node")
     if not node or not compiler.is_file():
         raise RuntimeError("The Playwright workspace TypeScript compiler is unavailable")
 
+    VALIDATION_ROOT.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
         mode="w",
         encoding="utf-8",
         suffix=".spec.ts",
         prefix=".script-validation-",
-        dir=workspace,
+        dir=VALIDATION_ROOT,
         delete=False,
     ) as source_file:
         source_file.write(script)
@@ -225,7 +226,7 @@ def _compile_typescript(script: str) -> list[str]:
                 "node",
                 str(source_path),
             ],
-            cwd=workspace,
+            cwd=FRONTEND_ROOT,
             capture_output=True,
             text=True,
             timeout=30,

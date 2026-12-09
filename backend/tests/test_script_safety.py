@@ -9,6 +9,7 @@ import pytest
 
 from backend.services import script_safety
 from backend.services.object_repository_script import _JS_HELPER, render_script
+from backend.services.workspace_paths import ENGINE_ROOT, FRONTEND_ROOT
 from backend.services.script_safety import (
     ScriptSafetyUnavailable,
     check_script,
@@ -16,7 +17,7 @@ from backend.services.script_safety import (
     is_playwright_script,
 )
 
-WORKSPACE = Path(script_safety.__file__).resolve().parents[1] / "playwrightt"
+WORKSPACE = FRONTEND_ROOT
 pytestmark = pytest.mark.skipif(
     shutil.which("node") is None or not (WORKSPACE / "node_modules" / "typescript").exists(),
     reason="the Playwright workspace is not installed",
@@ -168,7 +169,7 @@ def test_rendered_object_repository_scripts_are_allowed_and_keep_their_helper():
 
 def test_the_scanner_knows_the_current_object_repository_helper():
     """When this fails, put the new hash in ORX_HELPER_SHA256 in script-safety.js."""
-    source = (WORKSPACE / "lib" / "script-safety.js").read_text(encoding="utf-8")
+    source = (ENGINE_ROOT / "script-safety.js").read_text(encoding="utf-8")
     assert hashlib.sha256(_JS_HELPER.encode("utf-8")).hexdigest() in source
 
 
@@ -214,7 +215,7 @@ def test_the_check_fails_closed(monkeypatch):
         with pytest.raises(ScriptSafetyUnavailable):
             check_scripts(["test"])
     with monkeypatch.context() as patch:
-        patch.setattr(script_safety, "_CLI", WORKSPACE / "lib" / "missing.js")
+        patch.setattr(script_safety, "_CLI", ENGINE_ROOT / "missing.js")
         with pytest.raises(ScriptSafetyUnavailable):
             check_scripts(["test"])
 
