@@ -83,7 +83,7 @@ _The parity list for AC-11, plus the checks that are easy to miss. Do each parit
 - [ ] Sign in on `localhost:8000`, then click a workspace link in the old UI → the workspace opens without a second login → AC-4
 - [x] `GET http://localhost:3000/artifacts/<execution id>/report.html` → 404, also when signed in → AC-8
 - [x] Open the app on `http://127.0.0.1:3000` → it moves to `localhost` → AC-5
-- [ ] `/login?next=https://example.com` and `/login?next=//example.com` → stay inside the app after sign in → AC-5
+- [x] `/login?next=https://example.com` and `/login?next=//example.com` → stay inside the app after sign in → AC-5
 - [x] Sign in, then search `localStorage` and `sessionStorage` for tokens → none → AC-5
 - [ ] A run page left open for over 15 minutes → the stream, screenshots, and video still load → AC-6
 - [ ] Leave the workspace idle for over 15 minutes, then press Run → it starts, with one `/auth/refresh` call → AC-6
@@ -202,7 +202,7 @@ The single golden file of task 6a was replaced by spec 0023's per project golden
 - [ ] Sign in as a user without `GoldenDataset.create` or `GoldenDataset.delete` → no Import, Score, or Delete all buttons. Without `GoldenDataset.view` → no panel
 
 ### Commands
-- [ ] `pytest -q backend/tests/test_golden_dataset_route.py backend/tests/test_golden_dataset_service.py backend/tests/test_golden_scoring.py backend/tests/test_golden_repository.py` → pass
+- [x] `pytest -q backend/tests/test_golden_dataset_route.py backend/tests/test_golden_dataset_service.py backend/tests/test_golden_scoring.py backend/tests/test_golden_repository.py` → pass
 - [ ] `alembic upgrade head` then `alembic heads` → one head, `b9f4e1c7d352`, and `projects` has no `golden_dataset_*` columns
 - [x] `pnpm --dir frontend test` and `pnpm --dir frontend build` → pass → AC-23
 
