@@ -37,6 +37,8 @@ test-results/
 frontend/artifacts/
 backend/playwright/artifacts/
 frontend/public/artifacts/
+# TypeScript build cache, rewritten by every build
+*.tsbuildinfo
 # Files left in the workspace's old folder after the move (spec 0014)
 backend/playwrightt/
 data/
