@@ -353,7 +353,7 @@ Executes Playwright TypeScript tests against the target application. Features:
 **File**: `backend/agents/execution_analysis_agent.py`
 **Prompt**: `backend/prompts/agents/execution_analysis/`
 
-The log analyser. It triages **every** non-passed result in `state.execution_results`. The analysis lives in `backend/services/log_analysis_service.py` (`LogAnalysisService`), which the batch run (`ExecutionService.start_batch_run`) and the webhook path (`ExecutionService.finalize_execution`) also call before saving. So every failed run is triaged, whichever way it ran.
+The log analyser. It triages **every** non-passed result in `state.execution_results`. The analysis lives in `backend/services/log_analysis_service.py` (`LogAnalysisService`). The batch run (`ExecutionService.start_batch_run`) and the webhook path (`ExecutionService.finalize_execution`) save a failed run with `analysis_status = pending` first and hand it to the failure analysis queue (`backend/services/failure_analysis_queue.py`, spec 0024). The queue runs the `analysis` retrieval stage when workflow retrieval is on, the same `LogAnalysisService`, and a bug draft for a Product Bug, then saves only the analysis fields while the run is still `pending` and refreshes its knowledge entry, reports, and one Jira comment. A blocked script is analysed inline (no LLM call, status `skipped`). So every failed run is triaged, whichever way it ran, and `analysis_status` (`pending`, `done`, `fallback`, `skipped`) says where it stands.
 
 **Evidence** (`backend/services/log_evidence_collector.py`, text only, no images). It is read from the run folder under `backend/playwrightt/artifacts/`:
 - `report.json`: error message, stack, snippet and location, all errors, and the test's stdout and stderr
@@ -401,7 +401,7 @@ How a report is built (`AccessibilityService.process`):
 
 A scan or enrichment error never changes the run's result: the worst case is a saved report with `status: failed`.
 
-**Other entry points**: `ExecutionService._triage` (batch runs) and `finalize_execution` (workspace webhook) call the same service. Standalone scans from the project page run in `AccessibilityScanService` (`backend/services/accessibility_scan_service.py`), outside the graph, with a fixed template spec (`lib/a11y-standalone-scan.ts`).
+**Other entry points**: `ExecutionService.apply_accessibility` (batch runs and the workspace webhook) calls the same service. Standalone scans from the project page run in `AccessibilityScanService` (`backend/services/accessibility_scan_service.py`), outside the graph, with a fixed template spec (`lib/a11y-standalone-scan.ts`).
 
 **State writes**: `state.accessibility_results`.
 
@@ -459,7 +459,7 @@ Report statuses: `draft`, `submit_failed`, `submitted`, `linked_duplicate`, `res
 
 **Auto-submit**: when the project sets `bug_auto_submit` and the triage confidence is at least `bug_auto_submit_min_confidence` (default 0.85), the draft is submitted at once.
 
-**Other entry points**: `ExecutionService._triage` drafts for batch and webhook runs. `POST .../executions/{id}/bug-report` drafts on request for any failed run. The `sync_bug` operation (JiraSyncAgent) drafts, then submits.
+**Other entry points**: the failure analysis queue (spec 0024) drafts for batch and webhook runs after their analysis lands. `POST .../executions/{id}/bug-report` drafts on request for any failed run. The `sync_bug` operation (JiraSyncAgent) drafts, then submits.
 
 **State writes**: `state.bug_report_ids`, `result.bug_report_id`. It writes `result.jira_bug_id` and `result.jira_bug_url` only when auto-submit runs or the report was already filed.
 

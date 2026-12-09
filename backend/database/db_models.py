@@ -232,7 +232,11 @@ class TestCaseDB(Base):
 class ExecutionDB(Base):
     __tablename__ = "executions"
     # Spec 0012: every batch read filters by project first, then batch.
-    __table_args__ = (Index("ix_executions_project_batch", "project_id", "batch_id"),)
+    __table_args__ = (
+        Index("ix_executions_project_batch", "project_id", "batch_id"),
+        # Spec 0024: the startup sweep reads pending runs, oldest first.
+        Index("ix_executions_analysis_status_executed_at", "analysis_status", "executed_at"),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     test_case_id = Column(UUID(as_uuid=True), ForeignKey("test_cases.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -266,6 +270,9 @@ class ExecutionDB(Base):
     frontend_error_detected = Column(Boolean, nullable=True)
     frontend_error_details = Column(Text, nullable=True)
     run_history_summary = Column(JSON, nullable=True)
+    # Spec 0024: pending, done, fallback, or skipped; a plain string, not a native enum.
+    analysis_status = Column(String(16), nullable=True)
+    analyzed_at = Column(DateTime(timezone=True), nullable=True)
     jira_bug_id = Column(String(100), nullable=True)
     jira_bug_url = Column(String(500), nullable=True)
     # The bug report drafted for this run (BugReportingAgent). No FK: reports live

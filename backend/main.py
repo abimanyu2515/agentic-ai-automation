@@ -470,6 +470,15 @@ def on_startup():
     # indexer worker, and the sweep of documents a restart left behind.
     knowledge_service.on_startup()
 
+    # Failure analysis (spec 0024, AC-12): runs a restart left `pending` are
+    # queued again or ended as fallback, on a background thread.
+    try:
+        from backend.services.failure_analysis_queue import get_failure_analysis_queue
+
+        get_failure_analysis_queue().start_sweep()
+    except Exception:
+        logging.getLogger(__name__).exception("Failure analysis sweep could not start")
+
     # Batch identity (spec 0012, AC-10): old JSON batch runs move their batch
     # id out of test_cycle_id, once.
     try:
@@ -488,6 +497,17 @@ def on_startup():
     # healed run, Friday evening by default (notifications.heal_report_schedule).
     from backend.services.healing_report_service import healing_digest_worker
     asyncio.create_task(healing_digest_worker())
+
+@app.on_event("shutdown")
+def on_shutdown_failure_analysis():
+    """Spec 0024, AC-11: cancel queued analyses; never wait for running ones."""
+    try:
+        from backend.services.failure_analysis_queue import get_failure_analysis_queue
+
+        get_failure_analysis_queue().shutdown()
+    except Exception:
+        logging.getLogger(__name__).exception("Failure analysis queue shutdown failed")
+
 
 # Initialize application services
 project_service = ProjectService()
@@ -2955,8 +2975,13 @@ def get_healing_run(
 @app.get("/api/v1/projects/{project_id}/executions", response_model=list[ExecutionResult])
 def list_execution_results(
     project_id: UUID,
+    batch_id: UUID | None = None,
     user: UserDB | None = Depends(workspace_or_project_permission("Executions", "view")),
 ):
+    # Spec 0024, AC-16: `batch_id` keeps only that batch's runs in this
+    # project; another project's batch id gives an empty list.
+    if batch_id is not None:
+        return project_service.get_execution_results_for_batch(project_id, batch_id)
     return project_service.get_execution_results(project_id)
 
 
@@ -3021,6 +3046,8 @@ def get_execution_detail(
                 "suggest_retry", "retest_pending_candidate", "failing_step", "evidence", "confidence",
                 "flaky_score", "frontend_error_detected", "frontend_error_details", "run_history_summary",
                 "jira_bug_id", "jira_bug_url", "bug_report_id", "heal_rerun_of", "heal_ids",
+                # Spec 0024, AC-13: the badge and polling read these.
+                "analysis_status", "analyzed_at",
             }),
         },
         "timeline": timeline,

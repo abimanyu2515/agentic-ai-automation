@@ -20,7 +20,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 7 | Permission checks on data changing routes | Assistant | done |
 | 8 | Agentic RAG | Project knowledge | done |
 | 9 | Jira knowledge sources | Project knowledge | in-progress |
-| 10 | Failure analysis for UI and batch runs | Project knowledge | planned |
+| 10 | Failure analysis for UI and batch runs | Project knowledge | in-progress |
 | 11 | Self healing locators | Locator reliability | in-progress |
 | 12 | Batch run identity | Quality checks | in-progress |
 | 13 | Visual Regression Agent | Quality checks | done |
@@ -183,10 +183,19 @@ Index imported Jira stories and the Jira bugs linked to a project's runs into it
 - [ ] Verify it: `/check verify jira knowledge sources`
 - [ ] Test it: `/test jira knowledge sources`
 
-### 10. Failure analysis for UI and batch runs · planned · from spec 0006
+### 10. Failure analysis for UI and batch runs · in-progress · from spec 0006
 Run the AI failure analysis (with its knowledge retrieval stage) on failed runs from the UI and from batch runs, which today are saved without a failure category or root cause summary, so their knowledge entries and reports explain why a run failed.
 **Done when:** a failed UI or batch run gets a failure category and root cause summary in the background, its knowledge entry is indexed again with that summary, and a slow or failing LLM never blocks or breaks the saved result.
-- [ ] Design it (spec): `/architect failure analysis for UI and batch runs`
+- [x] Design it (spec): `/architect failure analysis for UI and batch runs`
+- Spec: [0024](../specs/0024-failure-analysis-ui-batch/index.md)
+- Code: `backend/services/failure_analysis_queue.py`, `backend/services/execution_service.py`, `backend/services/log_analysis_service.py`, `backend/services/failure_analysis_report_section.py`, `backend/services/jira_sync_service.py`, `backend/repository/`, `backend/database/`, `backend/models/execution_result.py`, `backend/main.py`, `frontend/js/analysis-poll.js`, `frontend/js/components.js`, `frontend/js/app.js`, `frontend/js/api.js`
+- [x] Build it: `/develop failure analysis for UI and batch runs`
+  - [x] Thin thread, UI path: status fields and migration, guarded and targeted saves, the analysis queue and its job (analysis, bug draft, knowledge and report refresh), the webhook enqueue, and the details badge, covering AC-2, AC-4, AC-5, AC-6, AC-8, AC-9, AC-11, AC-13, AC-17
+  - [x] Batch path: save then queue, the Completed message, the `batch_id` list filter, the history tag, and the observer tags, covering AC-1, AC-14, AC-15, AC-16
+  - [x] Knowledge retrieval in the job, the repeat webhook guard, and the startup sweep, covering AC-3, AC-10, AC-12
+  - [x] Jira analysis comment, compliance docs, and spec 0006 corrections, covering AC-7, AC-18
+- [ ] Verify it: `/check verify failure analysis for UI and batch runs`
+- [ ] Test it: `/test failure analysis for UI and batch runs`
 
 ## Quality checks
 
@@ -366,6 +375,9 @@ Give each API request one shared database session, so a request never needs two 
 - Aria snapshot and live inspect evidence for self healing (from spec 0011)
 - Self healing on the batch and webhook execution paths (from spec 0011)
 - Merge a healed element with an existing duplicate element (from spec 0011)
+- A manual "Run analysis again" action for fallback analyses (from spec 0024)
+- A backfill that analyses recent runs saved before analysis status existed (from spec 0024)
+- Jira finish sync for workspace (UI) runs, which have never had it (from spec 0024)
 
 ## Legend
 

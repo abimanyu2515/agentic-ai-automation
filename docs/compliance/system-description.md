@@ -45,7 +45,7 @@ One row per node of the workflow graph in `backend/graph/workflow.py`. `backend/
 | `retrieval_requirements` | Searches the project knowledge base before requirement analysis | Yes, to grade results |
 | `retrieval_scenarios` | Searches the project knowledge base before scenario writing | Yes, to grade results |
 | `retrieval_test_cases` | Searches the project knowledge base before test case writing | Yes, to grade results |
-| `retrieval_analysis` | Searches the project knowledge base before failure analysis | Yes, to grade results |
+| `retrieval_analysis` | Searches the project knowledge base before failure analysis (graph runs here; UI and batch failures through the failure analysis queue, spec 0024) | Yes, to grade results |
 | `scenario_agent` | Writes test scenarios from a requirement | Yes |
 | `human_approval_agent_1` | Applies the review decisions a person recorded on scenarios | No |
 | `test_case_agent` | Writes test cases from approved scenarios | Yes |
@@ -53,7 +53,7 @@ One row per node of the workflow graph in `backend/graph/workflow.py`. `backend/
 | `human_approval_agent_2` | Applies the approval decisions a person recorded on test cases | No |
 | `playwright_agent` | Writes Playwright scripts for approved test cases | Yes |
 | `execution_agent` | Runs approved scripts in a browser against the project's target application | No |
-| `execution_analysis_agent` | Classifies each failure as product bug, test error, or environment issue | Yes |
+| `execution_analysis_agent` | Classifies each failure as product bug, test error, or environment issue (UI and batch failures get the same analysis in a background queue, spec 0024) | Yes |
 | `bug_reporting_agent` | Drafts a bug report for each product bug, for a person to review | Yes |
 | `accessibility_agent` | Stores the accessibility scan of each run and explains findings | Yes, optional |
 | `visual_regression_agent` | Compares run screenshots with baselines and triages the largest changes | Yes, optional (screenshots) |

@@ -1,0 +1,19 @@
+{# Spec 0024, AC-5: the run's AI failure analysis; "Analysis running" while it is pending; hidden for passed runs. #}
+{% set fa = context.failure_analysis %}
+{% if fa %}
+<div class="card failure-analysis-section" id="failure-analysis" style="margin-top: 32px;">
+    <div class="section-header" style="margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid #e2e8f0;">
+        <h2 style="margin: 0;">Failure Analysis</h2>
+    </div>
+    {% if fa.running %}
+    <p role="status" style="color: #334155;">{{ fa.running_text }}</p>
+    {% else %}
+    <p style="margin: 0 0 8px 0;">
+        <strong>{{ fa.category }}</strong>
+        {% if fa.fallback %}<span style="background: #fef3c7; color: #92400e; font-weight: 600; padding: 2px 8px; border-radius: 6px; font-size: 12px; margin-left: 8px;">{{ fa.fallback_text }}</span>{% endif %}
+        {% if fa.confidence %}<span style="color: #475569; font-size: 13px; margin-left: 8px;">confidence {{ fa.confidence }}</span>{% endif %}
+    </p>
+    <p style="color: #334155; line-height: 1.6;">{{ fa.root_cause }}</p>
+    {% endif %}
+</div>
+{% endif %}

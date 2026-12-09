@@ -13,7 +13,13 @@ from backend.models.scenario import Scenario
 from backend.models.test_case import TestCase
 from backend.models.document import Document
 from backend.models.knowledge import KnowledgeEntry
-from backend.models.execution_result import ExecutionResult
+from backend.models.execution_result import (
+    ANALYSIS_BUG_FIELDS,
+    ANALYSIS_OWNED_FIELDS,
+    FINAL_ANALYSIS_STATUSES,
+    AnalysisStatus,
+    ExecutionResult,
+)
 from backend.models.release import Release
 from backend.models.test_cycle import TestCycle
 from backend.repository.project_repository import ProjectRepository
@@ -1306,6 +1312,8 @@ class PostgresProjectRepository(ProjectRepository):
             project_config_snapshot=ex.project_config_snapshot,
             heal_ids=getattr(ex, "heal_ids", None),
             ai_provenance=getattr(ex, "ai_provenance", None) or {},
+            analysis_status=getattr(ex, "analysis_status", None),
+            analyzed_at=getattr(ex, "analyzed_at", None),
             **{field: getattr(ex, field) for field in self._EXECUTION_TRIAGE_FIELDS},
         )
 
@@ -1366,6 +1374,8 @@ class PostgresProjectRepository(ProjectRepository):
                 project_config_snapshot=result.project_config_snapshot,
                 heal_ids=self._heal_ids_out(result),
                 ai_provenance=_provenance_out(result),
+                analysis_status=_get_val(result.analysis_status),
+                analyzed_at=result.analyzed_at,
                 **{field: getattr(result, field) for field in self._EXECUTION_TRIAGE_FIELDS},
             )
             session.add(db_ex)
@@ -1384,14 +1394,94 @@ class PostgresProjectRepository(ProjectRepository):
                 db_ex.batch_id = result.batch_id
             db_ex.timeline = result.timeline
             db_ex.screenshots = result.screenshots
+            # Spec 0024: a stale copy (null or pending status) never undoes a
+            # final analysis. Keep the stored analysis fields, and the stored
+            # bug fields when the incoming ones are empty.
+            keep_analysis = (
+                db_ex.analysis_status in FINAL_ANALYSIS_STATUSES
+                and _get_val(result.analysis_status) in (None, AnalysisStatus.PENDING.value)
+            )
+            provenance = _provenance_out(result)
             for field in self._EXECUTION_TRIAGE_FIELDS:
+                if keep_analysis and field in ANALYSIS_OWNED_FIELDS:
+                    continue
+                if keep_analysis and field in ANALYSIS_BUG_FIELDS and getattr(result, field) is None:
+                    continue
                 setattr(db_ex, field, getattr(result, field))
-            db_ex.ai_provenance = _provenance_out(result)
+            if keep_analysis:
+                stored = dict(db_ex.ai_provenance or {})
+                if "analysis" in stored:
+                    provenance["analysis"] = stored["analysis"]
+                else:
+                    provenance.pop("analysis", None)
+            else:
+                db_ex.analysis_status = _get_val(result.analysis_status)
+                db_ex.analyzed_at = result.analyzed_at
+            db_ex.ai_provenance = provenance
             db_ex.heal_ids = self._heal_ids_out(result)
             # The snapshot is immutable: keep the first one, only fill it when missing.
             if db_ex.project_config_snapshot is None:
                 db_ex.project_config_snapshot = result.project_config_snapshot
         self._flush_or_commit()
+
+    @staticmethod
+    def _analysis_value(field: str, value):
+        if field == "analysis_status":
+            return _get_val(value)
+        if field == "bug_report_id" and value is not None and not isinstance(value, UUID):
+            return UUID(str(value))
+        return value
+
+    def save_execution_analysis(self, project_id: UUID, execution_id: UUID, fields: dict) -> bool:
+        """Spec 0024, AC-4: write only the analysis owned fields, and only while
+        the stored status is still `pending`. False when the run is gone or no
+        longer pending. `ai_provenance` is merged by key, never replaced."""
+        session = self.session
+        stmt = (
+            select(ExecutionDB)
+            .where(ExecutionDB.project_id == project_id, ExecutionDB.id == execution_id)
+            .with_for_update()
+        )
+        db_ex = session.scalar(stmt)
+        if db_ex is None or db_ex.analysis_status != AnalysisStatus.PENDING.value:
+            self._flush_or_commit()
+            return False
+        for field, value in fields.items():
+            if field == "ai_provenance":
+                merged = dict(db_ex.ai_provenance or {})
+                for key, item in (value or {}).items():
+                    merged[key] = item.model_dump(mode="json") if hasattr(item, "model_dump") else item
+                db_ex.ai_provenance = merged
+            elif field in ANALYSIS_OWNED_FIELDS:
+                setattr(db_ex, field, self._analysis_value(field, value))
+        self._flush_or_commit()
+        return True
+
+    def save_execution_bug_fields(self, project_id: UUID, execution_id: UUID, fields: dict) -> bool:
+        """Spec 0024, AC-6: write the bug fields only, with no status condition."""
+        session = self.session
+        stmt = select(ExecutionDB).where(ExecutionDB.project_id == project_id, ExecutionDB.id == execution_id)
+        db_ex = session.scalar(stmt)
+        if db_ex is None:
+            self._flush_or_commit()
+            return False
+        for field, value in fields.items():
+            if field in ANALYSIS_BUG_FIELDS:
+                setattr(db_ex, field, self._analysis_value(field, value))
+        self._flush_or_commit()
+        return True
+
+    def get_pending_analysis_executions(self) -> list[tuple[UUID, UUID, datetime]]:
+        """Spec 0024, AC-12: (project_id, execution_id, executed_at) of every
+        run still `pending`, oldest first."""
+        stmt = (
+            select(ExecutionDB.project_id, ExecutionDB.id, ExecutionDB.executed_at)
+            .where(ExecutionDB.analysis_status == AnalysisStatus.PENDING.value)
+            .order_by(ExecutionDB.executed_at)
+        )
+        rows = [(row[0], row[1], row[2]) for row in self.session.execute(stmt).all()]
+        self._flush_or_commit()
+        return rows
 
     def get_scenario_notes(self, scenario_id: UUID) -> list[str]:
         session = self.session

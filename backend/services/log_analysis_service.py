@@ -19,12 +19,13 @@ path and the webhook path all get the same analysis:
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
 from backend.agents.knowledge_context import with_project_knowledge
-from backend.models.execution_result import ExecutionResult, ExecutionStatus
+from backend.models.execution_result import AnalysisStatus, ExecutionResult, ExecutionStatus
 from backend.services import run_history
 from backend.services.log_evidence_collector import LogEvidence, LogEvidenceCollector
 from backend.services.script_safety import BLOCKED_SCRIPT
@@ -124,6 +125,7 @@ class LogAnalysisService:
         if result.failure_category == BLOCKED_SCRIPT:
             self._mark_blocked(result)
             stamp(result, "analysis", None)
+            self._set_status(result, AnalysisStatus.SKIPPED)
             return result
 
         evidence = self.collector.collect(result, self._secrets(project_id, test_case))
@@ -143,10 +145,20 @@ class LogAnalysisService:
                 logger.warning("Log analysis LLM call failed: execution_id=%s error=%s", result.id, exc)
                 self._apply_fallback(result, evidence, exc)
                 stamp(result, "analysis", None)
+                self._set_status(result, AnalysisStatus.FALLBACK)
                 return result
         # The failure analysis came from the LLM; the fallback above has no label (spec 0017).
         stamp(result, "analysis", provenance.result())
+        self._set_status(result, AnalysisStatus.DONE)
         return result
+
+    @staticmethod
+    def _set_status(result: ExecutionResult, status: AnalysisStatus) -> None:
+        """Spec 0024, AC-8, AC-9, AC-17: every path for a failed, errored, or
+        blocked run records how its analysis ended. Passed and skipped runs
+        keep a null status."""
+        result.analysis_status = status
+        result.analyzed_at = datetime.now(timezone.utc)
 
     # ------------------------------------------------------------------
 

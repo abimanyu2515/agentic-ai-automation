@@ -1,3 +1,5 @@
+import { analysisTagHtml, isAnalysisPending } from './analysis-poll.js?v=1';
+
 // Helper to escape HTML and prevent XSS
 export function escapeHTML(str) {
   if (!str) return '';
@@ -871,6 +873,39 @@ export const Components = {
     `;
   },
 
+  // Failure category cell of one history row. Spec 0024, AC-14: "Analysing"
+  // while the analysis runs, and a "Fallback analysis" tag next to a fallback.
+  ExecutionAnalysisCell(ex) {
+    if (ex.status !== 'failed' && ex.status !== 'error') return '-';
+    if (isAnalysisPending(ex)) return analysisTagHtml(ex);
+    let html = '';
+    if (ex.failure_category) {
+      let badgeClass = 'badge-pending';
+      if (ex.failure_category === 'Product Bug') badgeClass = 'badge-rejected';
+      if (ex.failure_category === 'Test Environment Issue') badgeClass = 'badge-review';
+      if (ex.failure_category === 'Flaky Test / Automation Issue') badgeClass = 'badge-pending';
+      html = `<span class="badge ${badgeClass}" style="font-size: 0.7rem;">${escapeHTML(ex.failure_category)}</span>`;
+      const tag = analysisTagHtml(ex);
+      if (tag) html += ` ${tag}`;
+    }
+    if (typeof ex.flaky_score === 'number' && ex.flaky_score >= 0.5) {
+      html += ` <span class="badge badge-pending" style="font-size: 0.65rem;" title="Flaky score ${Math.round(ex.flaky_score * 100)}% from recent run history">flaky</span>`;
+    }
+    return html || '-';
+  },
+
+  // Jira bug cell of one history row.
+  ExecutionBugCell(ex) {
+    if (ex.status !== 'failed' && ex.status !== 'error') return '-';
+    if (ex.jira_bug_id && ex.jira_bug_url) {
+      return `<a href="${escapeHTML(ex.jira_bug_url)}" target="_blank" rel="noopener" class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.7rem; text-decoration: none;">${escapeHTML(ex.jira_bug_id)}</a>`;
+    }
+    if (ex.bug_report_id) {
+      return `<button type="button" class="btn btn-secondary" onclick="window.openBugReport('${escapeHTML(ex.bug_report_id)}')" style="padding: 2px 6px; font-size: 0.7rem;" title="Open the bug report draft">Bug report</button>`;
+    }
+    return '-';
+  },
+
   // Executions Table Component
   ExecutionsTable(executions) {
     if (!executions || executions.length === 0) {
@@ -895,35 +930,12 @@ export const Components = {
       // Use test_case_ref_id if available, otherwise show truncated UUID
       const tcRefId = testCase?.test_case_ref_id || testCase?.ref_id || `TC-${String(ex.test_case_id).substring(0, 4).toUpperCase()}`;
 
-      // Defect triage information
-      let failureCategoryBadge = '';
-      let jiraBugLink = '';
-      
-      if (ex.status === 'failed' || ex.status === 'error') {
-        if (ex.failure_category) {
-          let badgeClass = 'badge-pending';
-          if (ex.failure_category === 'Product Bug') badgeClass = 'badge-rejected';
-          if (ex.failure_category === 'Test Environment Issue') badgeClass = 'badge-review';
-          if (ex.failure_category === 'Flaky Test / Automation Issue') badgeClass = 'badge-pending';
-          failureCategoryBadge = `<span class="badge ${badgeClass}" style="font-size: 0.7rem;">${escapeHTML(ex.failure_category)}</span>`;
-        }
-        if (typeof ex.flaky_score === 'number' && ex.flaky_score >= 0.5) {
-          failureCategoryBadge += ` <span class="badge badge-pending" style="font-size: 0.65rem;" title="Flaky score ${Math.round(ex.flaky_score * 100)}% from recent run history">flaky</span>`;
-        }
-        
-        if (ex.jira_bug_id && ex.jira_bug_url) {
-          jiraBugLink = `<a href="${escapeHTML(ex.jira_bug_url)}" target="_blank" rel="noopener" class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.7rem; text-decoration: none;">${escapeHTML(ex.jira_bug_id)}</a>`;
-        } else if (ex.bug_report_id) {
-          jiraBugLink = `<button type="button" class="btn btn-secondary" onclick="window.openBugReport('${escapeHTML(ex.bug_report_id)}')" style="padding: 2px 6px; font-size: 0.7rem;" title="Open the bug report draft">Bug report</button>`;
-        }
-      }
-
       return `
-        <tr>
+        <tr data-execution-id="${escapeHTML(ex.id)}">
           <td style="font-family: monospace; font-weight: 600; font-size: 0.85rem;">${escapeHTML(tcRefId)}: ${escapeHTML(tcTitle)}</td>
           <td>${statusBadge}</td>
-          <td>${failureCategoryBadge || '-'}</td>
-          <td>${jiraBugLink || '-'}</td>
+          <td data-analysis-cell="${escapeHTML(ex.id)}">${this.ExecutionAnalysisCell(ex)}</td>
+          <td data-bug-cell="${escapeHTML(ex.id)}">${this.ExecutionBugCell(ex)}</td>
           <td>${escapeHTML(String(ex.duration_seconds))} sec</td>
           <td style="color: var(--text-muted);">${escapeHTML(date)}</td>
           <td style="text-align: right;">

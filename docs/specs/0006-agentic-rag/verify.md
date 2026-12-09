@@ -231,7 +231,7 @@ _Steps derived from spec 0006 AC-14 and AC-15, task 12b. `/check verify` runs th
 - [x] `python -m backend.scripts.reindex_project_knowledge --all` → earlier failed runs from every save path are indexed (run on 2026-11-18: 83 `execution_failure` entries indexed, none failed; the 162 failures were `defect` entries, from Jira being down, tracked in spec 0008) → AC-14, AC-16
 
 ## Value sourcing checks
-- [x] A UI run with an `error_message` → the entry text holds the test case title and that error, and no failure category or summary (UI and batch runs are not analysed) → value: entry source text
+- [x] A UI run with an `error_message` → the entry text holds the test case title and that error, and no failure category or summary on its first index, while the run's `analysis_status` is `pending`. The category and summary arrive when spec 0024 queues the entry again; that refresh is checked in spec 0024's `verify.md` (its AC-5) → value: entry source text
 - [x] A webhook payload with an unknown status such as `timed_out` → saved as `error` and indexed → value: status rule (`FAILED_EXECUTION_STATUSES`)
 
 ## Acceptance-criteria coverage

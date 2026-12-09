@@ -131,3 +131,5 @@ The engineer chose a dedicated `retrieval` LLM role over reusing `analysis`. Tha
   - Cons: one more LLM call per failed run, a second save racing the report and Jira sync, and a change to run behaviour that deserves its own design and verification.
 
 **Rationale.** The engineer chose to index without analysis. AC-15 asks hooks to sit where saves happen, and these are the real saves, so the gap was a missed call site, not a design flaw. Analysis for UI runs changes how every run behaves, which is outside this spec's job of indexing what exists. It is recorded as a follow up. Runner up: add analysis, the next step once the cost per failed run is accepted.
+
+**Update, 2026-12-09.** The runner up was taken up as its own decision, spec [0024](../0024-failure-analysis-ui-batch/index.md). UI and batch failures are now saved as `pending`, analysed on one bounded background queue (with the `analysis` retrieval stage when `rag.workflow_retrieval_enabled` is on), and their `execution_failure` entry is queued again so it gains the category and summary. The choice above still stands for the first index of each run.

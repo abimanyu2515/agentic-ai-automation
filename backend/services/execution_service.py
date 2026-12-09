@@ -3,7 +3,13 @@ import logging
 from uuid import UUID, uuid4
 from typing import Callable, Any
 
-from backend.models.execution_result import ExecutionResult, ExecutionStatus
+from backend.models.execution_result import (
+    ANALYSIS_BUG_FIELDS,
+    ANALYSIS_OWNED_FIELDS,
+    AnalysisStatus,
+    ExecutionResult,
+    ExecutionStatus,
+)
 from backend.models.test_case import TestCase, TestCaseStatus
 from backend.repository.project_repository import get_project_repository
 from backend.services.approval_service import has_script, is_approved, require_approved, require_script
@@ -30,6 +36,26 @@ def emit_execution_completed(project_id: UUID, execution_result: ExecutionResult
         except Exception as err:
             import logging
             logging.error(f"[EventBus] Listener error on ExecutionCompleted: {err}")
+
+
+def completed_message(queued_analyses: list[UUID]) -> str:
+    """Spec 0024, AC-15: the batch's Completed line, with this batch's
+    analyses still queued or running at the moment it is sent."""
+    message = "Batch execution complete."
+    if not queued_analyses:
+        return message
+    try:
+        from backend.services.failure_analysis_queue import get_failure_analysis_queue
+
+        running = get_failure_analysis_queue().count_in_flight(queued_analyses)
+    except Exception:
+        logger.debug("Failure analysis count unavailable", exc_info=True)
+        running = 0
+    if running == 1:
+        return f"{message} 1 failure analysis still running."
+    if running > 1:
+        return f"{message} {running} failure analyses still running."
+    return message
 
 
 _A11Y_GATE_MODES = ("off", "warn", "block")
@@ -219,21 +245,48 @@ class ExecutionService:
             logger.warning("no a11y_settings in completed webhook (older engine?): execution_id=%s", execution_id)
         return None
 
-    def _triage(self, project_id: UUID, result: ExecutionResult, test_case=None) -> None:
-        """Run the log analyser on a failed result before it is saved, then draft a
-        bug report for a Product Bug. Never raises, so a triage problem can't change
-        a run's outcome or fail a batch or webhook."""
+    def _prepare_analysis(self, project_id: UUID, result: ExecutionResult, test_case=None) -> bool:
+        """Spec 0024: set a failed run's analysis state before its first save.
+
+        A blocked run is analysed inline (no LLM call: the blocked root cause
+        and `skipped`, AC-9). Any other failed or errored run is marked
+        `pending` (AC-1, AC-2). Returns True when the run must be queued after
+        it is saved. Passed and skipped runs are untouched. Never raises."""
         if getattr(result.status, "value", result.status) in (
             ExecutionStatus.PASSED.value, ExecutionStatus.SKIPPED.value,
         ):
-            return
+            return False
+        from backend.services.script_safety import BLOCKED_SCRIPT
+
+        if result.failure_category == BLOCKED_SCRIPT:
+            try:
+                self.analysis_service.analyze(project_id, result, test_case)
+            except Exception:
+                logger.exception("Blocked run analysis failed: execution_id=%s", result.id)
+            return False
+        result.analysis_status = AnalysisStatus.PENDING
+        result.analyzed_at = None
+        return True
+
+    @staticmethod
+    def _enqueue_analysis(project_id: UUID, execution_id: UUID) -> bool:
+        """Hand a saved `pending` run to the failure analysis queue (spec 0024). Never raises."""
         try:
-            self.analysis_service.analyze(project_id, result, test_case)
+            from backend.services.failure_analysis_queue import get_failure_analysis_queue
+
+            return get_failure_analysis_queue().enqueue(project_id, execution_id)
         except Exception:
-            logger.exception("Log analysis failed: execution_id=%s", result.id)
-            return
-        # draft_from_execution never raises and skips anything but a Product Bug.
-        self.bug_report_service.draft_from_execution(project_id, result, test_case)
+            logger.exception("Failure analysis could not be queued: execution_id=%s", execution_id)
+            return False
+
+    @staticmethod
+    def _carry_saved_analysis(result: ExecutionResult, saved: ExecutionResult) -> None:
+        """Spec 0024, AC-10: a repeated webhook keeps the saved analysis and bug fields."""
+        for field in ANALYSIS_OWNED_FIELDS + ANALYSIS_BUG_FIELDS:
+            setattr(result, field, getattr(saved, field))
+        provenance = (saved.ai_provenance or {}).get("analysis")
+        if provenance is not None:
+            result.ai_provenance = {**(result.ai_provenance or {}), "analysis": provenance}
 
     def _capture_snapshot(self, project_id: UUID) -> dict[str, str]:
         """The project's configuration at accept time (spec 0001). Raises
@@ -407,6 +460,7 @@ class ExecutionService:
                     marker_lines.setdefault(active_item.task_id, []).append(str(line))
                 append_event("Running", str(line), active_item)
 
+            queued_analyses: list[UUID] = []
             try:
                 from backend.services.jira_sync_service import sync_execution_started
 
@@ -465,14 +519,9 @@ class ExecutionService:
                         "logs": artifacts.get("logs", []),
                         "console": artifacts.get("console", []),
                     }
-                    if result.status not in (ExecutionStatus.PASSED, ExecutionStatus.SKIPPED):
-                        append_event("Running", f"Analysing failure logs for {case.title}...", item)
-                        self._triage(project_id, result, case)
-                        append_event(
-                            "Running",
-                            f"Triage complete for {case.title}: {result.failure_category or 'unknown'}",
-                            item,
-                        )
+                    # Spec 0024, AC-1, AC-9: saved first (pending, or skipped when
+                    # blocked); the analysis runs in the background queue.
+                    needs_analysis = self._prepare_analysis(project_id, result, case)
                     self.repo.save_execution_result(project_id, result)
                     self._queue_failure_knowledge(project_id, result)
                     self.apply_object_repository_markers(
@@ -508,7 +557,12 @@ class ExecutionService:
                         name=f"batch-jira-sync-{result.id}",
                     )
 
-                append_event("Completed", "Batch execution complete.")
+                    if needs_analysis:
+                        self._enqueue_analysis(project_id, result.id)
+                        queued_analyses.append(result.id)
+                        append_event("Running", f"Failure analysis queued for {case.title}", item)
+
+                append_event("Completed", completed_message(queued_analyses))
             except Exception as error:
                 logger.exception("Batch execution failed: batch_id=%s", batch_id_text)
                 append_event("Error", f"Batch execution failed: {error}")
@@ -557,15 +611,14 @@ class ExecutionService:
             return False
         return release is not None and release.project_id == project_id
 
-    def _saved_batch_id(self, project_id: UUID, exec_id: UUID) -> UUID | None:
-        """The batch id a run was saved with first, if any (spec 0012, AC-5)."""
+    def _read_saved(self, project_id: UUID, exec_id: UUID) -> ExecutionResult | None:
+        """The copy of a run saved first, if any (spec 0012, AC-5; spec 0024, AC-10)."""
         try:
-            saved = self.repo.get_execution_result(project_id, exec_id)
+            return self.repo.get_execution_result(project_id, exec_id)
         except Exception:
-            logger.warning("Saved execution could not be read for its batch id: execution_id=%s", exec_id)
+            logger.warning("Saved execution could not be read: execution_id=%s", exec_id)
             self._rollback()
             return None
-        return saved.batch_id if saved is not None else None
 
     @staticmethod
     def _queue_failure_knowledge(project_id: UUID, result: ExecutionResult) -> None:
@@ -663,33 +716,16 @@ class ExecutionService:
             logging.exception("Object repository harvest failed: execution_id=%s", execution_id)
         return totals
 
-    def triage_saved_execution(self, project_id: UUID, execution_id: UUID) -> None:
-        """Triage an already saved failed run and save the triage fields.
-
-        The webhook route runs this as a background task, so the workspace gets
-        its response without waiting for the analysis LLM. It re-reads the
-        result first, so it only adds triage to what other listeners saved."""
-        try:
-            result = self.repo.get_execution_result(project_id, execution_id)
-            if result is None:
-                return
-            try:
-                case = self.repo.get_test_case(result.test_case_id)
-            except Exception:
-                case = None
-            self._triage(project_id, result, case)
-            self.repo.save_execution_result(project_id, result)
-        except Exception:
-            logger.exception("Background log analysis failed: execution_id=%s", execution_id)
-
     def finalize_execution(self, project_id: UUID, payload: dict, background_tasks=None) -> ExecutionResult:
         """
         Processes the completed execution result, updates at-a-glance testcase statuses,
         persists the result record to repository storage, and dispatches the completed event.
 
-        A failed run is triaged by the log analyser. With `background_tasks` the
-        triage runs after the response (see triage_saved_execution); without
-        it, triage runs inline before the result is saved.
+        Spec 0024: a failed run is saved `pending` and queued for the failure
+        analysis queue at the very end, so the webhook never waits on the LLM.
+        A blocked run is analysed inline (no LLM call). A repeated webhook for a
+        run whose analysis status is already set keeps that analysis and
+        queues nothing (AC-10).
         """
         import uuid
         
@@ -740,9 +776,9 @@ class ExecutionService:
                 logger.warning(
                     "Webhook batch_id dropped, not a UUID: execution_id=%s batch_id=%r", exec_id, batch_id_raw,
                 )
-        saved_batch_id = self._saved_batch_id(project_id, exec_id)
-        if saved_batch_id is not None:
-            batch_id = saved_batch_id
+        prior = self._read_saved(project_id, exec_id)
+        if prior is not None and prior.batch_id is not None:
+            batch_id = prior.batch_id
 
         result = ExecutionResult(
             id=exec_id,
@@ -769,17 +805,18 @@ class ExecutionService:
         # webhook reuses the snapshot saved the first time.
         result.project_config_snapshot = self._resolve_workspace_snapshot(project_id, exec_id, payload)
 
-        # 0. Triage a failed run with the log analyser: inline before saving, or
-        #    after the response when the caller passes background tasks.
-        failed = status not in (ExecutionStatus.PASSED, ExecutionStatus.SKIPPED)
-        if failed and background_tasks is not None:
-            background_tasks.add_task(self.triage_saved_execution, project_id, exec_id)
-        elif failed:
+        # 0. Spec 0024: the failure analysis runs in the background queue. A
+        #    repeat of a run that already has an analysis status keeps it (AC-10).
+        needs_analysis = False
+        if prior is not None and prior.analysis_status is not None:
+            self._carry_saved_analysis(result, prior)
+        else:
             try:
                 case = self.repo.get_test_case(test_case_id)
             except Exception:
+                self._rollback()
                 case = None
-            self._triage(project_id, result, case)
+            needs_analysis = self._prepare_analysis(project_id, result, case)
 
         # 1. Persist result
         self.repo.save_execution_result(project_id, result)
@@ -837,5 +874,9 @@ class ExecutionService:
 
         # 3. Emit Execution Completed Event (handled asynchronously by ReportService)
         emit_execution_completed(project_id, result)
+
+        # 4. Spec 0024, AC-2: queue the analysis last, after everything above.
+        if needs_analysis:
+            self._enqueue_analysis(project_id, exec_id)
 
         return result

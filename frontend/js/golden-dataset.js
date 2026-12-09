@@ -7,8 +7,8 @@
 // scoring run whose progress it polls. Every number comes from the backend;
 // the page never scores anything itself.
 
-import { API } from './api.js?v=42';
-import { aiLabel, escapeHTML, showToast } from './components.js?v=17';
+import { API } from './api.js?v=43';
+import { aiLabel, escapeHTML, showToast } from './components.js?v=18';
 
 const PAGE_SIZE = 50;
 const POLL_MS = 2000;

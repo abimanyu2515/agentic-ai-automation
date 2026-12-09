@@ -1,7 +1,7 @@
 // Object Repository view (spec 0004): pages, elements, locator editing, and scans.
 // Self healing (spec 0011): heal badges, the suggestion count, and the drawer Healing section.
-import { API } from './api.js?v=42';
-import { escapeHTML } from './components.js?v=17';
+import { API } from './api.js?v=43';
+import { escapeHTML } from './components.js?v=18';
 import { healConfidencePercent, healMethodLabel } from './heal-format.js?v=1';
 
 const STRATEGIES = ['role', 'label', 'placeholder', 'text', 'test_id', 'css', 'xpath'];

@@ -60,7 +60,7 @@ Each project gets its own RAGFlow dataset (its own searchable knowledge base), s
 *Indexing other project sources*
 - **AC-14**: These are indexed as `KnowledgeEntry` rows, one per `(project_id, source_type, source_ref)`:
   - approved test cases (`test_case`)
-  - failed executions (`execution_failure`), from every path that saves a run result: the UI run through the workspace webhook, the batch run, and the Python graph run. The entry holds the failure category and analysis summary when the run has them. Today only the graph run is analysed, so UI and batch entries hold the test case title and error
+  - failed executions (`execution_failure`), from every path that saves a run result: the UI run through the workspace webhook, the batch run, and the Python graph run. The entry holds the failure category and analysis summary when the run has them. A UI or batch failure is first saved and indexed with the test case title and error while its analysis is still `pending`; the background analysis queue of spec [0024](../0024-failure-analysis-ui-batch/index.md) queues the entry again once the analysis is saved, so it then carries the category and summary too
   - object repository pages with their locators (`locator`)
 
   Content with the same `content_hash` is not sent again. Changed content replaces the old remote document. When a source is deleted, its entry and remote document are removed. Jira stories (`jira_story`) and Jira defects (`defect`) follow the same entry rules and are specified in spec [0008](../0008-jira-knowledge-sources/index.md) (its AC-1).
@@ -269,7 +269,7 @@ Saves made inside other agents are not hooked, except where this table names the
 | indexer | `remote_doc_id` | the RAGFlow upload response `data[0].id` |
 | indexer | completed or failed | RAGFlow parse run status from the polling call |
 | indexer | `content_hash` | sha256 of the exact text uploaded for the source |
-| indexer | source text | built per source type by `knowledge_indexer` formatters: test case title, steps, and expected result; story key, summary, description, and acceptance criteria; execution test case title, error, and, only when the saved result has them, failure category and analysis summary (`ExecutionResult.failure_category`, `root_cause_summary`; empty for UI and batch runs today); defect key, summary, status, priority, and description read from Jira (AC-14a); page name with its element names and locators |
+| indexer | source text | built per source type by `knowledge_indexer` formatters: test case title, steps, and expected result; story key, summary, description, and acceptance criteria; execution test case title, error, and, only when the saved result has them, failure category and analysis summary (`ExecutionResult.failure_category`, `root_cause_summary`; empty on the first index of a UI or batch run while its analysis is `pending`, filled when spec [0024](../0024-failure-analysis-ui-batch/index.md) indexes it again); defect key, summary, status, priority, and description read from Jira (AC-14a); page name with its element names and locators |
 | indexer | defect belongs to the project | a live `ExecutionResult.jira_bug_id` or live `TestCase.jira_issue_key` of this project equal to the key (AC-14a) |
 | status | `last_indexed_at` | max of `KnowledgeEntry.indexed_at` and the document `uploaded_at` of completed documents |
 | search | `source_type`, `source_ref`, `title` | the `Document` (`document`, document ID, `original_filename`) or `KnowledgeEntry` row matched by `remote_doc_id`; per source values in *Indexing hooks* |
@@ -429,7 +429,7 @@ Built Tracer Bullet style: slice 1 carries one real file end to end (UI, route, 
 - One RAGFlow dataset per project means many datasets on the server to operate and back up.
 - The in memory indexer queue loses pending upload and source retries on restart; the startup sweep and the reindex script are the recovery path. Remote deletes are persisted and retried (spec [0007](0007-persist-pending-ragflow-deletes.md)).
 - Users must upload old documents again.
-- Failure entries from UI and batch runs carry no failure analysis, because those paths never run the analysis agent. They are still searchable by test case title and error. The `analysis` retrieval stage (AC-17) also only runs for graph runs.
+- Failure entries from UI and batch runs carry only the test case title and error until their background analysis lands, usually within a minute. Spec [0024](../0024-failure-analysis-ui-batch/index.md) owns that analysis: it runs the `analysis` retrieval stage (AC-17) for UI and batch failures when `rag.workflow_retrieval_enabled` is on, then queues the entry again. (Corrected 2026-12-09; before this, the text said those paths were never analysed.)
 - The new `retrieval` role adds config surface.
 
 **Neutral**:
@@ -444,5 +444,5 @@ Built Tracer Bullet style: slice 1 carries one real file end to end (UI, route, 
 - [ ] Show `groundedness_score` and `unsupported_claims` on the test case detail view (this spec only exposes them through the API).
 - [ ] Consider a pgvector `Retriever` implementation when running without RAGFlow is wanted.
 - [ ] Consider a persistent indexing queue if restarts drop work often in practice. Deletes are already covered by spec [0007](0007-persist-pending-ragflow-deletes.md).
-- [ ] Run failure analysis for UI and batch runs (a separate feature, decided 2026-11-18): after the webhook or batch saves a failed run, run the `analysis` retrieval stage and `ExecutionAnalysisAgent` in the background, save again, and queue the entry again so it gains the summary. It costs one LLM call per failed run.
+- [x] Run failure analysis for UI and batch runs (a separate feature, decided 2026-11-18; taken up by spec [0024](../0024-failure-analysis-ui-batch/index.md) on 2026-12-09, which runs it on one background queue rather than FastAPI background tasks): after the webhook or batch saves a failed run, run the `analysis` retrieval stage and `ExecutionAnalysisAgent` in the background, save again, and queue the entry again so it gains the summary. It costs one LLM call per failed run.
 - [ ] Verify the Jira stories and defects against a working Jira: moved to spec [0008](../0008-jira-knowledge-sources/index.md) on 2026-11-18, because the Jira site was unavailable.
