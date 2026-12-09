@@ -5,7 +5,7 @@ import type { Permission, PermissionMatrix, Settings, SettingsUpdate } from '@/l
 import { type Need, can } from '@/lib/permissions';
 
 // Master Settings (spec 0014, task 11): the rules of the old Settings view in
-// `frontend-legacy/js/app.js`, without the DOM.
+// the old UI's `js/app.js` (deleted at cutover), without the DOM.
 
 export interface SettingsTab {
   id: string;

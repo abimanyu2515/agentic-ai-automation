@@ -2,7 +2,7 @@ import type { Project } from '@/lib/api/projects';
 import type { BreakdownRow, Bucket, Facets, Price, PriceRow, Timeseries, UsageQuery } from '@/lib/api/token-usage';
 
 // Token utilization (spec 0014, task 11): the rules of the old view in
-// `frontend-legacy/js/token-utilization.js`, without the DOM.
+// the old UI's `js/token-utilization.js` (deleted at cutover), without the DOM.
 
 export const RANGES = [
   ['today', 'Today'], ['7d', '7 days'], ['30d', '30 days'], ['mtd', 'Month to date'], ['90d', '90 days'], ['all', 'All time'], ['custom', 'Custom'],

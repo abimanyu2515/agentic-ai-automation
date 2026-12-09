@@ -195,9 +195,11 @@ def test_bearer_writes_work_from_any_origin(browser):
     assert browser().post(LOGOUT, headers={**bearer(token), **CROSS_ORIGIN[0]}).status_code == 200
 
 
-def test_cors_does_not_share_the_cookie_with_other_origins(browser):
+def test_no_other_origin_may_read_the_api(browser):
+    """After cutover FastAPI has no CORS middleware (spec nextjs-frontend): the
+    browser reaches it only through the app on port 3000."""
     client = browser()
     sign_in(client)
     response = client.get(ME, headers={"Origin": "http://testserver:3000"})
+    assert "access-control-allow-origin" not in response.headers
     assert "access-control-allow-credentials" not in response.headers
-    assert response.headers["access-control-allow-origin"] == "*"

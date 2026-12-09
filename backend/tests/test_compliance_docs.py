@@ -40,7 +40,7 @@ NETWORK_MODULES = (
     "httpx", "requests", "aiohttp", "smtplib", "urllib.request",
     "litellm", "langsmith", "openai", "anthropic", "jira",
 )
-PY_EXCLUDED_PREFIXES = ("backend/tests/", "backend/e2e/")
+PY_EXCLUDED_PREFIXES = ("backend/tests/",)
 EXCLUDED_DIRS = {".venv", "node_modules", "__pycache__"}
 # Like PY_EXCLUDED_PREFIXES: the app's own unit and browser tests are not shipped code.
 TS_EXCLUDED_DIRS = {"node_modules", ".next", "artifacts", "tests", "e2e"}

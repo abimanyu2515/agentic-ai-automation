@@ -2,6 +2,8 @@
 
 Base URL: `/api/v1`
 
+FastAPI serves no UI (spec `nextjs-frontend`, AC-22). `GET /` answers `307` to `playwright.workspace_url`, keeping the query (an old hash such as `#/executions` stays in the browser and the app's start page reads it). Every other path outside `/api`, `/docs`, `/redoc`, and `/openapi.json` answers `404`. The browser reaches this API through the app on port 3000.
+
 Authentication: JWT Bearer token in the `Authorization` header, or the login cookie (see [Auth](#auth)). When both are sent, only the Bearer token counts.
 
 ## Server busy (spec 0022)
@@ -140,7 +142,7 @@ Spec 0020. Every `GET` route checks its caller too: `401` without a login (a Bea
 | `/settings`, `/object-repository/harvest-settings` | `Settings.view` | or the secret |
 | `/external-tools` | `Settings.view` | none |
 
-Every other read route (accessibility, visual, gates, knowledge, healing runs, bug reports, chat, members and admin) already ran these checks. Artifact responses (screenshots, video, trace, PDF, HTML, JUnit) send `X-Frame-Options: DENY`. Reads use the cookie safely only while CORS keeps `allow_credentials` off with a `*` origin; a test fails if that changes.
+Every other read route (accessibility, visual, gates, knowledge, healing runs, bug reports, chat, members and admin) already ran these checks. Artifact responses (screenshots, video, trace, PDF, HTML, JUnit) send `X-Frame-Options: DENY`. Reads use the cookie safely because FastAPI has no CORS middleware, so no other origin can read an answer; a test fails if one is added.
 
 **Browser**: links, new tabs and the two live streams use the login cookie. Before opening a file in a new tab, and when the page becomes visible again, the UI refreshes the login if the access token expires within 60 seconds. When a live stream errors before its run finished, the UI asks the stream URL for its status: on `401` it refreshes once, clears the log and reopens the stream (which replays every event); on `403` or `404` it shows the reason; a network drop shows "Disconnected". A role without `Settings.view` doesn't load settings, and one without `Scenarios.view` or `TestCases.view` (the seeded Stakeholder) doesn't request them.
 
@@ -1817,7 +1819,7 @@ Login also sets two `HttpOnly`, `SameSite=Lax` cookies that last 7 days: `agenti
 
 * The cookies are `Secure` when the request came over `https`. Behind a TLS proxy, forward `X-Forwarded-Proto` and make sure uvicorn trusts the proxy (`--forwarded-allow-ips`).
 * A write that relies on a cookie must come from the same origin, otherwise it is `403` `Cross-origin request refused`. Bearer requests are not affected.
-* CORS does not allow credentials, so pages on another origin cannot use the cookies. Serve the UI and `/api` from one origin.
+* FastAPI has no CORS middleware, so pages on another origin cannot read the API. The Next.js app on port 3000 serves the UI and forwards `/api/v1` from the same origin.
 
 ### Logout
 

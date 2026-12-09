@@ -10,16 +10,6 @@ import { ExecutionList } from '@/components/execution-list';
 import { PageHeader } from '@/components/page';
 import { useCan } from '@/components/shell/providers';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -78,11 +68,9 @@ interface WorkspaceProps {
   /** A comma separated list of test case IDs, for a batch. */
   batchIds: string | null;
   testCycleId: string | null;
-  /** The old UI asks to run the batch at once. It only runs after a click. */
-  askToRun: boolean;
 }
 
-export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId, askToRun }: WorkspaceProps) {
+export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId }: WorkspaceProps) {
   const router = useRouter();
   // Each button follows the FastAPI or Next.js route it calls (spec 0014, *Permission map*).
   const canRun = useCan('Executions.create');
@@ -114,7 +102,6 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
   const [currentBatchIndex, setCurrentBatchIndex] = useState<number | null>(null);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
   const [batchResults, setBatchResults] = useState<Record<string, BatchResult>>({});
-  const [isAskingToRun, setIsAskingToRun] = useState(false);
 
   const { resolvedTheme } = useTheme();
 
@@ -151,9 +138,9 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
           const { test_cases } = await getWorkspaceBatch(projectId, batchIds);
           if (left || test_cases.length === 0) return;
           setBatchTestCases(test_cases);
+          // A batch opens ready to run. Nothing in the address starts it: since the
+          // cutover the old UI's `auto_run=1` is ignored, so only a click runs.
           showBatchCase(test_cases[0], 'Batch case');
-          // The old UI's `auto_run=1`. It only asks; nothing runs without a click.
-          setIsAskingToRun(askToRun);
           return;
         }
         if (initialTestCaseId) {
@@ -310,46 +297,12 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
     }
   };
 
-  // Answered once: a reload must not ask again.
-  const closeQuestion = () => {
-    setIsAskingToRun(false);
-    window.history.replaceState(null, '', routes.workspace(projectId, {
-      test_case_ids: batchIds,
-      test_cycle_id: testCycleId,
-    }));
-  };
-
   const isBatch = batchTestCases.length > 0;
   const isBusy = isLoading || isBatchRunning;
   const passed = executions.filter((e) => e?.metadata?.status === 'completed').length;
 
   return (
     <div className="flex flex-col gap-6">
-      <AlertDialog open={isAskingToRun} onOpenChange={(open) => !open && closeQuestion()}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Run these test cases?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {batchTestCases.length} test case{batchTestCases.length === 1 ? '' : 's'} will run one after the other.
-              Nothing runs until you choose Run.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            {canRun && (
-              <AlertDialogAction
-                onClick={() => {
-                  closeQuestion();
-                  void runBatchSequentially();
-                }}
-              >
-                Run
-              </AlertDialogAction>
-            )}
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
       <PageHeader
         title="Playwright workspace"
         description={testCaseTitle ?? 'Write, check, and run browser automation scripts for this project.'}

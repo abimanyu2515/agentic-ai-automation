@@ -12,6 +12,7 @@ export default async function WorkspacePage({ params, searchParams }: PageProps)
   const query = await searchParams;
   const testCaseId = first(query.test_case_id);
   const batchIds = first(query.test_case_ids);
+  // `auto_run` is ignored since the cutover (spec nextjs-frontend): a link never starts a run.
 
   return (
     <Workspace
@@ -20,7 +21,6 @@ export default async function WorkspacePage({ params, searchParams }: PageProps)
       initialTestCaseId={testCaseId}
       batchIds={batchIds}
       testCycleId={first(query.test_cycle_id)}
-      askToRun={first(query.auto_run) === '1'}
     />
   );
 }

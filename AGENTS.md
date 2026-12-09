@@ -21,8 +21,11 @@ pip install -r requirements.txt
 # Install Playwright workspace dependencies
 pnpm --dir frontend install
 
-# Start the backend and served frontend
+# Start the backend (API only; port 8000 redirects to the app)
 uvicorn backend.main:app --reload --port 8000
+
+# Start the app on port 3000, in a second terminal
+pnpm --dir frontend dev
 
 # Apply database migrations (PostgreSQL only; the JSON provider creates its tables at startup)
 alembic upgrade head
@@ -36,9 +39,6 @@ pnpm --dir frontend test:e2e
 
 # Run backend tests
 pytest -q
-
-# Run the old UI's browser tests in backend/e2e (start the backend first; most of these tests sign in to it)
-cd backend && npx playwright test --project=chromium
 ```
 
 ## Specs
@@ -69,7 +69,6 @@ Declined: vercel React best practices, Next.js best practices, web design guidel
 ## Context files
 
 * [backend/AGENTS.md](backend/AGENTS.md): Backend API, workflow, persistence, agent, and execution conventions
-* [frontend-legacy/AGENTS.md](frontend-legacy/AGENTS.md): The old single page application, until the spec 0014 cutover
 * [backend/database/AGENTS.md](backend/database/AGENTS.md): Database providers, sessions, and migrations
 * [backend/repository/AGENTS.md](backend/repository/AGENTS.md): Repository transactions and persistence mappings
 * [backend/tests/AGENTS.md](backend/tests/AGENTS.md): Backend test doubles and project configuration fixtures

@@ -352,14 +352,14 @@ Move the whole user interface from the HTML and JavaScript served on port 8000 t
 **Done when:** every old view works as a React page on port 3000 with cookie login, every run path works from `frontend/`, running a script needs a login and a permission, approved visual baselines still apply, and the old UI is deleted with port 8000 redirecting to the new app.
 - [x] Design it (spec): `/architect Next.js frontend and workspace`
 - Spec: [nextjs-frontend](../specs/nextjs-frontend/index.md)
-- Code: `frontend/`, `frontend-legacy/` (until cutover), `backend/services/workspace_paths.py`, `backend/services/playwright_runner.py`, `backend/services/report_service.py`, `backend/dependencies/auth_dependencies.py`, `backend/main.py`
-- [ ] Build it: `/develop Next.js frontend and workspace`
+- Code: `frontend/`, `backend/services/workspace_paths.py`, `backend/services/playwright_runner.py`, `backend/services/report_service.py`, `backend/dependencies/auth_dependencies.py`, `backend/main.py`
+- [x] Build it: `/develop Next.js frontend and workspace`
   - [x] Move the folders, guard the run routes, and set up the proxy and tests (tasks 1 to 3), covering AC-1 to AC-4, AC-7, AC-8, AC-15, AC-18, and AC-23
   - [x] Approve the design tokens, then build login, the shell, Projects, and Requirements end to end (tasks 4 and 5), covering AC-5, AC-6, AC-10, AC-12, AC-16, and AC-19 to AC-21
   - [x] Scenarios, test cases, review queues, golden dataset, workspace, executions, bugs, and reports (tasks 6, 6a, 7, and 8), covering AC-9, AC-11, AC-13 to AC-16, and AC-24 to AC-28
   - [x] Test Cases permission fixes: Generate test data on a row checks `Playwright.create`, and the two run buttons follow the rule for buttons that call more than one route (task 6b), covering AC-10
   - [x] Object repository, documents, Jira traceability, dashboards, token utilization, LangSmith, settings, and chat (tasks 9 to 12), covering AC-11 and AC-17
-  - [ ] Parity and access pass, then cutover (tasks 13 and 14), covering AC-1, AC-11, AC-21 to AC-23
+  - [x] Parity and access pass, then cutover (tasks 13 and 14), covering AC-1, AC-11, AC-21 to AC-23
 - [ ] Verify it: `/check verify Next.js frontend and workspace`
 - [ ] Test it: `/test Next.js frontend and workspace`
 

@@ -145,16 +145,11 @@ def test_audit_catches_a_new_unauthenticated_get_route():
 
 
 # covers: spec 0020 key invariant (cookie reads are safe only without credentialed CORS)
-def test_cors_never_allows_credentials_with_a_wildcard_origin():
+def test_no_cors_middleware_is_installed():
+    """Cutover (spec nextjs-frontend) removed CORS: no other origin reads the API."""
     from starlette.middleware.cors import CORSMiddleware
 
-    for middleware in app.user_middleware:
-        if middleware.cls is CORSMiddleware:
-            options = middleware.kwargs
-            if options.get("allow_credentials"):
-                assert "*" not in (options.get("allow_origins") or []), (
-                    "CORS sends credentials while any origin is allowed: cookie reads would leak"
-                )
+    assert all(middleware.cls is not CORSMiddleware for middleware in app.user_middleware)
 
 
 def test_get_current_user_never_blocks_the_event_loop():

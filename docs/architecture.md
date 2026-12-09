@@ -6,12 +6,12 @@ The platform follows a **layered architecture** with clear separation of concern
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│                        Frontend (SPA)                                │
-│  index.html  ·  app.js  ·  api.js  ·  components.js  ·  styles.css  │
-│  Chart.js (dashboards)  ·  Monaco Editor (script editing)            │
+│              Next.js app on port 3000 (frontend/)                    │
+│  React pages  ·  Recharts (dashboards)  ·  Monaco (script editing)   │
+│  Playwright run engine and queue (lib/playwright/)                   │
 └────────────────────────────────┬─────────────────────────────────────┘
-                                 │ HTTP/JSON (REST API)
-                                 │ JWT Bearer Token Auth
+                                 │ HTTP/JSON, forwarded by Next.js
+                                 │ HttpOnly login cookies
 ┌────────────────────────────────▼─────────────────────────────────────┐
 │                     FastAPI Application (main.py)                     │
 │                                                                       │
@@ -68,20 +68,20 @@ The platform follows a **layered architecture** with clear separation of concern
 
 ### 1. Frontend Layer
 
-A single-page application served as static files. No build step — vanilla JS with Chart.js for dashboards and Monaco Editor for script authoring.
+One Next.js app in `frontend/`, on port 3000. The browser talks only to it. It forwards `/api/v1` to FastAPI and runs browser automation itself (spec `nextjs-frontend`).
 
-- **State management**: In-memory JS objects, no framework
-- **API communication**: `api.js` wraps `fetch()` with JWT token handling
-- **View switching**: Hash-based routing via `app.js`
-- **Components**: `components.js` provides reusable table, modal, card builders
-- **Token Utilization**: `token-utilization.js` renders real LLM token usage and cost per agent, model and project from `/api/v1/token-usage/*` (see [features/token-utilization.md](features/token-utilization.md))
+- **Pages**: React 19 pages under `frontend/app/`, one per view, with addresses that name their project (`/projects/<id>/...`)
+- **Server state**: TanStack Query. The browser keeps only hints in `localStorage` (last project, theme)
+- **API communication**: `frontend/lib/api/client.ts`, with HttpOnly cookies and one shared login refresh. No token is ever readable by page scripts
+- **Run engine**: `frontend/lib/playwright/` runs scripts one at a time, and `frontend/lib/server/run-guard.ts` checks every run route with FastAPI
+- **Token Utilization**: `/token-utilization` renders real LLM token usage and cost per agent, model and project from `/api/v1/token-usage/*` (see [features/token-utilization.md](features/token-utilization.md))
 
 ### 2. API Layer
 
 FastAPI application defined in `backend/main.py` (~1300 lines) with:
 
-- **CORS middleware** — open for development
-- **Static file mounting** — serves `frontend-legacy/` at root
+- **No UI** — `GET /` redirects to the app (`playwright.workspace_url`), and every other path outside `/api`, `/docs`, `/redoc`, and `/openapi.json` answers 404
+- **No CORS middleware** — only the Next.js app calls the API, from the server side
 - **JWT authentication** — middleware checks protected routes
 - **RBAC enforcement** — `has_permission()` dependency for admin/manager/engineer/viewer roles
 - **Background tasks** — long-running file parsing and execution streams

@@ -83,7 +83,6 @@ Dependencies:
 
 import yaml
 import re
-import mimetypes
 from pathlib import Path
 from typing import Literal, Optional, Union, List
 from uuid import UUID
@@ -100,9 +99,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Body, Query, status, BackgroundTasks, UploadFile, File, Depends, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse, FileResponse
-from fastapi.responses import JSONResponse, Response
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from backend.config.settings import get_settings
@@ -283,10 +280,6 @@ def get_visual_scan_service() -> VisualScanService:
     return VisualScanService()
 
 
-# Windows Python installations may not register the JavaScript MIME type.
-# Register it explicitly so browser module scripts are executed by StaticFiles.
-mimetypes.add_type("application/javascript", ".js")
-
 # ==========================================================
 # FastAPI Application Initialization
 # ==========================================================
@@ -340,14 +333,6 @@ def _warn_chat_multi_worker() -> None:
         )
 
 
-@app.middleware("http")
-async def disable_frontend_asset_caching(request: Request, call_next):
-    response = await call_next(request)
-    if request.url.path in {"/", "/index.html"} or request.url.path.startswith("/js/"):
-        response.headers["Cache-Control"] = "no-store"
-    return response
-
-
 @app.exception_handler(PoolTimeoutError)
 async def pool_exhausted_handler(request: Request, exc: PoolTimeoutError):
     """Spec 0022, AC-8: no connection within pool_timeout is overload, not a bug."""
@@ -390,15 +375,9 @@ async def project_create_validation_handler(request: Request, exc: RequestValida
         )
     return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
-# Enable CORS for development. Credentials stay off: with any origin allowed,
-# they would let other sites read the API with the user's login cookie.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# No CORS middleware: the browser talks only to the Next.js app on port 3000,
+# which forwards to this server, so no other origin needs to read the API
+# (spec nextjs-frontend, *Key invariants*).
 
 
 # ==========================================================
@@ -5347,4 +5326,18 @@ def get_chat_action(
         raise _chat_http_error(exc)
 
 
-app.mount("/", StaticFiles(directory="frontend-legacy", html=True), name="static")
+def redirect_to_app(request: Request) -> RedirectResponse:
+    """FastAPI serves no UI (spec nextjs-frontend, AC-22). Port 8000 sends the
+    browser to the app, keeping the query. The browser keeps an old hash such as
+    `#/executions` across the redirect, and the app's start page reads it. Every
+    other path outside `/api` and the API docs is 404.
+
+    A plain Starlette route, not an API route: it reads no data and checks no
+    login, so it stays out of the route audit and the OpenAPI schema."""
+    address = get_settings().playwright.workspace_url.rstrip("/") + "/"
+    if request.url.query:
+        address += f"?{request.url.query}"
+    return RedirectResponse(address, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+
+
+app.add_route("/", redirect_to_app, methods=["GET", "HEAD"], include_in_schema=False)

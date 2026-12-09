@@ -137,30 +137,20 @@ test('a run goes from the picker to its evidence, and stays closed to others', a
   expect(report!.headers()['content-security-policy']).toContain("script-src 'none'");
 });
 
-test('a link from the old UI asks before it runs', async ({ page }) => {
+// Cutover (spec nextjs-frontend, AC-22): `auto_run` is ignored. A link opens the batch, ready to run, and only a click runs it.
+test('an old auto run link opens the batch and starts nothing', async ({ page }) => {
   await signIn(page.request, 'manager');
   const projectId = await createProject(page.request);
   await fakeTestCase(page);
   const starts: string[] = [];
   page.on('request', (request) => request.url().endsWith('/api/execute') && starts.push(request.url()));
 
-  const link = `/?project_id=${projectId}&test_case_ids=${CASE_ID}&test_cycle_id=&auto_run=1`;
-  await page.goto(link);
-  const question = page.getByRole('alertdialog');
-  await expect(question).toContainText('Run these test cases?');
-  await question.getByRole('button', { name: 'Cancel' }).click();
-  await expect(question).toBeHidden();
-  await expect(page).not.toHaveURL(/auto_run/);
-  await page.reload();
+  await page.goto(`/?project_id=${projectId}&test_case_ids=${CASE_ID}&test_cycle_id=&auto_run=1`);
+  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/workspace`));
   await expect(page.getByText('Batch queue, 1 test case')).toBeVisible();
-  await expect(question).toBeHidden();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await page.waitForTimeout(1_000);
   expect(starts).toEqual([]);
-
-  await page.goto(link);
-  await question.getByRole('button', { name: 'Run', exact: true }).click();
-  await expect(page.getByText('completed', { exact: true })).toBeHidden();
-  await expect(page.getByText('Passed', { exact: true })).toBeVisible({ timeout: 60_000 });
-  expect(starts).toHaveLength(1);
 });
 
 test('an expired login is refreshed without the user noticing', async ({ page, context, baseURL }) => {

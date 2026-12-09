@@ -1,6 +1,6 @@
 # Agentic AI Automation — AI-Powered Test Automation Platform
 
-An enterprise-grade AI test automation platform that uses a **LangGraph-powered multi-agent system** to ingest requirements, generate test scenarios, create test cases, produce Playwright automation scripts, execute them, and report results — all orchestrated through a FastAPI backend with a single-page frontend.
+An enterprise-grade AI test automation platform that uses a **LangGraph-powered multi-agent system** to ingest requirements, generate test scenarios, create test cases, produce Playwright automation scripts, execute them, and report results — all orchestrated through a FastAPI backend with a Next.js frontend.
 
 ---
 
@@ -23,13 +23,13 @@ An enterprise-grade AI test automation platform that uses a **LangGraph-powered 
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                    Frontend (HTML/CSS/JS)                    │
-│              Chart.js Dashboard · Monaco Editor              │
+│            Next.js app on port 3000 (frontend/)              │
+│   React pages · Recharts · Monaco · Playwright run engine    │
 └───────────────────────────┬─────────────────────────────────┘
-                            │ HTTP / JSON
+                            │ HTTP / JSON, proxied by Next.js
 ┌───────────────────────────▼─────────────────────────────────┐
 │                  FastAPI Backend (main.py)                   │
-│            REST API · CORS · JWT Auth · RBAC                │
+│              REST API · JWT Auth · RBAC                     │
 └───────┬──────────┬──────────┬──────────┬───────────────────┘
         │          │          │          │
 ┌───────▼──┐ ┌─────▼─────┐ ┌─▼────────┐ ┌▼──────────────┐
@@ -84,7 +84,7 @@ The platform is built on a **LangGraph state machine** where each agent owns a s
 | **Test Automation** | Playwright 1.61 (TypeScript, Next.js runner) |
 | **RAG / Vector DB** | RAGFlow / Chroma / Qdrant |
 | **JIRA Integration** | Atlassian REST API via httpx |
-| **Frontend** | Vanilla HTML/CSS/JS, Chart.js, Monaco Editor |
+| **Frontend** | Next.js 16, React 19, TypeScript, Recharts, Monaco Editor |
 | **Database Migrations** | Alembic |
 | **Testing** | pytest, pytest-cov |
 
@@ -127,7 +127,7 @@ npx playwright install chromium
 uvicorn backend.main:app --reload --port 8000
 ```
 
-The application will be available at `http://localhost:8000`. The frontend is served as static files at the root. To use **Run Selected Batch** or **Generate Test Data & Run Tests**, start the separate Playwright workspace in another terminal:
+FastAPI serves only the API. Start the app in a second terminal:
 
 ```bash
 pnpm --dir frontend install
@@ -136,15 +136,15 @@ cp frontend/.env.example frontend/.env.local
 pnpm --dir frontend dev
 ```
 
-The workspace is available at `http://localhost:3000` by default. The UI reports when this server is unavailable. Without a matching `WORKSPACE_WEBHOOK_SECRET` in both `.env` and `frontend/.env.local`, run results are not saved and project credentials are not read (the backend answers `401`, or `503` when the backend value is empty). The workspace uses the same login as the main app, through cookies. Starting a run needs `Executions.create` and access to the project. It runs the scripts it is given, so it listens on `127.0.0.1` only and answers only requests for `localhost` or `127.0.0.1`. Opening it from another machine does not work.
+The app is available at `http://localhost:3000`. Every page, and the Playwright run engine, lives there. The browser talks only to port 3000, which forwards API calls to FastAPI. `http://localhost:8000/` redirects to the app (old links such as `/#/executions` land on the matching page), and every other path on port 8000 outside `/api`, `/docs`, `/redoc`, and `/openapi.json` answers 404.
 
-Open the main app on `http://localhost:8000`, not `127.0.0.1`, so both apps share the login cookie. The old app keeps its own login per tab, so sign out of both apps before you switch users.
+The app reports when FastAPI is unavailable. Without a matching `WORKSPACE_WEBHOOK_SECRET` in both `.env` and `frontend/.env.local`, run results are not saved and project credentials are not read (the backend answers `401`, or `503` when the backend value is empty). Login uses cookies, one login per browser, so two users need two browser profiles. Starting a run needs `Executions.create` and access to the project. The engine runs the scripts it is given, so the app listens on `127.0.0.1` only and answers only requests for `localhost` or `127.0.0.1`. Opening it from another machine does not work.
 
 `BACKEND_URL` in `frontend/.env.local` changes where the workspace finds FastAPI (default `http://127.0.0.1:8000`). Its value is fixed when you run `pnpm --dir frontend build`, so build again after you change it.
 
 ### Quick Start
 
-1. Open `http://localhost:8000` in your browser
+1. Open `http://localhost:3000` in your browser
 2. Sign in with default admin credentials (seeded on first run):
    - Email: `admin@agenticai.com`
    - Password: `admin123`
@@ -259,13 +259,13 @@ Agentic-AI-Automation/
 │   ├── services/                # Business logic (18 services)
 │   ├── tests/                   # Test suite (18 test files)
 │   └── utils/                   # Utilities (crypto, pom_parser, prompts)
-├── frontend/
-│   ├── index.html               # Single-page application
-│   ├── css/styles.css
-│   └── js/
-│       ├── api.js               # API client
-│       ├── app.js               # Main SPA logic
-│       └── components.js        # Reusable UI components
+├── frontend/                    # Next.js app on port 3000
+│   ├── app/                     # Pages and the workspace API routes
+│   ├── components/              # React components
+│   ├── lib/api/                 # Typed API client with shared login refresh
+│   ├── lib/playwright/          # Run engine, queue, harvest, scans
+│   ├── tests/                   # Vitest unit tests
+│   └── e2e/                     # Playwright browser tests
 ├── docs/                        # Documentation
 ├── scratch/                     # Utility/debug scripts
 ├── data/                        # RAG document storage
