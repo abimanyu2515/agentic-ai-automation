@@ -3,7 +3,7 @@ import { withActivity } from '../lib/activity';
 import { ApiError, api, onTrouble } from '../lib/api/client';
 import { can, pageNeeds } from '../lib/permissions';
 import { projectErrors } from '../lib/project-errors';
-import { fromOldHash, oldViewOf } from '../lib/routes';
+import { fromOldHash } from '../lib/routes';
 
 const server = vi.fn();
 beforeEach(() => vi.stubGlobal('fetch', server));
@@ -39,15 +39,6 @@ test('an old link finds its new page, in the last project', () => {
   expect(fromOldHash('#/requirements', null)).toBe('/projects');
   expect(fromOldHash('#/execution/e1', null)).toBe('/execution/e1');
   for (const hash of ['', '#', '#/nothing', '#/constructor']) expect(fromOldHash(hash, 'p1')).toBeNull();
-});
-
-test('a page that has not moved yet knows its old view, and an unknown one has none', () => {
-  expect(oldViewOf('test-cases/review', true)).toBe('testcase-approval');
-  // Every page without a project has moved (task 11).
-  expect(oldViewOf('settings/general', false)).toBeNull();
-  expect(oldViewOf('token-utilization', false)).toBeNull();
-  expect(oldViewOf('nothing', true)).toBeNull();
-  expect(oldViewOf('nothing', false)).toBeNull();
 });
 
 test('the errors of a new project land on their fields', () => {

@@ -44,8 +44,8 @@ async function fakeTestCase(page: Page) {
   await page.route('**/api/v1/playwright/workspace?*', (route) =>
     route.fulfill({
       json: route.request().url().includes('test_case_ids')
-        ? { test_cases: [{ id: CASE_ID, title: 'Say hello', playwright_script: SCRIPT, is_frozen: true }] }
-        : { playwright_script: SCRIPT, is_frozen: true, scenario: null },
+        ? { test_cases: [{ id: CASE_ID, title: 'Say hello', playwright_script: SCRIPT, is_frozen: true, is_approved: true }] }
+        : { playwright_script: SCRIPT, is_frozen: true, is_approved: true, scenario: null },
     }));
 }
 

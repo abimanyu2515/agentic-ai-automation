@@ -44,14 +44,17 @@ The golden dataset comparison on Test Cases never worked in the old UI (its rout
 *Long requests, failures, and looks*
 - **AC-18**: Requests that take up to 20 minutes, uploads up to the FastAPI limit, and event streams all work through port 3000. Stream events arrive one by one, not in a lump at the end.
 - **AC-19**: When FastAPI is down, pages keep what they show, and a banner names the problem and the start command. It clears by itself within 10 seconds of FastAPI coming back, and the open page refreshes its data.
-- **AC-20**: Colors, type, spacing, and component style come from the sample images in `design/`, held as shared tokens (named style values) and used on every page. Light and dark themes both work, and the choice is remembered.
-- **AC-21**: Every page works from 1024 px wide with no sideways page scroll (wide tables scroll inside themselves), by keyboard alone, and with text contrast that meets WCAG 2.2 AA in both themes.
+- **AC-20**: Colors, type, spacing, and component style come from the sample images in `design/`, held as shared tokens (named style values) and used on every page. Light, dark, and midnight themes all work, and the choice is remembered.
+- **AC-21**: Every page works from 1024 px wide with no sideways page scroll (wide tables scroll inside themselves), by keyboard alone, and with text contrast that meets WCAG 2.2 AA in every theme.
 
 *Cutover*
 - **AC-22**: After cutover FastAPI serves no UI. `http://localhost:8000/` redirects to the app, old hash links such as `/#/executions` land on the matching new page, and every other path outside `/api`, `/docs`, `/redoc`, and `/openapi.json` returns 404. The old frontend files are deleted.
 - **AC-23**: `pnpm --dir frontend build` fails on any TypeScript error. The pytest, Vitest, and Playwright browser suites pass.
 
 *Golden dataset and scenario data (added 2026-12-05)*
+
+> **Replaced 2026-12-09 by [spec 0023](../0023-golden-dataset-per-project/index.md).** When `origin/main` was merged, spec 0023's per project golden cases (import, promote, hand edits, LLM scoring) replaced the single golden file below. The six `projects.golden_dataset_*` fields and the `PUT`/`DELETE /golden-dataset` routes are gone (migration `b9f4e1c7d352` drops the columns), and the Next.js Test Cases panel uses `/golden-cases`. AC-24 to AC-27 and the golden parts of this spec are kept as history only.
+
 - **AC-24**: Each project has at most one golden dataset file (its reference test cases), a PDF or a CSV of at most 10 MB. A user with `Projects.edit` and access to the project uploads, replaces, or removes it from the Test Cases page. Other users do not see those controls. No project ever reads a file that is not its own, and there is no default file.
 - **AC-25**: An upload that is too big gets 413, a file that is not a real PDF or UTF-8 CSV gets 415, and a file that yields zero test cases gets 422 with the expected layout in the message. In all three cases nothing is saved and the earlier golden file stays in use.
 - **AC-26**: When the project has a golden file, the Test Cases table shows a **Golden match** column: the overall score as a badge (green from 80%, amber from 60%, red below), or **No match**. Hover or keyboard focus shows the matched golden ref ID and title, and the title, steps, and expected result scores. Without a golden file the column is not shown. If the project's golden file is missing or unreadable, the page says so above the table and hides the column. A score is never made up: a row with no match shows **No match**, in both apps.
@@ -120,6 +123,8 @@ frontend-legacy/              the old HTML, CSS, and JS, until cutover
 ### Data model
 
 One database change, for the golden dataset (AC-24). Everything else that moves is files on disk (the next table).
+
+> **Replaced 2026-12-09 by [spec 0023](../0023-golden-dataset-per-project/index.md).** When `origin/main` was merged, spec 0023's per project golden cases (import, promote, hand edits, LLM scoring) replaced the single golden file below. The six `projects.golden_dataset_*` fields and the `PUT`/`DELETE /golden-dataset` routes are gone (migration `b9f4e1c7d352` drops the columns), and the Next.js Test Cases panel uses `/golden-cases`. AC-24 to AC-27 and the golden parts of this spec are kept as history only.
 
 **Golden dataset fields on `Project`** (all nullable, all `null` when the project has no golden file):
 
@@ -237,6 +242,8 @@ Changed in FastAPI:
 
 ### Golden dataset
 
+> **Replaced 2026-12-09 by [spec 0023](../0023-golden-dataset-per-project/index.md).** When `origin/main` was merged, spec 0023's per project golden cases (import, promote, hand edits, LLM scoring) replaced the single golden file below. The six `projects.golden_dataset_*` fields and the `PUT`/`DELETE /golden-dataset` routes are gone (migration `b9f4e1c7d352` drops the columns), and the Next.js Test Cases panel uses `/golden-cases`. AC-24 to AC-27 and the golden parts of this spec are kept as history only.
+
 - **Comparison route path**: the old UI already calls `/testcases/golden-dataset-comparison` and expects a map keyed by test case ID, so the route takes that exact path and shape, and the old column starts working too. Register it next to the script heal routes (around `main.py` line 1881), well before `GET /testcases/{test_case_id}` (around line 3035). A test asserts that a GET of the comparison path returns the comparison map, never a test case lookup error. Unlike `GET /testcases`, it checks login (it is not one of the 33 open read routes).
 - **Which test cases**: the same set `GET /projects/{id}/testcases` returns (`project_service.get_test_cases_for_project`), whatever their status. With `requirement_id`, keep those whose scenario's `requirement_id` matches. Each is passed to the matcher as `{test_case_ref_id, title, steps, expected_result}`, and the map key is `str(test_case.id)`.
 - **Result per test case**: `{match_found, similarity_percentage, title_similarity, steps_similarity, expected_result_similarity, golden_test_case: {ref_id, title}}` when matched, `{match_found: false, similarity_percentage: 0}` when not. Percentages have one decimal.
@@ -318,6 +325,7 @@ Next.js routes (all pass `proxy.ts` first):
 - **Do not take**: the name, logo, menu items, or data of the sample, or features this app does not have (global search, notifications, color picker).
 - **Adjust**: the dim grey text may fall below the contrast AC-21 asks for. Measure it, and lighten it where needed.
 - **Light theme**: no image shows it. Derive it from the same tokens and show it in task 4.
+- **Midnight theme**: from `design/des_4.png`, a deep navy page with blue glass cards and a cyan main color. It is a third choice in the theme menu, a dark theme (every `dark:` style applies), and its tokens pass the same contrast test. Take its colors, a faint page glow, and a card sheen; not its name, data, or watermarks.
 
 ### Value sourcing
 
@@ -440,7 +448,7 @@ Ordered for the project's Tracer Bullet approach (carry one working flow through
 10. [x] Both dashboards with Recharts, and the accessibility and visual regression panels and run sections, satisfies **AC-11**
 11. [x] Token utilization, LangSmith, and all Settings tabs, satisfies **AC-11**
 12. [x] Chat panel in the shell: streaming, threads, action cards, view context, links, satisfies **AC-17**
-13. Parity and access pass: go through the parity list in both apps, then check keyboard, contrast, and 1024 px on every page in both themes, satisfies **AC-11**, **AC-21**
+13. [x] Parity and access pass: go through the parity list in both apps, then check keyboard, contrast, and 1024 px on every page in both themes, satisfies **AC-11**, **AC-21**
 14. Cutover in one commit: delete `frontend-legacy/`, the static mount, its cache middleware, CORS, `backend/e2e`, `backend/playwright.config.ts`, and `backend/package.json`. Add the port 8000 redirect, ignore `auto_run`, replace the pytest that reads `index.html` with a browser test, and update `README.md`, `docs/api.md`, and `docs/architecture.md`, satisfies **AC-1**, **AC-22**, **AC-23**
 
 ## Migration plan

@@ -189,29 +189,21 @@ _Steps for `/projects/<id>/test-data`, the old `#/testdatagent` view. `e2e/test-
 ### Acceptance criteria coverage
 - AC-10 · run button and link hidden without `TestCases.create` · AC-11 · every UI step · AC-16 · run goes on after leaving · AC-21 · 1024 px, keyboard, axe · AC-23 · unit test and build
 
-## Golden dataset (task 6a, added 2026-12-05)
+## Golden dataset (task 6a, replaced 2026-12-09 by spec 0023)
+
+The single golden file of task 6a was replaced by spec 0023's per project golden cases when `origin/main` was merged. Its own checks live in `docs/specs/0023-golden-dataset-per-project/verify.md`. These check the Next.js panel ported to it.
 
 ### UI / manual
-- [ ] Signed in with `Projects.edit`, open Test Cases and upload a CSV with `ref_id,title,steps,expected_result` → the file name, case count, and date show beside the button, and the **Golden match** column appears → AC-24, AC-26
-- [x] Sign in as a user without `Projects.edit` → no Upload, Replace, or Remove buttons → AC-24
-- [ ] Upload an 11 MB file (413), a `.txt` (415), a CSV renamed to `.pdf` (415), and a CSV with only its header (422, the message gives the expected layout) → each time the earlier file stays in use → AC-25
-- [ ] Hover or tab to a score badge → the golden ref ID and title, and the title, steps, and expected result scores. Green from 80, amber from 60, red below. A row with no match shows **No match** → AC-26
-- [ ] Delete `data/projects/<id>/golden_dataset/golden.csv` by hand and reload → a message above the table, and no column (never "No match" on every row) → AC-26
-- [ ] Edit a matched test case's title and reload → its score changes. Replace the file, then remove it → the column follows, then goes → AC-27
-- [ ] Old UI on port 8000, Test Cases → no random 85 to 99%, "No match" in muted text, and no golden column when the project has no file → AC-26
-- [ ] Soft delete a project that has a golden file → `golden_dataset/golden.<format>` is still on disk, its knowledge files are gone → spec 0014 Data model
-
-### Value sourcing
-- [ ] Column shown and file summary: from `golden_dataset` in `GET /projects/{id}`. Set the project's golden fields to null → the column hides
-- [ ] Score per row: from `GET /testcases/golden-dataset-comparison`. A test case missing from the map shows "No match"
-- [ ] Upload controls: from `Projects.edit` in `/auth/me`, checked with two users
-- [ ] Parser: from the file's checked type. A `.CSV` in capitals parses as CSV
-- [ ] Who and when: the audit row `GOLDEN_DATASET_UPLOAD` holds the signed in user and the server's UTC time
-- [ ] Comparison cases: from the file on disk, cached by `golden_dataset_uploaded_at`. Replace the file → the new cases are used at once
+- [ ] Signed in with `GoldenDataset.create`, open Test Cases, download the **Template**, fill three rows, and **Import** it → the preview dialog counts valid and invalid rows, **Merge** stores them, and the summary shows 3 golden cases
+- [ ] **Score test cases** → "Scoring n of m" shows while the run polls, then the **Golden match** column shows each score (green from 80, amber from 60, red below) with the verdict and reason on hover or keyboard focus
+- [ ] Edit a scored test case → its badge says **stale** until it is scored again
+- [ ] Click **Score test cases** in two tabs → the second follows the run already going instead of failing
+- [ ] **Delete all** asks first, then the column hides. A project with no golden cases shows no column, never a column of "N/A"
+- [ ] Sign in as a user without `GoldenDataset.create` or `GoldenDataset.delete` → no Import, Score, or Delete all buttons. Without `GoldenDataset.view` → no panel
 
 ### Commands
-- [x] `pytest -q backend/tests/test_golden_dataset.py` → passes → AC-24 to AC-27
-- [ ] `alembic current` → `c8e4a2f6b913 (head)`, and `projects` has the six `golden_dataset_*` columns → AC-24
+- [ ] `pytest -q backend/tests/test_golden_dataset_route.py backend/tests/test_golden_dataset_service.py backend/tests/test_golden_scoring.py backend/tests/test_golden_repository.py` → pass
+- [ ] `alembic upgrade head` then `alembic heads` → one head, `b9f4e1c7d352`, and `projects` has no `golden_dataset_*` columns
 - [x] `pnpm --dir frontend test` and `pnpm --dir frontend build` → pass → AC-23
 
 ### Acceptance criteria coverage
@@ -474,3 +466,36 @@ _The old panel is `frontend-legacy/js/chat.js`, with its context in `getChatCont
 
 ### Acceptance criteria coverage
 - AC-17 · every UI and value sourcing step · AC-21 · size, Escape, toasts, 1024 px, keyboard, axe · AC-23 · tests and build
+
+## Parity and access pass (task 13, added 2026-12-08)
+
+_A code comparison of every old view with its new page, and a browser sweep of every page at 1024 px in both themes. The manual rows of the parity list above still want a pass in both apps with real data before cutover. `/check verify` runs them._
+
+### What the pass changed
+- The "This page has not moved yet" stand in is gone (`components/shell/old-view.tsx`, `oldViewOf`, `oldAppUrl`). Every view has its own page, so an unknown address now shows "Page not found" inside the shell
+- **Generate test data** on one test case refuses an answer for another test case, or one without 20 different data sets, and checks that 20 were saved, as the old view did (`checkTestCaseData` in `lib/test-data.ts`)
+- The script editor in the workspace no longer traps the keyboard. Tab moves on, `Ctrl+M` switches Tab back to typing tabs, and the editor shows a focus ring (WCAG 2.1.2)
+- Charts show a focus ring when they take the keyboard focus (Recharts makes each chart focusable)
+
+### Differences found and kept on purpose
+- Name and role sit in the user menu, and **Create Requirement** shows only its icon (with its name for screen readers) below 1280 px, so the top bar fits at 1024 px
+- The cycle picker is hidden until the project has a release, instead of shown disabled
+- Buttons follow the *Permission map*, which is stricter than the old UI in places: approving needs `<Module>.edit` and `<Module>.approve`, **Generate test data** on a row needs `Playwright.create`, creating a project needs `Projects.create`, and **Draft Scenarios** needs `Scenarios.create`
+- Edits use dialogs instead of inline fields. The fields are the same
+- The workspace picks one test case from the project (AC-15). The old workspace home with its requirement filter and per case buttons is not rebuilt. **Generate script** and **Run with self healing** live on Test cases
+- Jira keys are sent in capitals on import
+- Requirements sync to Jira as a whole, behind a confirm dialog. A scenario syncs on its own only once approved
+
+### UI / manual
+- [x] Open `/projects/<id>/nothing` and `/nothing` → "Page not found" in the shell, with no link to the old app → AC-11
+- [x] In the workspace, click into the script, press Tab → the focus moves to the next control. Press `Ctrl+M`, then Tab → a tab is typed → AC-21
+- [x] **Generate test data** on a row, with FastAPI answering 19 rows → a toast says it did not get 20 different data sets, and nothing is shown as generated → AC-11
+
+### Commands
+- [x] `pnpm --dir frontend test:e2e access-pass.spec.ts` with the app running → 66 pass: every page of the route map, the two not found pages, and login, at 1024 px in both themes. Each has no sideways page scroll, no axe finding at WCAG 2.2 AA (contrast included), a skip link that moves the focus to the content, a Tab walk where every stop is visible with a focus ring and nothing traps the focus, and no uncaught error → AC-11, AC-21
+- [x] `pnpm --dir frontend test` → 160 pass, including `checkTestCaseData` → AC-11, AC-23
+- [ ] `pnpm --dir frontend test:e2e workspace.spec.ts` with both servers → 2 of 6 fail since spec 0015: `/api/execute` asks FastAPI to approve the script, and these tests use a made up test case that FastAPI does not know. They need a real approved test case seeded first
+- [x] `pnpm --dir frontend build` → passes. Next 16 keeps `next dev` output in `.next/dev`, so the build did not break the running dev server (checked 2026-12-08). It rewrites `next-env.d.ts`, so restore that file afterwards
+
+### Acceptance criteria coverage
+- AC-11 · old view stand in removed, per case test data checks, the parity notes above · AC-21 · the access sweep over every page in both themes · AC-23 · unit tests and typecheck

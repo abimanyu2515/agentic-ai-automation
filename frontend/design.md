@@ -4,7 +4,7 @@ status: approved 2026-12-05 (spec 0014, task 4)
 source: image (docs/specs/nextjs-frontend/design/Des_1.png and Des_2.png)
 character: "A calm, dark control room. Near black page, warm brown black cards, one periwinkle main color, and status colors that stand out because little else is bright."
 tokens: "The values live in app/globals.css and only there. See them all at /design"
-contrast: "tests/tokens.test.ts checks every pair in both themes: text 4.5:1, field borders, focus ring, and chart marks 3:1"
+contrast: "tests/tokens.test.ts checks every pair in all three themes (light, dark, midnight): text 4.5:1, field borders, focus ring, and chart marks 3:1"
 ---
 
 ## Build mandate
@@ -29,7 +29,8 @@ Every page is a complete product surface: a title with one line of context, a cl
 * **Type**: Geist for text, Geist Mono for times, IDs, and code.
 * **Warning**: use it as a fill with `warning-foreground` on it. It is too light for text in the light theme.
 * No color values in components. Add a token when one is missing, and add its pair to the contrast test.
-* Dark is the default theme. `ThemeToggle` switches it and the browser remembers.
+* Dark is the default theme. `ThemeToggle` opens a menu of Light, Dark, and Midnight, and the browser remembers the choice.
+* Midnight is a dark theme, so every `dark:` style applies to it. Use `midnight:` only for what differs, and keep its look in tokens.
 
 ## Differences from the images
 
@@ -38,3 +39,4 @@ Every page is a complete product surface: a title with one line of context, a cl
 * Field borders are stronger than card borders, so you can see where a field starts.
 * Chart slots 3 and 4 are a darker amber and a pink. Teal next to green, and green next to red, are hard to tell apart.
 * The light theme is derived from the same hues. No image shows it.
+* Midnight comes from des_4.png: deep navy page, blue glass cards, cyan main color. Its gradients and glows are reduced to a faint page glow and card sheen, and its chart slots keep the order of the other themes (main color, second hue, amber, pink, green).

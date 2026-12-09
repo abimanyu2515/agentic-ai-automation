@@ -158,7 +158,7 @@ export function RunDetails({ projectId, executionId }: { projectId: string; exec
             <ChevronLeftIcon />
           </Link>
           <div className="flex flex-col gap-1">
-            <h1 className="text-3xl font-semibold tracking-tight">
+            <h1 className="font-heading text-3xl font-extrabold tracking-tight">
               Run <span className="font-mono">{executionId.slice(0, 8)}</span>
             </h1>
             <p className="flex items-center gap-2 text-muted-foreground">

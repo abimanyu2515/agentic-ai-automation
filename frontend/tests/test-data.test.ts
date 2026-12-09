@@ -1,6 +1,6 @@
-import { expect, test } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 import type { TestDataResult } from '../lib/api/test-data';
-import { cellText, summarizeTestData } from '../lib/test-data';
+import { cellText, checkTestCaseData, summarizeTestData } from '../lib/test-data';
 
 const ids = Array.from({ length: 20 }, (_, index) => `tc-${index}`);
 const rows = Array.from({ length: 20 }, (_, index) => ({ email: `user${index}@example.com`, valid: index % 2 === 0 }));
@@ -39,4 +39,30 @@ test('an answer with the wrong number of test cases or rows is refused', () => {
 
 test('cells show as plain text', () => {
   expect([cellText(null), cellText(undefined), cellText(false), cellText({ a: 1 })]).toEqual(['', '', 'false', '{"a":1}']);
+});
+
+describe('the data of one test case (task 13 parity)', () => {
+  const rows = (n: number, same = false) =>
+    Array.from({ length: n }, (_, i) => ({ test_data_id: `TD-${i}`, test_type: 'positive', email: same ? 'a@b.c' : `user${i}@b.c` }));
+  const answer = (ids: string[], data: Record<string, unknown>[]) => ({ test_case_ids: ids, test_data_report: { sample_dataset: { rows: data } } });
+
+  it('accepts 20 different rows for this test case only', () => {
+    expect(() => checkTestCaseData(answer(['tc'], rows(20)), 'tc')).not.toThrow();
+  });
+
+  it('refuses another test case, or more than one', () => {
+    expect(() => checkTestCaseData(answer(['other'], rows(20)), 'tc')).toThrow('this test case only');
+    expect(() => checkTestCaseData(answer(['tc', 'other'], rows(20)), 'tc')).toThrow('this test case only');
+  });
+
+  it('refuses a short answer, and rows whose input repeats even when their labels differ', () => {
+    expect(() => checkTestCaseData(answer(['tc'], rows(19)), 'tc')).toThrow('20 different data sets');
+    expect(() => checkTestCaseData(answer(['tc'], rows(20, true)), 'tc')).toThrow('20 different data sets');
+  });
+
+  it('reads the input whatever the key order', () => {
+    const data = rows(20);
+    data[1] = { email: data[0].email, test_type: 'negative', test_data_id: 'TD-x' };
+    expect(() => checkTestCaseData(answer(['tc'], data), 'tc')).toThrow('20 different data sets');
+  });
 });

@@ -1,3 +1,4 @@
+import type { TestDataResult } from './test-data';
 import type { ProvenanceMap } from '@/lib/ai-provenance';
 import { ApiError, api } from './client';
 
@@ -99,7 +100,7 @@ export const addTestCaseNote = (testCaseId: string, note: string) => api(notesOf
 
 /** 20 data sets for one test case, saved on it. */
 export const generateTestDataForTestCase = (projectId: string, requirementId: string, testCaseId: string, activityId: string) =>
-  api<{ test_case_ids: string[] }>(
+  api<TestDataResult>(
     `${ofRequirement(projectId, requirementId)}/testcases/${encodeURIComponent(testCaseId)}/generate-testdata`,
     { method: 'POST', headers: activity(activityId) },
   );

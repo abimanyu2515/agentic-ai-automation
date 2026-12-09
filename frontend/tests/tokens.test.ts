@@ -39,7 +39,7 @@ const PARTS = [
   ...[1, 2, 3, 4, 5].map((slot) => [`chart-${slot}`, 'card']),
 ];
 
-test.each([':root', '.dark'])('the tokens of %s are readable', (selector) => {
+test.each([':root', '.dark', '.midnight'])('the tokens of %s are readable', (selector) => {
   const value = tokens(selector);
   const tooLow = [...TEXT.map((pair) => [...pair, 4.5]), ...PARTS.map((pair) => [...pair, 3])]
     .map(([front, back, least]) => ({ front, back, least, ratio: contrast(value[front], value[back]) }))

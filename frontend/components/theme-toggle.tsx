@@ -1,23 +1,38 @@
 'use client';
 
-import type { MouseEvent } from 'react';
-import { MoonIcon, SunIcon } from 'lucide-react';
+import { useRef } from 'react';
+import { MoonIcon, SparklesIcon, SunIcon } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { flushSync } from 'react-dom';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 
-/** Switches between light and dark. next-themes remembers the choice. */
+/** The themes, in menu order. Their names are the classes on <html> (layout.tsx, globals.css). */
+export const THEMES = [
+  { value: 'light', label: 'Light', Icon: SunIcon },
+  { value: 'dark', label: 'Dark', Icon: MoonIcon },
+  { value: 'midnight', label: 'Midnight', Icon: SparklesIcon },
+] as const;
+
+/** Picks light, dark, or midnight. next-themes remembers the choice. */
 export function ThemeToggle() {
-  const { resolvedTheme, setTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
+  const trigger = useRef<HTMLButtonElement>(null);
 
-  const toggle = (event: MouseEvent<HTMLButtonElement>) => {
-    const change = () => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
-    if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const choose = (next: string) => {
+    if (next === theme) return;
+    const change = () => setTheme(next);
+    const button = trigger.current;
+    if (!button || !document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       change();
       return;
     }
 
-    const rect = event.currentTarget.getBoundingClientRect();
+    // The new theme grows in a circle from the theme button.
+    const rect = button.getBoundingClientRect();
     const x = rect.left + rect.width / 2;
     const y = rect.top + rect.height / 2;
     const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
@@ -32,11 +47,29 @@ export function ThemeToggle() {
     );
   };
 
-  // Both icons are in the page and CSS picks one, because the server does not know the theme.
+  // All icons are in the page and CSS picks one, because the server does not know the theme.
   return (
-    <Button variant="ghost" size="icon" onClick={toggle} aria-label="Switch between light and dark theme">
-      <SunIcon className="hidden dark:block" />
-      <MoonIcon className="dark:hidden" />
-    </Button>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={<Button ref={trigger} variant="ghost" size="icon" />}
+        aria-label="Choose theme" title="Choose theme"
+      >
+        <SunIcon className="dark:hidden" />
+        <MoonIcon className="hidden dark:block midnight:hidden" />
+        <SparklesIcon className="hidden midnight:block" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-40">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Theme</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={theme} onValueChange={(value: string) => choose(value)}>
+            {THEMES.map(({ value, label, Icon }) => (
+              <DropdownMenuRadioItem key={value} value={value}>
+                <Icon />{label}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

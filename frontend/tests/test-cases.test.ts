@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { oldViewOf, routes } from '../lib/routes';
+import { routes } from '../lib/routes';
 import {
   diffLines, generationState, healBadge, healDecisions, isAwaitingReview, ofApprovedScenarios, runSelectedState, stepsFromText,
   validationProgress, withoutScript, writeMissingScripts,
@@ -88,11 +88,6 @@ test('backend run, batch, and report pages are in the new app (task 8)', () => {
   expect(routes.executionReport('p', 'e1')).toBe('/projects/p/executions/e1/report');
   expect(routes.batchReport('p', 'b1')).toBe('/projects/p/batches/b1/report');
   expect(routes.bugs('p', { report: 'r1' })).toBe('/projects/p/bugs?report=r1');
-  // No old view stands in for them any more.
-  expect(oldViewOf('executions/e1', true)).toBeNull();
-  expect(oldViewOf('batches/b1', true)).toBeNull();
-  expect(oldViewOf('batches/b1/report', true)).toBeNull();
-  expect(oldViewOf('test-cases', true)).toBe('testcases');
   expect(routes.workspace('p', { test_case_ids: ['a', 'b'], test_cycle_id: undefined })).toBe('/projects/p/workspace?test_case_ids=a%2Cb');
 });
 

@@ -9,11 +9,15 @@
 @source not "../test-results";
 @source not "../playwright-report";
 
-@custom-variant dark (&:is(.dark *));
+/* Midnight is a dark theme too, so every `dark:` style applies to it.
+   `midnight:` styles apply to it alone. */
+@custom-variant dark (&:is(.dark *, .midnight *));
+@custom-variant midnight (&:is(.midnight *));
 
 @theme inline {
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-poppins), var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --font-heading: var(--font-bricolage), var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -148,6 +152,50 @@
   --sidebar-ring: #8688fe;
 }
 
+/* Midnight, from docs/specs/nextjs-frontend/design/des_4.png: a deep navy
+   page, blue glass cards, and a cyan main color with violet beside it. */
+.midnight {
+  color-scheme: dark;
+  --background: #050b1f;
+  --foreground: #e8eeff;
+  --card: #0b1734;
+  --card-foreground: #e8eeff;
+  --popover: #0b1734;
+  --popover-foreground: #e8eeff;
+  --primary: #38c8f0;
+  --primary-foreground: #04101f;
+  --secondary: #132449;
+  --secondary-foreground: #e8eeff;
+  --muted: #132449;
+  --muted-foreground: #93a6d2;
+  --accent: #132449;
+  --accent-foreground: #e8eeff;
+  --success: #22c58b;
+  --success-foreground: #04101f;
+  --warning: #f2a618;
+  --warning-foreground: #0a0706;
+  --destructive: #ff6b81;
+  --destructive-foreground: #04101f;
+  --border: #1d3366;
+  --input: #6079b3;
+  --field: #071230;
+  --ring: #38c8f0;
+  --overlay: rgb(2 6 20 / 75%);
+  --chart-1: #38c8f0;
+  --chart-2: #a78bfa;
+  --chart-3: #f0a030;
+  --chart-4: #f472b6;
+  --chart-5: #22c58b;
+  --sidebar: #071029;
+  --sidebar-foreground: #b7c4e6;
+  --sidebar-primary: #38c8f0;
+  --sidebar-primary-foreground: #04101f;
+  --sidebar-accent: #12234a;
+  --sidebar-accent-foreground: #5fd6f5;
+  --sidebar-border: #1d3366;
+  --sidebar-ring: #38c8f0;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -162,4 +210,34 @@
 ::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
+}
+
+/* The dashboard's neon look, dark theme only (dashboard-page.tsx): colored
+   outlines, no glows. Text and fill colors, and their contrast, stay as the
+   tokens set them. Pills and icon circles name their color in --glow. */
+:is(.dark, .midnight) .dash-neon {
+  --neon: var(--primary);
+}
+:is(.dark, .midnight) .dash-neon [data-slot='card'] {
+  border-width: 2px;
+  border-color: color-mix(in oklab, var(--neon) 55%, transparent);
+}
+:is(.dark, .midnight) .dash-neon .neon-hero {
+  box-shadow: 0 0 0 2px rgb(196 181 253 / 70%);
+}
+:is(.dark, .midnight) .dash-neon .neon-pill {
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--glow, var(--neon)) 60%, transparent);
+}
+
+/* Midnight's glass look (des_4.png): a soft cyan and violet glow behind the
+   page, and a faint sheen on cards. Colors and contrast stay with the tokens. */
+.midnight body {
+  background-image:
+    radial-gradient(60rem 40rem at 0% 0%, rgb(56 200 240 / 8%), transparent 60%),
+    radial-gradient(50rem 40rem at 100% 100%, rgb(167 139 250 / 8%), transparent 60%);
+  background-attachment: fixed;
+}
+.midnight [data-slot='card'] {
+  background-image: linear-gradient(180deg, rgb(120 160 255 / 5%), transparent 40%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%);
 }

@@ -15,6 +15,7 @@ import { getProject } from '@/lib/api/projects';
 import { type TestCase, generateScript, generateTestDataForTestCase, listTestCases, runWithHealing } from '@/lib/api/test-cases';
 import { keys } from '@/lib/query';
 import { routes } from '@/lib/routes';
+import { TEST_DATA_ROWS, checkTestCaseData } from '@/lib/test-data';
 import { cn } from '@/lib/utils';
 import { testCaseArea } from './generate-test-cases';
 
@@ -114,15 +115,17 @@ export function GenerateTestData({ projectId, requirementId, testCase }: Props) 
   const generate = useMutation({
     mutationKey,
     mutationFn: async () => {
-      const { test_case_ids: ids } = await withActivity(
+      const answer = await withActivity(
         { projectId, area: testCaseArea(requirementId), task: `Generating test data for ${testCase.title}` },
         (activityId) => generateTestDataForTestCase(projectId, requirementId, testCase.id, activityId),
       );
-      if (ids.length !== 1 || ids[0] !== testCase.id) throw new Error('The server did not return data for this test case only.');
+      checkTestCaseData(answer, testCase.id);
       const fresh = await client.fetchQuery({ queryKey: keys.testCases(projectId), queryFn: () => listTestCases(projectId), staleTime: 0 });
-      return fresh.find(({ id }) => id === testCase.id)?.test_data_sets.length ?? 0;
+      if (fresh.find(({ id }) => id === testCase.id)?.test_data_sets.length !== TEST_DATA_ROWS) {
+        throw new Error('The new data sets were not saved on the test case.');
+      }
     },
-    onSuccess: (count) => toast.success(`${count} data ${count === 1 ? 'set' : 'sets'} generated for ${testCase.title}`),
+    onSuccess: () => toast.success(`${TEST_DATA_ROWS} data sets generated for ${testCase.title}`),
   });
 
   return (

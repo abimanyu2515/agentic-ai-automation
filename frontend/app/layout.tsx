@@ -1,8 +1,14 @@
 import type { Metadata, Viewport } from 'next'
+import { Bricolage_Grotesque, Poppins } from 'next/font/google'
 import { GeistMono } from 'geist/font/mono'
 import { GeistSans } from 'geist/font/sans'
 import { ThemeProvider } from 'next-themes'
 import './globals.css'
+
+// Page headings (`font-heading`). Downloaded at build time and served by the app.
+// Everything else (`font-sans`). Only the weights the app uses: normal, medium, semibold, bold.
+const poppins = Poppins({ subsets: ['latin'], weight: ['400', '500', '600', '700'], variable: '--font-poppins' })
+const bricolage = Bricolage_Grotesque({ subsets: ['latin'], weight: '800', variable: '--font-bricolage' })
 
 export const metadata: Metadata = {
   title: { default: 'Agentic AI Automation', template: '%s · Agentic AI Automation' },
@@ -41,9 +47,9 @@ export default function RootLayout({
 }>) {
   return (
     // The theme script sets the class before React starts, so the two differ.
-    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable} ${bricolage.variable} ${poppins.variable}`} suppressHydrationWarning>
       <body className="antialiased">
-        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} disableTransitionOnChange>
+        <ThemeProvider attribute="class" themes={['light', 'dark', 'midnight']} defaultTheme="dark" enableSystem={false} disableTransitionOnChange>
           {children}
         </ThemeProvider>
       </body>

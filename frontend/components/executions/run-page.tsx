@@ -47,7 +47,7 @@ export function RunHeader({ title, kind, back, children }: { title: ReactNode; k
           <ChevronLeftIcon />
         </Link>
         <div className="flex flex-col gap-1">
-          <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
+          <h1 className="font-heading text-3xl font-extrabold tracking-tight">{title}</h1>
           <div className="flex flex-wrap items-center gap-2 text-muted-foreground">{kind}</div>
         </div>
       </div>

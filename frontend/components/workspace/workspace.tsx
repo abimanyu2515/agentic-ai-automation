@@ -479,13 +479,21 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
             </div>
           )}
 
-          <div className="overflow-hidden rounded-lg border">
+          <div className="overflow-hidden rounded-lg border focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
             <Editor
               height="420px"
               defaultLanguage="typescript"
               value={script}
               onChange={(val) => setScript(val || '')}
               theme={resolvedTheme === 'light' ? 'vs' : 'vs-dark'}
+              // Tab moves on to the next control, so the editor never traps the keyboard (AC-21).
+              // Set through Monaco's own toggle, not the `tabFocusMode` option: the option overrides
+              // the toggle, and `Ctrl+M` could then never switch back to typing tabs.
+              onMount={(editor, monaco) => {
+                if (!editor.getOption(monaco.editor.EditorOption.tabFocusMode)) {
+                  editor.trigger('workspace', 'editor.action.toggleTabFocusMode', null);
+                }
+              }}
               options={{
                 minimap: { enabled: false },
                 fontSize: 13,
@@ -497,6 +505,9 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId,
               }}
             />
           </div>
+          <p className="-mt-2 text-xs text-muted-foreground">
+            Tab moves to the next control. Press <kbd className="font-mono">Ctrl+M</kbd> in the editor to type tabs instead.
+          </p>
 
           <div className="flex flex-col gap-3 border-t pt-4">
             <Label className="cursor-pointer">

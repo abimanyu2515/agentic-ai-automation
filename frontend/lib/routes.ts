@@ -82,17 +82,6 @@ export function fromOldHash(hash: string, lastProjectId: string | null): string 
   return lastProjectId ? inProject(lastProjectId, OLD_PROJECT_VIEWS[view]) : routes.projects();
 }
 
-/**
- * The old view behind a page that has not moved yet, or null for an unknown page.
- * `path` is the address, without the project. Goes away at the cutover.
- */
-export function oldViewOf(path: string, isProjectPage: boolean): string | null {
-  // Every page without a project has moved (task 11).
-  const views = isProjectPage ? Object.entries(OLD_PROJECT_VIEWS) : [];
-  const page = isProjectPage ? path : path.split('/')[0];
-  return views.find(([, address]) => address === page)?.[0] ?? null;
-}
-
 /** Where to go after sign in: a path inside this app, else the start page. */
 export function safeNext(next: string | null | undefined): string {
   const base = 'http://app.invalid';
