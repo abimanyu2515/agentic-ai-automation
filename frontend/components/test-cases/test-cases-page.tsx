@@ -18,6 +18,7 @@ import { requirementItem, useChatItem } from '@/lib/chat-context';
 import { useRequirementChoice } from '@/lib/use-requirement';
 import { cn } from '@/lib/utils';
 import { GenerateTestCases, testCaseArea } from './generate-test-cases';
+import { PromoteSelected } from './golden-cases';
 import { GoldenDatasetPanel, GoldenProblem, useGolden } from './golden-dataset';
 import { RunSelected, ScriptCheck } from './script-tools';
 import { TestCaseList } from './test-case-list';
@@ -93,7 +94,12 @@ export function TestCasesPage({ projectId }: { projectId: string }) {
                 scenarios={scenarios.data}
                 requirements={choices}
                 golden={golden.comparison}
-                actions={(selectedIds) => <RunSelected projectId={projectId} requirementId={requirement.id} selectedIds={selectedIds} />}
+                actions={(selectedIds) => (
+                  <>
+                    <PromoteSelected projectId={projectId} selectedIds={selectedIds} />
+                    <RunSelected projectId={projectId} requirementId={requirement.id} selectedIds={selectedIds} />
+                  </>
+                )}
                 empty={(
                   <Empty className="border">
                     <EmptyHeader>

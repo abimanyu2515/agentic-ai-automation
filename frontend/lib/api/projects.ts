@@ -12,6 +12,8 @@ export interface Project {
   is_safe_test_environment: boolean;
   /** Backend runs analyse a failure and try to heal it (spec 0011). */
   self_healing_enabled: boolean;
+  /** Prefills the Jira query of the golden import (spec 0023, AC-8). */
+  jira_project_key?: string | null;
   /** From the vault. The password is never sent back. */
   target_username?: string | null;
   bug_auto_submit?: boolean;

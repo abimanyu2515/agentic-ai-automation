@@ -57,7 +57,9 @@ export function TestCaseList(props: ListProps) {
   // Deciding needs the approve permission as well as the edit one (spec 0015, AC-6).
   const canDecide = useCanDecide();
   const canRun = useCan('Executions.create');
-  const canSelect = canDecide || (!isQueue && canRun);
+  // Promote to golden works on the selection too (spec 0023, AC-14).
+  const canPromote = useCan('GoldenDataset.create');
+  const canSelect = canDecide || (!isQueue && (canRun || canPromote));
   const section = useRef<HTMLElement>(null);
 
   const { selected, select, reasons, isSaving, decide } = useDecisions({

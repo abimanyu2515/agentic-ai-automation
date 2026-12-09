@@ -17,8 +17,12 @@ export const keys = {
   testCaseNotes: (projectId: string, testCaseId: string) => ['test-case-notes', projectId, testCaseId],
   goldenComparison: (projectId: string) => ['golden-comparison', projectId],
   goldenCases: (projectId: string) => ['golden-cases', projectId],
+  /** Under `goldenCases`, so refreshing the summary refreshes every page too. */
+  goldenCaseList: (projectId: string, offset: number, gapsOnly: boolean) => ['golden-cases', projectId, 'list', offset, gapsOnly],
   goldenRun: (projectId: string, runId: string) => ['golden-run', projectId, runId],
   savedRuns: (projectId: string) => ['saved-runs', projectId],
+  /** Under `savedRuns`, so refreshing the saved runs refreshes this too. */
+  batchRuns: (projectId: string, batchId: string) => ['saved-runs', projectId, 'batch', batchId],
   liveRuns: (projectId: string) => ['live-runs', projectId],
   runDetail: (projectId: string, executionId: string) => ['run-detail', projectId, executionId],
   healingRuns: (projectId: string) => ['healing-runs', projectId],

@@ -209,6 +209,28 @@ The single golden file of task 6a was replaced by spec 0023's per project golden
 ### Acceptance criteria coverage
 - AC-24 · upload and permission steps, migration command · AC-25 · the four refused uploads · AC-26 · badge, popover, No match, unreadable file, old UI · AC-27 · edit, replace, and remove steps
 
+## Golden panel parity and failure analysis (added 2026-12-09)
+
+_The parts of spec 0023 and spec 0024 the old UI had and the Next.js pages lacked. `e2e/analysis-and-golden.spec.ts` locks each step marked with its test; the AC numbers below are those of spec 0023 (golden) and spec 0024 (analysis)._
+
+### UI / manual
+- [ ] On Test Cases, the button is now **Import file**; a PDF or DOCX shows "Reading the document" while the AI reads it → spec 0023 AC-7
+- [ ] **Import from Jira** on a project with a Jira key → the query box holds `project = <key> AND issuetype = Test`; without a key it is empty; an empty query says "Enter a JQL query." → spec 0023 AC-8
+- [ ] In the preview, fix a row with an error (for example add its steps) → its problem clears and the counts update before you confirm; **Merge** stores the fixed row with `source: jira` and the Jira key as `source_ref` → spec 0023 AC-4, AC-8, AC-9
+- [ ] Choose **Replace** → a dialog says "This deletes N golden cases (x added by hand, y promoted) and adds M." and nothing is sent until you confirm → spec 0023 AC-10
+- [ ] **Add case** with no title → "Title is required" in the dialog; a full case is added with `source: manual`; editing one with a ref ID another case uses shows the 409 message in the dialog → spec 0023 AC-13
+- [ ] **Show golden cases** → the list pages 25 at a time; **Only coverage gaps** stays off until something is scored; Edit and Delete show only with `GoldenDataset.edit` and `GoldenDataset.delete` → spec 0023 AC-13, AC-22, AC-23
+- [ ] With no golden cases, **Score test cases** shows disabled with the hint "Add golden cases first" → spec 0023 AC-2
+- [ ] Select test cases, **Promote to golden** → the toast counts promoted, refreshed, and skipped (not approved); a role with only `GoldenDataset.create` can still select rows → spec 0023 AC-14
+- [ ] Open a failed run whose analysis is pending → "Analysis running", then the category and root cause appear within about 5 seconds of it landing, with no reload; a `fallback` run shows **Fallback analysis** beside its category → spec 0024 AC-13
+- [ ] Leave a run pending for 10 minutes → the badge reads "Still running, refresh to check" and polling stops; hide the tab → no requests while hidden → spec 0024 AC-13
+- [ ] Executions list → a pending failed row shows **Analysing** in place of a category, and changes in place when it lands (scroll and open dialogs stay) → spec 0024 AC-14
+- [ ] Batch page → reads `GET /executions?batch_id=<id>` only, and each failed run shows **Analysing** until its analysis lands → spec 0024 AC-15, AC-16
+
+### Commands
+- [x] `pnpm --dir frontend exec playwright test --config playwright.e2e.config.ts e2e/analysis-and-golden.spec.ts` → 7 pass
+- [x] `pnpm --dir frontend test` (`tests/analysis.test.ts`, `tests/golden.test.ts`) and `pnpm --dir frontend build` → pass → AC-23
+
 ## Workspace (task 7, added 2026-12-05)
 
 _Steps for `/projects/<id>/workspace` and `/projects/<id>/workspace/runs/<execution id>`, and the new **Generate test data and run** button on Test data. `e2e/workspace.spec.ts` and `e2e/test-data.spec.ts` lock most of them._

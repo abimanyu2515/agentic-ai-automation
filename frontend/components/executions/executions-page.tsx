@@ -13,7 +13,8 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { deleteFailedRuns, deleteRun, listSavedRuns } from '@/lib/api/executions';
+import { type SavedRun, deleteFailedRuns, deleteRun, listSavedRuns } from '@/lib/api/executions';
+import { analysisInterval, isAnalysisPending, useAnalysisTimeout } from '@/lib/analysis';
 import { type TestCase, listTestCases } from '@/lib/api/test-cases';
 import { listRuns } from '@/lib/api/workspace';
 import { type RunRow, categoryVariant, inCycle, isFailure, isFlaky, mergeRuns, triagePercent } from '@/lib/executions';
@@ -24,7 +25,12 @@ import { formatDuration, formatStarted, runStatusLook } from '@/lib/run-status';
 import { useReleaseChoice } from '@/lib/use-project';
 import { cn } from '@/lib/utils';
 import { HealingRunsSection } from './healing';
-import { BugReportButton, JiraLink, TriageDialog } from './triage';
+import { AnalysisTag, BugReportButton, JiraLink, TriageDialog } from './triage';
+
+/** A failed run of the shown cycle still waits for its analysis. */
+function hasPendingAnalysis(runs: SavedRun[] | undefined, cycleId: string | null): boolean {
+  return (runs ?? []).some((run) => isAnalysisPending(run) && (!cycleId || run.test_cycle_id === cycleId));
+}
 
 const POLL_MS = 5000;
 const ACTIVE = ['queued', 'running', 'paused'];
@@ -36,9 +42,22 @@ export function caseName(testCases: TestCase[] | undefined, testCaseId: string |
   return `${ref}: ${testCase?.title ?? 'Test case'}`;
 }
 
-/** Saved runs from FastAPI and the runs the workspace queue knows, as one list (AC-14). */
-export function useRunRows(projectId: string) {
-  const saved = useQuery({ queryKey: keys.savedRuns(projectId), queryFn: () => listSavedRuns(projectId) });
+/**
+ * Saved runs from FastAPI and the runs the workspace queue knows, as one list (AC-14).
+ * While a run of the shown cycle (`null`: every cycle) waits for its failure analysis,
+ * the saved runs are read again every 5 seconds, for up to 10 minutes (spec 0024, AC-14).
+ */
+export function useRunRows(projectId: string, shownCycleId: string | null) {
+  const [isAnalysing, setIsAnalysing] = useState(false);
+  const isTimedOut = useAnalysisTimeout(isAnalysing);
+  const saved = useQuery({
+    queryKey: keys.savedRuns(projectId),
+    queryFn: () => listSavedRuns(projectId),
+    refetchInterval: (query) =>
+      analysisInterval({ isPending: hasPendingAnalysis(query.state.data, shownCycleId), error: query.state.error, isTimedOut }),
+  });
+  const isPendingNow = hasPendingAnalysis(saved.data, shownCycleId);
+  if (isPendingNow !== isAnalysing) setIsAnalysing(isPendingNow);
   const live = useQuery({
     queryKey: keys.liveRuns(projectId),
     queryFn: () => listRuns(projectId),
@@ -51,15 +70,16 @@ export function useRunRows(projectId: string) {
     // The workspace list is extra: without it the backend runs still show, as backend runs.
     liveError: live.error,
     isPending: saved.isPending,
+    isAnalysisTimedOut: isTimedOut,
     refetch: () => { void saved.refetch(); void live.refetch(); },
   };
 }
 
 export function ExecutionsPage({ projectId }: { projectId: string }) {
-  const runs = useRunRows(projectId);
-  const testCases = useQuery({ queryKey: keys.testCases(projectId), queryFn: () => listTestCases(projectId) });
   const { cycle } = useReleaseChoice(projectId);
   const [isAllCycles, setIsAllCycles] = useState(false);
+  const runs = useRunRows(projectId, isAllCycles ? null : cycle?.id ?? null);
+  const testCases = useQuery({ queryKey: keys.testCases(projectId), queryFn: () => listTestCases(projectId) });
   const [triageId, setTriageId] = useState<string | null>(null);
   const shown = runs.rows ? inCycle(runs.rows, isAllCycles ? null : cycle?.id ?? null) : null;
   // The run whose triage is open is what a chat message is about.
@@ -119,7 +139,10 @@ export function ExecutionsPage({ projectId }: { projectId: string }) {
               </TableHeader>
               <TableBody>
                 {shown.map((row) => (
-                  <RunListRow key={row.id} projectId={projectId} row={row} testCases={testCases.data} onTriage={() => setTriageId(row.id)} />
+                  <RunListRow
+                    key={row.id} projectId={projectId} row={row} testCases={testCases.data} isAnalysisTimedOut={runs.isAnalysisTimedOut}
+                    onTriage={() => setTriageId(row.id)}
+                  />
                 ))}
               </TableBody>
             </Table>
@@ -131,7 +154,9 @@ export function ExecutionsPage({ projectId }: { projectId: string }) {
   );
 }
 
-function RunListRow({ projectId, row, testCases, onTriage }: { projectId: string; row: RunRow; testCases?: TestCase[]; onTriage: () => void }) {
+function RunListRow({ projectId, row, testCases, isAnalysisTimedOut, onTriage }: {
+  projectId: string; row: RunRow; testCases?: TestCase[]; isAnalysisTimedOut: boolean; onTriage: () => void;
+}) {
   const canDelete = useCan('Executions.delete');
   const look = runStatusLook(row.status);
   const { saved } = row;
@@ -152,9 +177,12 @@ function RunListRow({ projectId, row, testCases, onTriage }: { projectId: string
       </TableCell>
       <TableCell><Badge variant={look.badge}>{look.label}</Badge></TableCell>
       <TableCell>
-        {failed && saved.failure_category ? (
+        {failed && isAnalysisPending(saved) ? (
+          <AnalysisTag run={saved} isTimedOut={isAnalysisTimedOut} />
+        ) : failed && saved.failure_category ? (
           <div className="flex flex-wrap gap-1">
             <Badge variant={categoryVariant(saved.failure_category)}>{saved.failure_category}</Badge>
+            <AnalysisTag run={saved} />
             {isFlaky(saved) && (
               <Badge variant="warning" title={`Flaky score ${triagePercent(saved.flaky_score)} from recent run history`}>flaky</Badge>
             )}

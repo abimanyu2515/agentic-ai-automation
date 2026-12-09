@@ -13,6 +13,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { type SavedRun, draftBugReport, getRunDetail } from '@/lib/api/executions';
+import { STILL_RUNNING_TEXT, analysisInterval, isAnalysisPending } from '@/lib/analysis';
 import { categoryVariant, flakyText, isFailure, triagePercent } from '@/lib/executions';
 import { keys } from '@/lib/query';
 import { routes } from '@/lib/routes';
@@ -36,8 +37,36 @@ export function JiraLink({ run }: { run: Pick<SavedRun, 'jira_bug_id' | 'jira_bu
   );
 }
 
+/**
+ * Where the failure analysis stands (spec 0024): "Analysing" in lists and "Analysis running"
+ * on a run while it is pending, "Fallback analysis" when the AI could not run. Else nothing.
+ */
+export function AnalysisTag({ run, isDetails = false, isTimedOut = false }: {
+  run: Pick<SavedRun, 'analysis_status'>; isDetails?: boolean; isTimedOut?: boolean;
+}) {
+  if (isAnalysisPending(run)) {
+    return (
+      <Badge role="status" variant="secondary" title="The AI failure analysis is still running">
+        {isTimedOut ? STILL_RUNNING_TEXT : isDetails ? 'Analysis running' : 'Analysing'}
+      </Badge>
+    );
+  }
+  if (run.analysis_status === 'fallback') {
+    return <Badge variant="outline" title="The AI analysis could not run, so this is the fallback result">Fallback analysis</Badge>;
+  }
+  return null;
+}
+
 /** What the failure analysis found. Text from the run stays plain text. */
-export function TriageFindings({ run, isFull = false }: { run: SavedRun; isFull?: boolean }) {
+export function TriageFindings({ run, isFull = false, isTimedOut = false }: { run: SavedRun; isFull?: boolean; isTimedOut?: boolean }) {
+  if (isAnalysisPending(run)) {
+    return (
+      <div className="flex flex-wrap items-center gap-3">
+        <AnalysisTag run={run} isDetails isTimedOut={isTimedOut} />
+        <p className="text-muted-foreground">The category and root cause appear here when the AI failure analysis finishes.</p>
+      </div>
+    );
+  }
   if (!run.failure_category || run.failure_category === 'None') {
     return <p className="text-muted-foreground">No triage findings{isFailure(run.status) ? ' yet. The analysis may still be running.' : ' for a run that passed.'}</p>;
   }
@@ -45,6 +74,7 @@ export function TriageFindings({ run, isFull = false }: { run: SavedRun; isFull?
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant={categoryVariant(run.failure_category)}>{run.failure_category}</Badge>
+        <AnalysisTag run={run} />
         <AiLabel provenance={run.ai_provenance?.analysis} label="AI suggestion" />
       </div>
       <dl className="grid grid-cols-2 gap-3 text-sm">
@@ -111,6 +141,8 @@ export function TriageDialog({ projectId, executionId, onClose }: { projectId: s
     queryFn: () => getRunDetail(projectId, executionId!),
     enabled: executionId !== null,
     staleTime: 0,
+    refetchInterval: (query) =>
+      analysisInterval({ isPending: isAnalysisPending(query.state.data?.execution), error: query.state.error, isTimedOut: false }),
   });
   const run = detail.data?.execution;
 

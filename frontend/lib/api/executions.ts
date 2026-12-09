@@ -6,6 +6,9 @@ import { api } from './client';
 
 export type SavedStatus = 'passed' | 'failed' | 'skipped' | 'error';
 
+/** `pending` until the background analysis lands. `done`, `fallback`, and `skipped` are final. */
+export type AnalysisStatus = 'pending' | 'done' | 'fallback' | 'skipped';
+
 /** A saved run, `ExecutionResult` in FastAPI. Workspace runs are saved here too, once they report back. */
 export interface SavedRun {
   id: string;
@@ -37,6 +40,9 @@ export interface SavedRun {
   bug_report_id: string | null;
   heal_rerun_of: string | null;
   heal_ids: string[] | null;
+  /** Where the failure analysis of a failed run stands (spec 0024). Null for passed runs and older runs. */
+  analysis_status?: AnalysisStatus | null;
+  analyzed_at?: string | null;
   /** `analysis`, the failure analysis (spec 0017). */
   ai_provenance?: ProvenanceMap;
 }
@@ -112,6 +118,9 @@ const runAt = (projectId: string, executionId: string) => `${inProject(projectId
 const bugAt = (projectId: string, reportId: string) => `${inProject(projectId)}/bug-reports/${encodeURIComponent(reportId)}`;
 
 export const listSavedRuns = (projectId: string) => api<SavedRun[]>(`${inProject(projectId)}/executions`);
+/** Only the runs of one batch (spec 0024, AC-16). */
+export const listBatchRuns = (projectId: string, batchId: string) =>
+  api<SavedRun[]>(`${inProject(projectId)}/executions?batch_id=${encodeURIComponent(batchId)}`);
 export const getRunDetail = (projectId: string, executionId: string) => api<RunDetail>(runAt(projectId, executionId));
 export const deleteRun = (projectId: string, executionId: string) => api<{ detail: string }>(runAt(projectId, executionId), { method: 'DELETE' });
 export const deleteFailedRuns = (projectId: string) =>

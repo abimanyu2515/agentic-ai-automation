@@ -105,7 +105,7 @@ export function runStages(run: SavedRun, hasReport: boolean): { label: string; s
     { label: 'Queued', state: 'done' },
     { label: 'Preparing', state: 'done' },
     { label: 'Running', state: ran ? 'done' : 'active' },
-    { label: 'Analysis', state: run.failure_category ? 'done' : failed ? 'active' : 'waiting' },
+    { label: 'Analysis', state: run.analysis_status === 'pending' ? 'active' : run.failure_category ? 'done' : failed ? 'active' : 'waiting' },
   ];
   if (run.heal_rerun_of || run.heal_ids?.length) stages.push({ label: 'Self healing', state: 'done' });
   stages.push({

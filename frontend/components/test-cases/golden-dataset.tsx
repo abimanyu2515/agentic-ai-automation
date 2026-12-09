@@ -1,8 +1,8 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CircleAlertIcon, DownloadIcon, GaugeIcon, Trash2Icon, UploadIcon } from 'lucide-react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { ChevronDownIcon, CircleAlertIcon, DownloadIcon, GaugeIcon, PlusIcon, Trash2Icon, UploadIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useCan } from '@/components/shell/providers';
 import {
@@ -12,18 +12,18 @@ import {
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ApiError } from '@/lib/api/client';
 import {
-  type GoldenImportPreview, confirmGoldenImport, deleteAllGoldenCases, getGoldenScoringRun, goldenTemplateUrl, listGoldenCases,
-  previewGoldenImport, startGoldenScoring,
+  type GoldenCase, deleteAllGoldenCases, getGoldenScoringRun, goldenTemplateUrl, listGoldenCases, previewGoldenImport, startGoldenScoring,
 } from '@/lib/api/golden';
 import { type GoldenMatch, getGoldenComparison } from '@/lib/api/test-cases';
 import { GOLDEN_ACCEPT, GOLDEN_MAX_BYTES, goldenTone, hasGoldenCases } from '@/lib/golden';
 import { keys } from '@/lib/query';
 import { cn } from '@/lib/utils';
+import { GoldenCaseDialog, GoldenCaseTable, useGoldenRefresh } from './golden-cases';
+import { type GoldenPreview, GoldenJiraDialog, GoldenPreviewDialog } from './golden-import';
 
 export interface GoldenView {
   /** Shown as the Golden match column, keyed by test case ID. Null hides the column. */
@@ -41,22 +41,22 @@ export function useGolden(projectId: string): GoldenView {
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
-/** The golden set of the project: summary, template, import, scoring, and delete all (spec 0023). */
+/** The golden set of the project: summary, template, file and Jira import, hand edits, scoring, and delete all (spec 0023). */
 export function GoldenDatasetPanel({ projectId }: { projectId: string }) {
-  const client = useQueryClient();
   const canView = useCan('GoldenDataset.view');
   const canCreate = useCan('GoldenDataset.create');
   const canDelete = useCan('GoldenDataset.delete');
   const input = useRef<HTMLInputElement>(null);
-  const [preview, setPreview] = useState<GoldenImportPreview | null>(null);
+  const [preview, setPreview] = useState<GoldenPreview | null>(null);
+  const [isJiraOpen, setIsJiraOpen] = useState(false);
+  const [isListOpen, setIsListOpen] = useState(false);
+  // Undefined: closed. Null: a new case.
+  const [editing, setEditing] = useState<GoldenCase | null | undefined>(undefined);
   const [isDeleting, setIsDeleting] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
 
-  const list = useQuery({ queryKey: keys.goldenCases(projectId), queryFn: () => listGoldenCases(projectId, 1), enabled: canView });
-  const refresh = () => Promise.all([
-    client.invalidateQueries({ queryKey: keys.goldenCases(projectId) }),
-    client.invalidateQueries({ queryKey: keys.goldenComparison(projectId) }),
-  ]);
+  const list = useQuery({ queryKey: keys.goldenCases(projectId), queryFn: () => listGoldenCases(projectId, { limit: 1 }), enabled: canView });
+  const refresh = useGoldenRefresh(projectId);
 
   const run = useQuery({
     queryKey: keys.goldenRun(projectId, runId ?? ''),
@@ -76,17 +76,7 @@ export function GoldenDatasetPanel({ projectId }: { projectId: string }) {
 
   const read = useMutation({
     mutationFn: (file: File) => previewGoldenImport(projectId, file),
-    onSuccess: setPreview,
-    onError: (error) => toast.error(error.message),
-  });
-  const store = useMutation({
-    mutationFn: ({ rows, mode }: { rows: GoldenImportPreview; mode: 'merge' | 'replace' }) => confirmGoldenImport(projectId, rows, mode),
-    onSuccess: (result) => {
-      setPreview(null);
-      toast.success(`Golden set saved: ${result.added} added, ${result.updated} updated${result.deleted ? `, ${result.deleted} removed` : ''}`);
-    },
-    onError: (error) => toast.error(error.message),
-    onSettled: refresh,
+    onSuccess: (data) => setPreview({ preview: data, source: 'upload' }),
   });
   const score = useMutation({
     mutationFn: () => startGoldenScoring(projectId),
@@ -123,8 +113,7 @@ export function GoldenDatasetPanel({ projectId }: { projectId: string }) {
   const summary = list.data?.summary;
   const count = summary?.count ?? 0;
   const isScoring = runId !== null || score.isPending;
-  const isBusy = read.isPending || store.isPending || removeAll.isPending;
-  const invalid = preview?.rows.filter(({ errors }) => errors.length > 0) ?? [];
+  const isBusy = read.isPending || removeAll.isPending;
 
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm" role="group" aria-label="Golden dataset">
@@ -156,13 +145,22 @@ export function GoldenDatasetPanel({ projectId }: { projectId: string }) {
             onChange={(event) => choose(event.target.files?.[0])}
           />
           <Button variant="outline" size="sm" disabled={isBusy} onClick={() => input.current?.click()}>
-            <UploadIcon data-icon="inline-start" />Import
+            {read.isPending ? <Spinner data-icon="inline-start" /> : <UploadIcon data-icon="inline-start" />}
+            {read.isPending ? (/\.(pdf|docx)$/i.test(read.variables?.name ?? '') ? 'Reading the document' : 'Reading the file') : 'Import file'}
           </Button>
-          {count > 0 && (
-            <Button variant="outline" size="sm" disabled={isScoring} onClick={() => score.mutate()}>
-              <GaugeIcon data-icon="inline-start" />Score test cases
-            </Button>
-          )}
+          <Button variant="outline" size="sm" disabled={isBusy} onClick={() => setIsJiraOpen(true)}>
+            <UploadIcon data-icon="inline-start" />Import from Jira
+          </Button>
+          <Button variant="outline" size="sm" disabled={isBusy} onClick={() => setEditing(null)}>
+            <PlusIcon data-icon="inline-start" />Add case
+          </Button>
+          {/* AC-2: no golden cases, nothing to score against. */}
+          <Button
+            variant="outline" size="sm" disabled={isScoring || count === 0} title={count === 0 ? 'Add golden cases first' : undefined}
+            onClick={() => score.mutate()}
+          >
+            <GaugeIcon data-icon="inline-start" />Score test cases
+          </Button>
         </>
       )}
       {canDelete && count > 0 && (
@@ -171,41 +169,29 @@ export function GoldenDatasetPanel({ projectId }: { projectId: string }) {
         </Button>
       )}
 
-      <Dialog open={preview !== null} onOpenChange={(open) => { if (!open) setPreview(null); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Import {preview?.source_ref}</DialogTitle>
-            <DialogDescription>
-              {preview && `${plural(preview.counts.valid, 'valid row')}, ${plural(preview.counts.invalid, 'invalid row')}. Invalid rows are skipped.`}
-            </DialogDescription>
-          </DialogHeader>
-          {preview && preview.warnings.length > 0 && (
-            <ul className="list-disc pl-5 text-sm text-muted-foreground">{preview.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
-          )}
-          {invalid.length > 0 && (
-            <ul className="max-h-40 overflow-auto text-sm">
-              {invalid.slice(0, 20).map((row, index) => (
-                <li key={index}><span className="font-mono">{row.ref_id || row.title || `Row ${index + 1}`}</span>: {row.errors.join('; ')}</li>
-              ))}
-            </ul>
-          )}
-          <p className="text-sm text-muted-foreground">
-            Merge updates golden cases with the same ref ID and adds the rest. Replace deletes every golden case first.
-          </p>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPreview(null)}>Cancel</Button>
-            <Button
-              variant="outline" disabled={!preview?.counts.valid || store.isPending}
-              onClick={() => preview && store.mutate({ rows: preview, mode: 'replace' })}
-            >
-              Replace
-            </Button>
-            <Button disabled={!preview?.counts.valid || store.isPending} onClick={() => preview && store.mutate({ rows: preview, mode: 'merge' })}>
-              Merge
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+{count > 0 && (
+        <Button variant="ghost" size="sm" aria-expanded={isListOpen} aria-controls="golden-case-list" onClick={() => setIsListOpen(!isListOpen)}>
+          <ChevronDownIcon data-icon="inline-start" className={cn('transition-transform', isListOpen && 'rotate-180')} />
+          {isListOpen ? 'Hide golden cases' : 'Show golden cases'}
+        </Button>
+      )}
+      {count > 0 && isListOpen && (
+        <div id="golden-case-list" className="basis-full">
+          <GoldenCaseTable projectId={projectId} isScored={(summary?.scored_count ?? 0) > 0} onEdit={setEditing} />
+        </div>
+      )}
+
+      <GoldenJiraDialog
+        projectId={projectId} open={isJiraOpen} onClose={() => setIsJiraOpen(false)}
+        onPreview={(next) => { setIsJiraOpen(false); setPreview(next); }}
+      />
+      {preview && (
+        <GoldenPreviewDialog
+          projectId={projectId} current={preview} list={list.data} onClose={() => setPreview(null)}
+          onSaved={() => { setPreview(null); setIsListOpen(true); void refresh(); }}
+        />
+      )}
+      <GoldenCaseDialog projectId={projectId} item={editing} onClose={() => setEditing(undefined)} />
 
       <AlertDialog open={isDeleting} onOpenChange={setIsDeleting}>
         <AlertDialogContent>

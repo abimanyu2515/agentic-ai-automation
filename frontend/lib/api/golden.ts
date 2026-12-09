@@ -1,3 +1,4 @@
+import type { ProvenanceMap } from '@/lib/ai-provenance';
 import { api } from './client';
 
 // Each project's golden test cases and their scoring (spec 0023, docs/api.md "Golden Dataset").
@@ -13,6 +14,8 @@ export interface GoldenCase {
   expected_result: string;
   source: GoldenSource;
   source_ref: string | null;
+  /** `content` when the LLM extracted the case (spec 0017). */
+  ai_provenance?: ProvenanceMap;
   created_at: string;
   updated_at: string;
 }
@@ -41,7 +44,7 @@ export interface GoldenRow {
   steps: string[];
   expected_result: string;
   errors: string[];
-  ai_provenance: Record<string, unknown>;
+  ai_provenance: ProvenanceMap;
   source_ref: string | null;
 }
 
@@ -70,9 +73,24 @@ export interface GoldenScoringRun {
 const at = (projectId: string) => `/api/v1/projects/${encodeURIComponent(projectId)}`;
 const cases = (projectId: string) => `${at(projectId)}/golden-cases`;
 
-/** The summary and the first page. Needs `GoldenDataset.view`. */
-export const listGoldenCases = (projectId: string, limit = 50) =>
-  api<GoldenCaseList>(`${cases(projectId)}?limit=${limit}`);
+/** A hand written or hand edited golden case. A missing `ref_id` gets the next `GD-` id on add and stays as it is on edit. */
+export interface GoldenCaseInput {
+  ref_id: string | null;
+  title: string;
+  preconditions: string[];
+  steps: string[];
+  expected_result: string;
+}
+
+export interface GoldenPromoteResult {
+  promoted: number;
+  refreshed: number;
+  skipped: { test_case_id: string; reason: string }[];
+}
+
+/** The summary and one page. `gapsOnly` lists only golden cases no fresh score covers. Needs `GoldenDataset.view`. */
+export const listGoldenCases = (projectId: string, { limit = 50, offset = 0, gapsOnly = false } = {}) =>
+  api<GoldenCaseList>(`${cases(projectId)}?limit=${limit}&offset=${offset}${gapsOnly ? '&gaps_only=true' : ''}`);
 
 /** A CSV with the import headers and one example row. A plain link, the login cookie goes with it. */
 export const goldenTemplateUrl = (projectId: string) => `${cases(projectId)}/template.csv`;
@@ -84,12 +102,42 @@ export function previewGoldenImport(projectId: string, file: File) {
   return api<GoldenImportPreview>(`${cases(projectId)}/import/preview`, { method: 'POST', body });
 }
 
-/** Stores previewed rows. Merge updates cases with the same ref id; replace deletes every case first. */
-export const confirmGoldenImport = (projectId: string, preview: GoldenImportPreview, mode: 'merge' | 'replace') =>
+/** The Jira issues a JQL query finds, one golden case each, read by the LLM. Stores nothing. Needs `GoldenDataset.create`. */
+export const previewGoldenJiraImport = (projectId: string, jql: string) =>
+  api<GoldenImportPreview>(`${cases(projectId)}/import/jira/preview`, { method: 'POST', json: { jql } });
+
+export type GoldenImportSource = 'upload' | 'jira';
+
+/**
+ * Stores previewed rows, as the tester left them. Merge updates cases with the same ref id;
+ * replace deletes every case first. The backend checks every row again and skips the invalid ones.
+ */
+export const confirmGoldenImport = (
+  projectId: string, { mode, source, sourceRef, rows }: { mode: 'merge' | 'replace'; source: GoldenImportSource; sourceRef: string; rows: GoldenRow[] },
+) =>
   api<GoldenImportResult>(`${cases(projectId)}/import/confirm`, {
     method: 'POST',
-    json: { mode, source: 'upload', source_ref: preview.source_ref, rows: preview.rows },
+    json: {
+      mode, source, source_ref: sourceRef,
+      rows: rows.map(({ errors: _errors, ...row }) => ({ ...row, ref_id: row.ref_id?.trim() || null })),
+    },
   });
+
+/** Needs `GoldenDataset.create`. */
+export const addGoldenCase = (projectId: string, input: GoldenCaseInput) =>
+  api<GoldenCase>(cases(projectId), { method: 'POST', json: input });
+
+/** Needs `GoldenDataset.edit`. A ref id another golden case uses answers 409. */
+export const updateGoldenCase = (projectId: string, goldenId: string, input: GoldenCaseInput) =>
+  api<GoldenCase>(`${cases(projectId)}/${encodeURIComponent(goldenId)}`, { method: 'PUT', json: input });
+
+/** Needs `GoldenDataset.delete`. */
+export const deleteGoldenCase = (projectId: string, goldenId: string) =>
+  api<void>(`${cases(projectId)}/${encodeURIComponent(goldenId)}`, { method: 'DELETE' });
+
+/** Frozen copies of the approved test cases among `testCaseIds`. Needs `GoldenDataset.create`. */
+export const promoteToGolden = (projectId: string, testCaseIds: string[]) =>
+  api<GoldenPromoteResult>(`${cases(projectId)}/promote`, { method: 'POST', json: { test_case_ids: testCaseIds } });
 
 /** Needs `GoldenDataset.delete`. */
 export const deleteAllGoldenCases = (projectId: string) =>

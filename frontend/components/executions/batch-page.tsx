@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -12,9 +13,10 @@ import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { files, listSavedRuns } from '@/lib/api/executions';
+import { files, listBatchRuns } from '@/lib/api/executions';
+import { analysisInterval, isAnalysisPending, useAnalysisTimeout } from '@/lib/analysis';
 import { listTestCases, runBackendBatch } from '@/lib/api/test-cases';
-import { batchOf } from '@/lib/executions';
+import { batchOf, categoryVariant, isFailure } from '@/lib/executions';
 import { keys } from '@/lib/query';
 import { routes } from '@/lib/routes';
 import { formatDuration, formatStarted, runStatusLook } from '@/lib/run-status';
@@ -22,13 +24,24 @@ import { cn } from '@/lib/utils';
 import { caseName } from './executions-page';
 import { Counts, ProgressCard, StreamStatus, useLiveStream } from './live';
 import { RunHeader } from './run-page';
+import { AnalysisTag } from './triage';
 
 /** A backend batch: its live progress while this server tracks it, and its saved runs. */
 export function BatchPage({ projectId, batchId }: { projectId: string; batchId: string }) {
   const router = useRouter();
   const client = useQueryClient();
   const canRun = useCan('Executions.create');
-  const saved = useQuery({ queryKey: keys.savedRuns(projectId), queryFn: () => listSavedRuns(projectId) });
+  const [isAnalysing, setIsAnalysing] = useState(false);
+  const isTimedOut = useAnalysisTimeout(isAnalysing);
+  // Spec 0024, AC-15: only this batch's runs, read again while a failed one waits for its analysis.
+  const saved = useQuery({
+    queryKey: keys.batchRuns(projectId, batchId),
+    queryFn: () => listBatchRuns(projectId, batchId),
+    refetchInterval: (query) =>
+      analysisInterval({ isPending: (query.state.data ?? []).some(isAnalysisPending), error: query.state.error, isTimedOut }),
+  });
+  const isPendingNow = (saved.data ?? []).some(isAnalysisPending);
+  if (isPendingNow !== isAnalysing) setIsAnalysing(isPendingNow);
   const testCases = useQuery({ queryKey: keys.testCases(projectId), queryFn: () => listTestCases(projectId) });
   const batch = saved.data ? batchOf(saved.data, batchId) : null;
 
@@ -96,6 +109,7 @@ export function BatchPage({ projectId, batchId }: { projectId: string; batchId: 
                 <TableRow>
                   <TableHead>Test case</TableHead>
                   <TableHead>Status</TableHead>
+                  <TableHead>Failure analysis</TableHead>
                   <TableHead>Duration</TableHead>
                   <TableHead>Started</TableHead>
                   <TableHead><span className="sr-only">Actions</span></TableHead>
@@ -109,6 +123,14 @@ export function BatchPage({ projectId, batchId }: { projectId: string; batchId: 
                     <TableRow key={run.id} edge={look.edge ?? undefined}>
                       <TableCell className="font-mono text-sm whitespace-normal">{name}</TableCell>
                       <TableCell><Badge variant={look.badge}>{look.label}</Badge></TableCell>
+                      <TableCell>
+                        {!isFailure(run.status) ? '-' : isAnalysisPending(run) ? <AnalysisTag run={run} isTimedOut={isTimedOut} /> : (
+                          <div className="flex flex-wrap gap-1">
+                            {run.failure_category ? <Badge variant={categoryVariant(run.failure_category)}>{run.failure_category}</Badge> : '-'}
+                            <AnalysisTag run={run} />
+                          </div>
+                        )}
+                      </TableCell>
                       <TableCell className="font-mono text-xs">{formatDuration(run.duration_seconds)}</TableCell>
                       <TableCell className="font-mono text-xs text-muted-foreground">{formatStarted(run.executed_at)}</TableCell>
                       <TableCell className="text-right">

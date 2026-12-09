@@ -17,6 +17,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { ApiError } from '@/lib/api/client';
 import { type HealingRun, type RunDetail, type SavedRun, files, getHealingRun, getRunDetail } from '@/lib/api/executions';
 import { getProject } from '@/lib/api/projects';
+import { analysisInterval, isAnalysisPending, useAnalysisTimeout } from '@/lib/analysis';
 import { runWithHealing } from '@/lib/api/test-cases';
 import { type HealCard, type LiveEvent, HEAL_STAGES, applyHealEvent, liveHealCard, runStages } from '@/lib/executions';
 import { useChatItem } from '@/lib/chat-context';
@@ -64,11 +65,18 @@ export function BackendRunPage({ projectId, executionId }: { projectId: string; 
   });
   const isRunning = healing.data?.status === 'running';
   useChatItem({ type: 'execution', id: executionId, name: healing.data?.test_case_title || executionId.slice(0, 8) });
+  const [isAnalysing, setIsAnalysing] = useState(false);
+  const isTimedOut = useAnalysisTimeout(isAnalysing);
   const detail = useQuery({
     queryKey: keys.runDetail(projectId, executionId),
     queryFn: () => orNull(() => getRunDetail(projectId, executionId)),
     enabled: healing.isSuccess && !isRunning,
+    // Spec 0024, AC-13: the category and root cause land without a reload.
+    refetchInterval: (query) =>
+      analysisInterval({ isPending: isAnalysisPending(query.state.data?.execution), error: query.state.error, isTimedOut }),
   });
+  const isPendingNow = isAnalysisPending(detail.data?.execution);
+  if (isPendingNow !== isAnalysing) setIsAnalysing(isPendingNow);
 
   if (healing.error) return <LoadError what="This run" error={healing.error} onRetry={() => void healing.refetch()} />;
   if (healing.isPending) return <PageLoading />;
@@ -87,7 +95,11 @@ export function BackendRunPage({ projectId, executionId }: { projectId: string; 
       </Alert>
     );
   }
-  return <FinishedRun projectId={projectId} executionId={executionId} detail={detail.data ?? null} healing={healing.data ?? null} />;
+  return (
+    <FinishedRun
+      projectId={projectId} executionId={executionId} detail={detail.data ?? null} healing={healing.data ?? null} isAnalysisTimedOut={isTimedOut}
+    />
+  );
 }
 
 function RerunButton({ projectId, testCaseId }: { projectId: string; testCaseId: string }) {
@@ -199,8 +211,8 @@ function EvidenceItem({ title, href, kind }: { title: string; href: string | nul
   );
 }
 
-function FinishedRun({ projectId, executionId, detail, healing }: {
-  projectId: string; executionId: string; detail: RunDetail | null; healing: HealingRun | null;
+function FinishedRun({ projectId, executionId, detail, healing, isAnalysisTimedOut }: {
+  projectId: string; executionId: string; detail: RunDetail | null; healing: HealingRun | null; isAnalysisTimedOut: boolean;
 }) {
   const run = detail?.execution ?? null;
   const look = runStatusLook(run?.status ?? healing?.test_status ?? undefined);
@@ -246,7 +258,7 @@ function FinishedRun({ projectId, executionId, detail, healing }: {
           <div className="grid gap-6 lg:grid-cols-2">
             <Card>
               <CardHeader><CardTitle><h2>Triage findings</h2></CardTitle></CardHeader>
-              <CardContent><TriageFindings run={run} /></CardContent>
+              <CardContent><TriageFindings run={run} isTimedOut={isAnalysisTimedOut} /></CardContent>
             </Card>
             <Card>
               <CardHeader><CardTitle><h2>Defect</h2></CardTitle></CardHeader>
