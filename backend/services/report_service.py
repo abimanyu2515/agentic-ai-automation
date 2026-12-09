@@ -18,6 +18,10 @@ from backend.services.visual_report_section import (
     visual_html_section,
     visual_template_context,
 )
+from backend.services.failure_analysis_report_section import (
+    failure_analysis_html_section,
+    failure_analysis_template_context,
+)
 from backend.services.accessibility_report_section import (
     accessibility_html_section,
     accessibility_template_context,
@@ -929,6 +933,8 @@ Example transformations:
             </div>
         </div>
 
+        {failure_analysis_html_section(execution_result)}
+
         {accessibility_html_section(a11y_report)}
 
         {visual_html_section(visual_report)}
@@ -1318,6 +1324,7 @@ Example transformations:
             context.visual = visual_template_context(visual_report)
             # Spec 0014, AC-9: components/header.html links to the run's page in the app.
             context.run_page_url = run_page_url(execution_result.id)
+            context.failure_analysis = failure_analysis_template_context(execution_result)
             print(f"[ExecutionAnalyzer] Analysis complete")
         
             # Initialize Professional Report Generator

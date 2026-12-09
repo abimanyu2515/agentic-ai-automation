@@ -353,7 +353,7 @@ Executes Playwright TypeScript tests against the target application. Features:
 **File**: `backend/agents/execution_analysis_agent.py`
 **Prompt**: `backend/prompts/agents/execution_analysis/`
 
-The log analyser. It triages **every** non-passed result in `state.execution_results`. The analysis lives in `backend/services/log_analysis_service.py` (`LogAnalysisService`), which the batch run (`ExecutionService.start_batch_run`) and the webhook path (`ExecutionService.finalize_execution`) also call before saving. So every failed run is triaged, whichever way it ran.
+The log analyser. It triages **every** non-passed result in `state.execution_results`. The analysis lives in `backend/services/log_analysis_service.py` (`LogAnalysisService`). The batch run (`ExecutionService.start_batch_run`) and the webhook path (`ExecutionService.finalize_execution`) save a failed run with `analysis_status = pending` first and hand it to the failure analysis queue (`backend/services/failure_analysis_queue.py`, spec 0024). The queue runs the `analysis` retrieval stage when workflow retrieval is on, the same `LogAnalysisService`, and a bug draft for a Product Bug, then saves only the analysis fields while the run is still `pending` and refreshes its knowledge entry, reports, and one Jira comment. A blocked script is analysed inline (no LLM call, status `skipped`). So every failed run is triaged, whichever way it ran, and `analysis_status` (`pending`, `done`, `fallback`, `skipped`) says where it stands.
 
 **Evidence** (`backend/services/log_evidence_collector.py`, text only, no images). It is read from the run folder under `frontend/artifacts/`:
 - `report.json`: error message, stack, snippet and location, all errors, and the test's stdout and stderr
@@ -401,7 +401,7 @@ How a report is built (`AccessibilityService.process`):
 
 A scan or enrichment error never changes the run's result: the worst case is a saved report with `status: failed`.
 
-**Other entry points**: `ExecutionService._triage` (batch runs) and `finalize_execution` (workspace webhook) call the same service. Standalone scans from the project page run in `AccessibilityScanService` (`backend/services/accessibility_scan_service.py`), outside the graph, with a fixed template spec (`lib/a11y-standalone-scan.ts`).
+**Other entry points**: `ExecutionService.apply_accessibility` (batch runs and the workspace webhook) calls the same service. Standalone scans from the project page run in `AccessibilityScanService` (`backend/services/accessibility_scan_service.py`), outside the graph, with a fixed template spec (`lib/a11y-standalone-scan.ts`).
 
 **State writes**: `state.accessibility_results`.
 
@@ -459,7 +459,7 @@ Report statuses: `draft`, `submit_failed`, `submitted`, `linked_duplicate`, `res
 
 **Auto-submit**: when the project sets `bug_auto_submit` and the triage confidence is at least `bug_auto_submit_min_confidence` (default 0.85), the draft is submitted at once.
 
-**Other entry points**: `ExecutionService._triage` drafts for batch and webhook runs. `POST .../executions/{id}/bug-report` drafts on request for any failed run. The `sync_bug` operation (JiraSyncAgent) drafts, then submits.
+**Other entry points**: the failure analysis queue (spec 0024) drafts for batch and webhook runs after their analysis lands. `POST .../executions/{id}/bug-report` drafts on request for any failed run. The `sync_bug` operation (JiraSyncAgent) drafts, then submits.
 
 **State writes**: `state.bug_report_ids`, `result.bug_report_id`. It writes `result.jira_bug_id` and `result.jira_bug_url` only when auto-submit runs or the report was already filed.
 
@@ -477,7 +477,7 @@ It reads only the latest result for each test case, so a test case that passed o
 
 Runs between ExecutionAgent's analysis and BugReportingAgent, only after a failure. Stage 1 runs when every stored locator of an object repository element failed. Stage 2 runs when the test still fails, stage 1 can do no more, and the log analyser's RCA is `Flaky Test / Automation Issue`. A passed run is never processed.
 
-- **Heal phase.** For each failing key, it first applies the failed run's markers, then reads candidates only from that run's `harvest.json` (pages matching the element's `url_pattern`), redacted like a harvest ingest. It scores them with fixed rules (test id, role, id or name, label or name similarity, placeholder, element type). A score of at least 0.85 with a 0.15 lead is applied; an unclear score from 0.5 asks the `generation` LLM to pick one of the top 5 candidates by index (page text is marked untrusted, and the final confidence is capped at the candidate's score plus 0.2). A confident match is applied: the candidate's locators go first, the old ones stay as backups, the fingerprint moves, and `locators_version` goes up. Anything less certain is saved as a suggestion. An element a tester edited is never applied automatically. When a heal is applied, the failed run's evidence is copied to `heal-<attempt>/` and the test case is rerun once.
+- **Heal phase.** For each failing key, it first applies the failed run's markers, then reads candidates only from that run's `harvest.json` (pages matching the element's `url_pattern`), redacted like a harvest ingest. It scores them with fixed rules (test id, role, id or name, label or name similarity, placeholder, element type). A score of at least 0.85 with a 0.15 lead is applied; an unclear score from 0.5 asks the `generation` LLM to pick one of the top 5 candidates by index (page text is marked untrusted, and the final confidence is capped at the candidate's score plus 0.2). A confident match is applied: the candidate's locators go first, the old ones stay as backups, the fingerprint moves, and `locators_version` goes up. Those backups last only until the next harvest of the page (usually the rerun's); the heal record keeps the old locators and fingerprint, and revert restores from there. Anything less certain is saved as a suggestion. An element a tester edited is never applied automatically. When a heal is applied, the failed run's evidence is copied to `heal-<attempt>/` and the test case is rerun once.
 - **Verify phase.** After the rerun, a heal stays applied when every rerun passed. If the healed key resolved but the test still failed for an automation reason, the heal waits for stage 2. Otherwise the old locators and fingerprint go back and the heal becomes a suggestion.
 - **Script repair phase (stage 2).** PlaywrightAgent edits the failing script in place:
   - **Data driven scripts.** The dataset rows are cut out before the LLM call and the same rows are put back after it (`backend/services/data_driven_script.py`), so the model never sees or changes them. The rerun must pass for every scripted dataset.

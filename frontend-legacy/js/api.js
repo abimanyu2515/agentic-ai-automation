@@ -1,4 +1,4 @@
-import { showToast } from './components.js?v=16';
+import { showToast } from './components.js?v=18';
 
 const API_BASE = '/api/v1';
 const TEST_CASE_GENERATION_TIMEOUT_MS = 20 * 60 * 1000;
@@ -592,6 +592,76 @@ export const API = {
     return request(`/projects/${projectId}/testcases/golden-dataset-comparison`);
   },
 
+  // Golden dataset per project (spec 0023).
+  async listGoldenCases(projectId, { gapsOnly = false, limit = 50, offset = 0 } = {}, options = {}) {
+    const query = new URLSearchParams({ gaps_only: String(gapsOnly), limit: String(limit), offset: String(offset) });
+    return request(`/projects/${projectId}/golden-cases?${query}`, options);
+  },
+
+  async previewGoldenImport(projectId, file) {
+    const body = new FormData();
+    body.append('file', file);
+    return request(`/projects/${projectId}/golden-cases/import/preview`, { method: 'POST', body });
+  },
+
+  async previewGoldenJiraImport(projectId, jql) {
+    return request(`/projects/${projectId}/golden-cases/import/jira/preview`, {
+      method: 'POST',
+      body: JSON.stringify({ jql })
+    });
+  },
+
+  async confirmGoldenImport(projectId, payload) {
+    return request(`/projects/${projectId}/golden-cases/import/confirm`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async addGoldenCase(projectId, payload) {
+    return request(`/projects/${projectId}/golden-cases`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async updateGoldenCase(projectId, goldenId, payload) {
+    return request(`/projects/${projectId}/golden-cases/${goldenId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async deleteGoldenCase(projectId, goldenId) {
+    return request(`/projects/${projectId}/golden-cases/${goldenId}`, { method: 'DELETE' });
+  },
+
+  async deleteAllGoldenCases(projectId) {
+    return request(`/projects/${projectId}/golden-cases?confirm=true`, { method: 'DELETE' });
+  },
+
+  async downloadGoldenTemplate(projectId) {
+    return request(`/projects/${projectId}/golden-cases/template.csv`, { responseType: 'blob' });
+  },
+
+  async promoteToGolden(projectId, testCaseIds) {
+    return request(`/projects/${projectId}/golden-cases/promote`, {
+      method: 'POST',
+      body: JSON.stringify({ test_case_ids: testCaseIds })
+    });
+  },
+
+  async startGoldenScoringRun(projectId, rescoreAll = false) {
+    return request(`/projects/${projectId}/golden-scoring-runs`, {
+      method: 'POST',
+      body: JSON.stringify({ rescore_all: rescoreAll })
+    });
+  },
+
+  async getGoldenScoringRun(projectId, runId) {
+    return request(`/projects/${projectId}/golden-scoring-runs/${runId}`);
+  },
+
   // Steps the agents reported for the request sent with this X-Activity-Id.
   async getAgentActivity(projectId, activityId, after = 0) {
     return request(`/projects/${projectId}/agent-activity/${activityId}?after=${after}`);
@@ -737,6 +807,11 @@ export const API = {
   // Execution Results history
   async getExecutionResults(projectId, options = {}) {
     return request(`/projects/${projectId}/executions`, options);
+  },
+
+  // Spec 0024, AC-16: one batch's runs, for the observer's analysis tags.
+  async getBatchExecutionResults(projectId, batchId) {
+    return request(`/projects/${projectId}/executions?batch_id=${encodeURIComponent(batchId)}`);
   },
 
   // Spec 0011: saved self healing runs, running ones first. The run id is the execution id.

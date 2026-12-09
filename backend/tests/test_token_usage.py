@@ -467,7 +467,10 @@ def sql_store(tmp_path, monkeypatch):
 
     engine = create_engine(f"sqlite:///{tmp_path / 'usage.db'}")
     TokenUsageDB.__table__.create(engine)
-    monkeypatch.setattr(module, "SessionLocal", sessionmaker(bind=engine))
+    # Spec 0022: stores take their session from data_session(); point it at this engine.
+    from backend.database import request_session
+
+    monkeypatch.setattr(request_session, "_session_factory", sessionmaker(bind=engine))
     yield module.PostgresTokenUsageStore()
     engine.dispose()
 

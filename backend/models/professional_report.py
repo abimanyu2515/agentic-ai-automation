@@ -103,6 +103,9 @@ class ProfessionalReportContext(BaseModel):
     # Spec 0014, AC-9: the run's page in the app (report_service.run_page_url);
     # None hides the "Open the run" link.
     run_page_url: Optional[str] = None
+    # Spec 0024, AC-5: the run's failure analysis section
+    # (failure_analysis_report_section.failure_analysis_template_context); None hides it.
+    failure_analysis: Optional[dict] = None
 
     # Metadata
     generated_at: datetime = Field(default_factory=datetime.utcnow)

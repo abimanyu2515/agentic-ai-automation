@@ -113,6 +113,38 @@ Decisions, each against a runner up:
 - **Any RCA confidence**: the gates and the rerun prove a fix, so a low confidence automation issue costs at most some LLM calls and reruns. The category still decides, so a `Product Bug` never changes a script.
 - **The second attempt continues from the first fix**: a script with two faults fails at the second one after the first is fixed. Starting again from the original would need both fixes at once.
 
+## Amendment (2026-12-08): fingerprint conflicts on accept and revert
+
+**Context**: a fingerprint (the identity reconnaissance uses to match an element across scans) is unique per page, and PostgreSQL enforces that with a partial unique index that also counts soft deleted elements. Ranking already skips a candidate another element holds, but a suggestion can wait for review while the page changes. The usual cause is two suggestions for the same candidate on different elements: ranking ignores other elements' pending candidates, so both can exist, and the first accept takes the fingerprint. (A scan rarely causes it, because `ingest_recon` skips pending candidate fingerprints, AC-8.) The automatic apply has the same exposure when two elements in one run pick the same candidate. Without a check, accept on PostgreSQL would fail with an `IntegrityError` (a 500), while the JSON store would save two elements with one fingerprint, and the next scan could match the wrong one. A live case on `login.login` showed hand made elements, which have no fingerprint, must not be caught by the rule.
+
+Decisions, each against a runner up:
+- **Refuse with 409, leave the heal pending (chosen)**: the tester sees a clear message and keeps every choice (reject, or tidy the page and try again). Both stores answer the same. The cost is that the tester has to act on a rare case by hand.
+- **Count soft deleted holders (chosen) rather than free their fingerprint**: freeing it would mean changing a deleted element, which loses the record of what it matched and lets a later restore collide. Matching the index exactly keeps the JSON store from accepting what PostgreSQL rejects. The runner up, clearing the deleted holder's fingerprint during accept, also needed a migration to relax the index.
+- **Merge into the holder**: the right long term answer when the holder is the same element, but it moves heals, health, and script keys between elements. It stays a follow up.
+- **Check after the change, in the same `mutate`**: one place covers accept and revert, and a failed check throws before anything is saved, so no half done heal is left.
+- **Reject skips the check**: reject changes no fingerprint, so checking it could only fail on an old duplicate the JSON store saved before this rule, and would leave the tester stuck. The runner up, checking every action alike, was simpler but blocks the one safe exit.
+- **Automatic apply becomes a suggestion on conflict (chosen)**: the same handling as a version mismatch, decided in the loop that saves plans, so both stores agree. The runner up, catching the PostgreSQL integrity error, does not help the JSON store and loses the other plans of the save.
+- **A refused revert keeps the 409 (chosen)**: the way out is a manual locator edit in the drawer. The runner up, restoring the locators with an empty fingerprint, would make the next scan add the element again as a duplicate.
+- *Found by a cross check on 2026-12-08*: the first draft of this amendment missed the automatic apply path and said reject was never checked.
+
+## Amendment (2026-12-08): heal backups and the report surface
+
+**Context**: `/check verify` ran a real heal on 2026-12-08 (run `5d58d3d2`). The heal worked and the rerun passed, but two promises did not hold. First, AC-7 put the old locators on the element as backups, and the rerun's harvest replaced them a few seconds later, because spec 0004 AC-2 says a harvest replaces the locators of an element recon owns. Each spec was built as written; they disagree. The unit tracer missed it because its fake execution service never ingests a harvest. Second, AC-11's `Passed after heal` label and `Self healing` section exist only in `state.execution_report`, which nothing saves or shows.
+
+Decisions, each against a runner up:
+- **Backups live on the heal record (chosen)**: AC-7 now says the element's backups last until the next harvest, and the heal's `old_locators` is the lasting copy. It needs no code change: revert already reads the heal, and the drawer already shows old and new locators. The backups were the locators that had just failed in the browser, so losing them costs little.
+- **A harvest keeps old locators as backups (runner up)**: changes spec 0004 for every scan and harvest. After each label change, stale locators would pile up to the cap and slow `orx`, which waits on each failing one.
+- **Skip the harvest replace for an element healed in the same run**: narrow, but it adds a special case to `ingest_recon` and still loses the backups at the next scan.
+- **The saved healing card is the report (chosen)**: each self healing run already has a saved record (2026-12-03 amendment) with every AC-11 field. Only the old locator, confidence, and method aren't drawn yet. A small frontend change, no route or migration.
+- **Add the section to the execution HTML report (runner up)**: also reaches PDF exports, but needs `report_service.py` to read heal records per execution, for a report rarely opened for a single run. Worth revisiting if exports of healed runs are asked for.
+- **Rewrite AC-11 to what the card shows today**: no work, but drops the old locator and confidence, which a tester needs to judge a heal.
+
+Notes from the cross check (another model, 2026-12-08), checked against the code:
+- The heal is now the only lasting copy of the old locators, and retention (AC-16) keeps only the latest applied or accepted heal per element plus the last 10 other decided ones. An older applied heal can age out with its `old_locators`. That's acceptable, because revert applies only to the latest heal.
+- Accept (AC-12) also merges old locators onto the element as backups, and the next harvest clears them. That's the same rule, so it's consistent.
+- A harvest runs from the run directory even when no rerun happened (for example when `max_attempts` is reached), so the backups clear in that case too. The rule "nothing reads the element's backups" holds.
+- The 10 display decisions (headline placement and conditions, row layout, null handling, the shared renderer, the cache bust target) went into AC-11 and build step 23 rather than being left to the build.
+
 ## Migration notes
 
 The migration is additive and needs no data change:

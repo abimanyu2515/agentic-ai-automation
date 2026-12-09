@@ -799,11 +799,15 @@ def _accept_into_a_taken_fingerprint(objrepo, project_id, artifacts, store=None)
                     e.fingerprint = suggestion.candidate_fingerprint
 
     store.mutate(project_id, take)
+    version = store.load(project_id).element_by_key(KEY).locators_version
     with pytest.raises(ObjectRepositoryConflict, match="another element on this page already has"):
         _healing(objrepo, artifacts, store=store).accept_heal(project_id, suggestion.id, None)
     element = store.load(project_id).element_by_key(KEY)
     assert element.heals[-1].status == "suggested"
+    assert element.heals[-1].old_fingerprint == before.fingerprint
     assert element.fingerprint == before.fingerprint
+    assert element.locators_version == version
+    assert [loc.value for loc in element.locators] == [loc.value for loc in before.locators]
 
 
 def test_revert_refuses_a_taken_fingerprint_on_the_json_store(objrepo, project, artifacts):
@@ -826,6 +830,162 @@ def test_accept_refuses_a_taken_fingerprint_on_the_sql_store(sql_store, artifact
     _accept_into_a_taken_fingerprint(objrepo, project_id, artifacts, store=store)
 
 
+def _give_fingerprint(store, project_id, element_id, fingerprint):
+    def change(unit):
+        for page in unit.repository.pages:
+            for element in page.elements:
+                if element.id == element_id:
+                    element.fingerprint = fingerprint
+
+    store.mutate(project_id, change)
+
+
+def _accept_into_a_deleted_holder(objrepo, project_id, artifacts, store=None):
+    """The unique index counts soft deleted elements, so a deleted element that
+    holds the candidate fingerprint blocks accept too (AC-12, AC-17)."""
+    from backend.services.object_repository_service import ObjectRepositoryConflict
+
+    store = store or objrepo.store
+    before = _seed(objrepo, project_id)
+    suggestion = _suggest(objrepo, project_id, artifacts, store)
+    objrepo.ingest_recon(project_id, URL, [CANCEL], mark_missing=False)
+    other = next(e for e in store.load(project_id).pages[0].elements if e.id != before.id)
+    _give_fingerprint(store, project_id, other.id, suggestion.candidate_fingerprint)
+    objrepo.delete_element(project_id, other.id)
+
+    with pytest.raises(ObjectRepositoryConflict, match="another element on this page already has"):
+        _healing(objrepo, artifacts, store=store).accept_heal(project_id, suggestion.id, None)
+    assert store.load(project_id).element_by_key(KEY).heals[-1].status == "suggested"
+
+
+def test_a_deleted_element_holding_the_fingerprint_blocks_accept_on_the_json_store(objrepo, project, artifacts):
+    _accept_into_a_deleted_holder(objrepo, project.id, artifacts)
+
+
+def test_a_deleted_element_holding_the_fingerprint_blocks_accept_on_the_sql_store(sql_store, artifacts):
+    store, project_id = sql_store
+    objrepo = ObjectRepositoryService(project_repo=_Projects(project_id), store=store)
+    _accept_into_a_deleted_holder(objrepo, project_id, artifacts, store=store)
+
+
+def _hand_made_elements_round_trip(objrepo, project_id, artifacts, store=None):
+    """Hand made elements have no fingerprint. Two of them on a page never block
+    each other: accept gives one the candidate fingerprint, and revert puts its
+    empty fingerprint back (AC-12, AC-17; the live login.login case)."""
+    store = store or objrepo.store
+    plain = [{k: loc[k] for k in ("strategy", "value", "options")} for loc in ORIGINAL["locators"]]
+    page = objrepo.create_page(project_id, "login", "/login")
+    _, element = objrepo.create_element(project_id, page.id, "login", "button", plain)
+    objrepo.create_element(project_id, page.id, "help", "button", [{"strategy": "css", "value": "#help", "options": {}}])
+    assert element.fingerprint is None and element.manually_edited is True
+
+    suggestion = _apply(objrepo, project_id, artifacts, store)
+    assert suggestion.status == "suggested"  # a tester edited element is never auto applied (AC-7)
+    healing = _healing(objrepo, artifacts, store=store)
+
+    _, accepted, heal = healing.accept_heal(project_id, suggestion.id, None)
+    assert heal.status == "accepted" and accepted.fingerprint == suggestion.candidate_fingerprint
+
+    _, reverted, heal = healing.revert_heal(project_id, suggestion.id, None)
+    assert heal.status == "reverted" and reverted.fingerprint is None
+    assert [e.fingerprint for e in store.load(project_id).pages[0].elements] == [None, None]
+
+
+def test_hand_made_elements_without_a_fingerprint_never_block_on_the_json_store(objrepo, project, artifacts):
+    _hand_made_elements_round_trip(objrepo, project.id, artifacts)
+
+
+def test_hand_made_elements_without_a_fingerprint_never_block_on_the_sql_store(sql_store, artifacts):
+    store, project_id = sql_store
+    objrepo = ObjectRepositoryService(project_repo=_Projects(project_id), store=store)
+    _hand_made_elements_round_trip(objrepo, project_id, artifacts, store=store)
+
+
+def test_reject_still_works_when_the_candidate_fingerprint_is_taken(objrepo, project, artifacts):
+    before = _seed(objrepo, project.id)
+    suggestion = _suggest(objrepo, project.id, artifacts)
+    objrepo.ingest_recon(project.id, URL, [CANCEL], mark_missing=False)
+    other = next(e for e in objrepo.load(project.id).pages[0].elements if e.id != before.id)
+    _give_fingerprint(objrepo.store, project.id, other.id, suggestion.candidate_fingerprint)
+
+    _, element, heal = _healing(objrepo, artifacts).reject_heal(project.id, suggestion.id, None)
+
+    assert heal.status == "rejected"
+    assert element.fingerprint == before.fingerprint
+
+
+def test_reject_works_on_an_element_that_already_shares_its_fingerprint(objrepo, project, artifacts):
+    """An old duplicate the JSON store saved before AC-32 never blocks reject."""
+    before = _seed(objrepo, project.id)
+    suggestion = _suggest(objrepo, project.id, artifacts)
+    objrepo.ingest_recon(project.id, URL, [CANCEL], mark_missing=False)
+    other = next(e for e in objrepo.load(project.id).pages[0].elements if e.id != before.id)
+    _give_fingerprint(objrepo.store, project.id, other.id, before.fingerprint)
+
+    _, element, heal = _healing(objrepo, artifacts).reject_heal(project.id, suggestion.id, None)
+
+    assert heal.status == "rejected" and element.fingerprint == before.fingerprint
+
+
+def _two_plans_for_one_candidate(objrepo, project_id, artifacts, store=None):
+    """Two elements pick the same candidate at apply level in one run: the first
+    is applied, the second becomes a suggestion, and nothing raises (AC-32, AC-7)."""
+    from dataclasses import replace
+
+    store = store or objrepo.store
+    before = _seed(objrepo, project_id)
+    objrepo.ingest_recon(project_id, URL, [CANCEL], mark_missing=False)
+    other = next(e for e in store.load(project_id).pages[0].elements if e.id != before.id)
+    healing = _healing(objrepo, artifacts, store=store)
+    state = _heal_state(project_id, uuid4(), artifacts, RENAMED)
+    first = healing._plan(project_id, store.load(project_id), KEY, state.execution_results)
+    assert first.status == "applied"
+    second = replace(
+        first, key="login.cancel", element_id=other.id, locators_version=other.locators_version,
+        test_case_ids=list(first.test_case_ids),
+    )
+
+    saved = healing._save_plans(project_id, [first, second])
+
+    assert [(p.status, p.applied) for p in saved] == [("applied", True), ("suggested", False)]
+    assert saved[1].reason.endswith("Another element on this page already has this fingerprint, so it is a suggestion.")
+    elements = {e.id: e for e in store.load(project_id).pages[0].elements}
+    assert elements[before.id].fingerprint == first.candidate_fingerprint
+    assert elements[other.id].fingerprint == other.fingerprint
+    assert elements[other.id].locators_version == other.locators_version
+    assert elements[other.id].heals[-1].status == "suggested"
+
+
+def test_two_plans_for_one_candidate_on_the_json_store(objrepo, project, artifacts):
+    _two_plans_for_one_candidate(objrepo, project.id, artifacts)
+
+
+def test_two_plans_for_one_candidate_on_the_sql_store(sql_store, artifacts):
+    store, project_id = sql_store
+    objrepo = ObjectRepositoryService(project_repo=_Projects(project_id), store=store)
+    _two_plans_for_one_candidate(objrepo, project_id, artifacts, store=store)
+
+
+def test_accept_route_answers_409_when_the_fingerprint_is_taken(sign_in, repo, project, objrepo, artifacts):
+    from fastapi.testclient import TestClient
+
+    from backend.main import app
+
+    before = _seed(objrepo, project.id)
+    suggestion = _suggest(objrepo, project.id, artifacts)
+    objrepo.ingest_recon(project.id, URL, [CANCEL], mark_missing=False)
+    other = next(e for e in objrepo.load(project.id).pages[0].elements if e.id != before.id)
+    _give_fingerprint(objrepo.store, project.id, other.id, suggestion.candidate_fingerprint)
+    tester = sign_in("Tester", projects=[project.id]).headers
+    base = f"/api/v1/projects/{project.id}/object-repository"
+
+    response = TestClient(app).post(f"{base}/heals/{suggestion.id}/accept", headers=tester)
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "another element on this page already has this fingerprint, review again"
+    assert objrepo.load(project.id).element_by_key(KEY).heals[-1].status == "suggested"
+
+
 def test_reverting_an_automatic_heal_and_deleted_elements_are_not_found(objrepo, project, artifacts):
     from backend.services.object_repository_service import ObjectRepositoryNotFound
 
@@ -841,6 +1001,39 @@ def test_reverting_an_automatic_heal_and_deleted_elements_are_not_found(objrepo,
     with pytest.raises(ObjectRepositoryNotFound):
         healing.accept_heal(project.id, second.id, None)
     assert healing.list_heals(project.id) == []
+
+
+def test_rerun_harvest_clears_backups_and_revert_restores_from_the_heal(objrepo, project, artifacts):
+    """Amendment 2026-12-08 (AC-7, AC-12): the heal record, not the element, keeps the old locators."""
+    before = _seed(objrepo, project.id)
+    old_values = [loc.value for loc in before.locators]
+    applied = _apply(objrepo, project.id, artifacts)
+    assert applied.status == "applied"
+    healed = objrepo.load(project.id).element_by_key(KEY)
+    assert [loc.options.get("name") for loc in healed.locators if loc.strategy == "role"] == ["Log in", "Login"]
+
+    # The rerun's harvest, ingested the way WorkflowService does it, drops the backups.
+    objrepo.ingest_recon(project.id, URL, [RENAMED], mark_missing=False)
+    element = objrepo.load(project.id).element_by_key(KEY)
+    assert [loc.value for loc in element.locators] == [loc["value"] for loc in RENAMED["locators"]]
+    assert not any(loc.options.get("name") == "Login" for loc in element.locators)
+    heal = element.heals[-1]
+    assert [loc["value"] for loc in heal.old_locators] == old_values
+    assert heal.old_fingerprint == before.fingerprint
+
+    # Revert reads the heal record, so the pre heal list and fingerprint come back exactly.
+    _, element, heal = _healing(objrepo, artifacts).revert_heal(project.id, applied.id, None)
+    assert heal.status == "reverted"
+    assert [loc.value for loc in element.locators] == old_values
+    assert element.fingerprint == before.fingerprint
+
+    # Known gap (spec 0011 follow up): the next harvest adds the healed candidate as a new element,
+    # because a reverted heal no longer holds its fingerprint the way a pending suggestion does.
+    objrepo.ingest_recon(project.id, URL, [RENAMED], mark_missing=False)
+    page = objrepo.load(project.id).pages[0]
+    renamed_fp = ObjectRepositoryService.fingerprint(RENAMED)
+    assert [e.fingerprint for e in page.active_elements()].count(renamed_fp) == 1
+    assert len(page.active_elements()) == 2
 
 
 def test_list_heals_filters_by_status_newest_first(objrepo, project, artifacts):

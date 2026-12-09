@@ -20,10 +20,10 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 7 | Permission checks on data changing routes | Assistant | done |
 | 8 | Agentic RAG | Project knowledge | done |
 | 9 | Jira knowledge sources | Project knowledge | in-progress |
-| 10 | Failure analysis for UI and batch runs | Project knowledge | planned |
+| 10 | Failure analysis for UI and batch runs | Project knowledge | in-progress |
 | 11 | Self healing locators | Locator reliability | in-progress |
 | 12 | Batch run identity | Quality checks | in-progress |
-| 13 | Visual Regression Agent | Quality checks | in-progress |
+| 13 | Visual Regression Agent | Quality checks | done |
 | 14 | Approval Enforcement | Quality checks | done |
 | 15 | LLM Guardrails | Quality checks | done |
 | 16 | AI Transparency | Quality checks | done |
@@ -31,10 +31,11 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 18 | SQLite fallback schema sync | Platform reliability | done |
 | 19 | Read route access checks | Platform reliability | done |
 | 20 | AI accessibility testing agent | Quality checks | in-progress |
-| 21 | Golden dataset per project | Quality checks | planned |
+| 21 | Golden dataset per project | Quality checks | done |
 | 22 | Script containment | Quality checks | done |
-| 23 | Next.js frontend and workspace | Frontend platform | in-progress |
-| 24 | Dashboard activity feed | Frontend platform | in-progress |
+| 23 | One database session per request | Platform reliability | done |
+| 24 | Next.js frontend and workspace | Frontend platform | in-progress |
+| 25 | Dashboard activity feed | Frontend platform | in-progress |
 
 ## Existing product
 
@@ -96,16 +97,18 @@ Store each project's pages, UI elements, and ordered locators so generated scrip
 
 ### 11. Self healing locators · in-progress
 When every stored locator for an element fails during a run, find the same element in the run's harvest. Apply confident matches to the object repository and rerun the test case once. Save unsure matches as suggestions a tester can accept or reject. Revert a heal when the rerun still fails.
-**Done when:** a renamed element heals and its rerun passes with no bug filed and `Passed after heal` in the report. Unsure matches become suggestions that testers can accept, reject, or revert in the Object Repository view. A failed rerun reverts the heal. Healing can be switched off per project. Everything works the same on the JSON store and PostgreSQL.
+**Done when:** a renamed element heals and its rerun passes with no bug filed and `Passed after heal` on the run's Self healing card. Unsure matches become suggestions that testers can accept, reject, or revert in the Object Repository view. A failed rerun reverts the heal. Healing can be switched off per project. Everything works the same on the JSON store and PostgreSQL.
 - [x] Design it (spec): `/architect self healing locators`
 - Spec: [0011](../specs/0011-self-healing-locators/index.md)
-- Code: `backend/services/object_repository_healing.py`, `backend/agents/self_healing_agent.py`, `backend/agents/execution_agent.py`, `backend/agents/execution_analysis_agent.py`, `backend/agents/bug_reporting_agent.py`, `backend/agents/report_agent.py`, `backend/agents/supervisor_agent.py`, `backend/graph/workflow.py`, `backend/services/workflow_service.py`, `backend/services/object_repository_service.py`, `backend/services/run_history.py`, `backend/repository/`, `backend/database/`, `backend/models/`, `backend/main.py`, `frontend/js/object-repository.js`, `frontend/js/api.js`, `frontend/js/app.js`, `frontend/index.html`, `frontend/css/styles.css`, `backend/e2e/object-repository.spec.ts`, `backend/services/script_repair_service.py`, `backend/repository/script_heal_store.py`, `backend/repository/postgres_script_heal_store.py`, `backend/models/script_heal.py`, `frontend/js/components.js`, `backend/e2e/script-healing.spec.ts`
+- Code: `backend/services/object_repository_healing.py`, `backend/agents/self_healing_agent.py`, `backend/agents/execution_agent.py`, `backend/agents/execution_analysis_agent.py`, `backend/agents/bug_reporting_agent.py`, `backend/agents/report_agent.py`, `backend/agents/supervisor_agent.py`, `backend/graph/workflow.py`, `backend/services/workflow_service.py`, `backend/services/object_repository_service.py`, `backend/services/run_history.py`, `backend/repository/`, `backend/database/`, `backend/models/`, `backend/main.py`, `frontend/js/object-repository.js`, `frontend/js/api.js`, `frontend/js/app.js`, `frontend/index.html`, `frontend/css/styles.css`, `backend/e2e/object-repository.spec.ts`, `backend/services/script_repair_service.py`, `backend/repository/script_heal_store.py`, `backend/repository/postgres_script_heal_store.py`, `backend/models/script_heal.py`, `frontend/js/components.js`, `backend/e2e/script-healing.spec.ts`, `frontend/js/healing-runs.js`, `frontend/js/heal-format.js`, `backend/e2e/healing-card.spec.ts`
 - [x] Build it: `/develop self healing locators`
   - [x] One deterministic heal end to end: migration, models and store mappings, config and toggle, marker capture, healing service, agent, graph routing, rerun, latest result rules and report, tracer test, covering AC-1 to AC-5, AC-7, AC-9, AC-11, AC-15
   - [x] LLM fallback, suggestions with the duplicate guard, and the rerun failure revert, covering AC-6, AC-8, AC-10
   - [x] Heal API, permissions, audit, retention, and JSON and PostgreSQL parity, covering AC-12, AC-13, AC-16, AC-17
   - [x] Object Repository view badges, the drawer Healing section, the project Self healing switch, e2e, and docs, covering AC-14
   - [x] Amendment 2026-11-26, script repair from the RCA: script heal store and migration, `ScriptRepairService` with gates, two stage verify, routing, report rows, script heal API, test case view badges and diff, tests, e2e, and docs, covering AC-1, AC-10, AC-11 to AC-21
+  - [x] Amendment 2026-12-08, fingerprint conflicts: reject skips the fingerprint check, the automatic apply becomes a suggestion on conflict, AC-32 tests on both stores, and the 409 in the API and feature docs, covering AC-32, AC-7, AC-12, AC-17
+  - [x] Amendment 2026-12-08, heal backups and the report surface (build step 23): the Self healing card shows `Passed after heal` and each heal's old and new locator, confidence, and method; a test pins that the rerun harvest clears backups and revert restores from the heal; e2e for the saved card; docs, covering AC-7, AC-11, AC-12, AC-14
 - [ ] Verify it: `/check verify self healing locators`
 - [ ] Test it: `/test self healing locators`
 
@@ -182,10 +185,19 @@ Index imported Jira stories and the Jira bugs linked to a project's runs into it
 - [ ] Verify it: `/check verify jira knowledge sources`
 - [ ] Test it: `/test jira knowledge sources`
 
-### 10. Failure analysis for UI and batch runs · planned · from spec 0006
+### 10. Failure analysis for UI and batch runs · in-progress · from spec 0006
 Run the AI failure analysis (with its knowledge retrieval stage) on failed runs from the UI and from batch runs, which today are saved without a failure category or root cause summary, so their knowledge entries and reports explain why a run failed.
 **Done when:** a failed UI or batch run gets a failure category and root cause summary in the background, its knowledge entry is indexed again with that summary, and a slow or failing LLM never blocks or breaks the saved result.
-- [ ] Design it (spec): `/architect failure analysis for UI and batch runs`
+- [x] Design it (spec): `/architect failure analysis for UI and batch runs`
+- Spec: [0024](../specs/0024-failure-analysis-ui-batch/index.md)
+- Code: `backend/services/failure_analysis_queue.py`, `backend/services/execution_service.py`, `backend/services/log_analysis_service.py`, `backend/services/failure_analysis_report_section.py`, `backend/services/jira_sync_service.py`, `backend/repository/`, `backend/database/`, `backend/models/execution_result.py`, `backend/main.py`, `frontend/js/analysis-poll.js`, `frontend/js/components.js`, `frontend/js/app.js`, `frontend/js/api.js`
+- [x] Build it: `/develop failure analysis for UI and batch runs`
+  - [x] Thin thread, UI path: status fields and migration, guarded and targeted saves, the analysis queue and its job (analysis, bug draft, knowledge and report refresh), the webhook enqueue, and the details badge, covering AC-2, AC-4, AC-5, AC-6, AC-8, AC-9, AC-11, AC-13, AC-17
+  - [x] Batch path: save then queue, the Completed message, the `batch_id` list filter, the history tag, and the observer tags, covering AC-1, AC-14, AC-15, AC-16
+  - [x] Knowledge retrieval in the job, the repeat webhook guard, and the startup sweep, covering AC-3, AC-10, AC-12
+  - [x] Jira analysis comment, compliance docs, and spec 0006 corrections, covering AC-7, AC-18
+- [ ] Verify it: `/check verify failure analysis for UI and batch runs`
+- [ ] Test it: `/test failure analysis for UI and batch runs`
 
 ## Quality checks
 
@@ -220,13 +232,13 @@ Give every run its own batch id instead of reusing `test_cycle_id`, so the acces
 - [ ] Verify it: `/check verify batch run identity`
 - [ ] Test it: `/test batch run identity`
 
-### 13. Visual Regression Agent · in-progress · from spec 0021
+### 13. Visual Regression Agent · done · from spec 0021
 Screenshot the pages each test visits, compare them with approved baselines, let a person approve or reject changes, and give each run a visual release gate. A vision LLM triages changes for the reviewer.
 **Done when:** runs on both runners capture visited pages for projects that turn it on, first captures become baselines, changes show a diff and an AI verdict, approve and reject update the baseline and the live gate, standalone checks and baseline revert work, and HTML, PDF, and JUnit reports carry the section.
 - [x] Design it (spec): [0013](../specs/0013-visual-regression-agent/index.md)
 - Code: `backend/agents/visual_regression_agent.py`, `backend/services/visual_*.py`, `backend/repository/*visual_repository.py`, `backend/playwrightt/lib/visual-*.ts`, `backend/main.py`, `frontend/js/visual.js`
 - [x] Build it: slices 1 to 5 (capture, diff, review, gate, triage, standalone checks, reports, PostgreSQL)
-- [ ] Verify it: `/check verify visual regression agent`
+- [x] Verify it: `/check verify visual regression agent`
 - [x] Test it: `/test visual regression agent`
 
 ### 22. Script containment · done
@@ -280,10 +292,19 @@ Write down what the system is, its risk class, where data goes, which outside se
 - [x] Verify it: `/check verify compliance documents`
 - [x] Test it: `/test compliance documents`
 
-### 21. Golden dataset per project · planned · needs a decision
+### 21. Golden dataset per project · done
 Score each project's test cases against that project's own golden test cases, instead of the one hotel app PDF every project uses today. Surfaced by the golden dataset comparison fix on 2026-12-07.
 **Done when:** a project can provide its own golden dataset, the Test Cases match column compares against it, a project without one shows `N/A`, and no project is scored against another project's data.
-- [ ] Design it (spec): `/architect golden dataset per project`
+- Spec: [0023](../specs/0023-golden-dataset-per-project/index.md)
+- Code: `backend/models/golden.py`, `backend/repository/golden_repository.py`, `backend/repository/postgres_golden_repository.py`, `backend/services/golden_dataset_service.py`, `backend/services/golden_scoring_service.py`, `backend/services/golden_scoring_jobs.py`, `backend/services/golden_extraction.py`, `backend/services/jira_service.py`, `backend/prompts/agents/golden_dataset/`, `backend/database/`, `backend/main.py`, `frontend/js/golden-dataset.js`, `frontend/js/components.js`, `frontend/js/api.js`, `frontend/js/app.js`, `frontend/index.html`, `frontend/css/styles.css`
+- [x] Design it (spec): `/architect golden dataset per project`
+- [x] Build it: `/develop golden dataset per project`
+  - [x] CSV/XLSX upload to a judged score: store, permissions, preview and confirm, LLM judge, scoring job, column, hotel PDF removed (AC-1 to AC-5, AC-9 to AC-11, AC-15 to AC-21, AC-23, AC-25)
+  - [x] Hand edits, CSV template, summary, promote to golden (AC-12, AC-13, AC-14, AC-22, AC-25)
+  - [x] JSON, PDF, DOCX, and Jira import with LLM extraction (AC-6, AC-7, AC-8, AC-24)
+  - [x] API and compliance docs (AC-26)
+- [x] Verify it: `/check verify golden dataset per project`
+- [x] Test it: `/test golden dataset per project`
 
 ## Platform reliability
 
@@ -313,9 +334,20 @@ Require a login, the module's view permission and project access on every read r
 - [x] Verify it: `/check verify read route access checks` (spec 0020 accepted 2026-12-08)
 - [x] Test it: `/test read route access checks`
 
+### 23. One Database Session Per Request · done · from spec 0011 verify
+Give each API request one shared database session, so a request never needs two pooled connections at once and the pool can't jam under the browser's startup burst (found 2026-12-08 while verifying spec 0011: the e2e suite hung at startup with every connection held by a request waiting for its second).
+**Done when:** a request uses at most one connection through login, permission checks, the repository and every store, work outside a request uses short sessions, streams hold no connection, overload answers 503, a one connection pool test passes, and the two healing e2e specs pass three runs in a row.
+- [x] Design it (spec): [0022](../specs/0022-database-session-per-request/index.md)
+- Code: `backend/database/request_session.py` (tests in `backend/tests/test_request_session.py`), `backend/dependencies/auth_dependencies.py`, `backend/repository/postgres_project_repository.py`, the 16 `SessionLocal()` sites listed in the spec, `backend/services/llm_context.py`, `backend/main.py`, `backend/tests/`, `docs/api.md`
+- [x] Build it: `/develop one database session per request`
+  - [x] Request session path: the middleware and holder, `get_db`, the project repository, the 503 handler, streams and child work, and the one connection pool test (AC-1, AC-3 to AC-8, AC-10)
+  - [x] Every store on the request session: the 16 `SessionLocal()` sites (plus the healing run and script heal stores and the heal report email lookup), the extended pool test on both providers, the e2e proof, and the 503 in `docs/api.md` (AC-2, AC-4, AC-8, AC-9, AC-10)
+- [x] Verify it: `/check verify one database session per request`
+- [x] Test it: `/test one database session per request`
+
 ## Frontend platform
 
-### 23. Next.js frontend and workspace · in-progress
+### 24. Next.js frontend and workspace · in-progress
 Move the whole user interface from the HTML and JavaScript served on port 8000 to one Next.js app on port 3000, and move the Playwright execution workspace out of `backend/playwrightt` into that same app. FastAPI keeps login, the database, the agents, and the other backend work.
 **Done when:** every old view works as a React page on port 3000 with cookie login, every run path works from `frontend/`, running a script needs a login and a permission, approved visual baselines still apply, and the old UI is deleted with port 8000 redirecting to the new app.
 - [x] Design it (spec): `/architect Next.js frontend and workspace`
@@ -331,7 +363,7 @@ Move the whole user interface from the HTML and JavaScript served on port 8000 t
 - [ ] Verify it: `/check verify Next.js frontend and workspace`
 - [ ] Test it: `/test Next.js frontend and workspace`
 
-### 24. Dashboard activity feed · in-progress
+### 25. Dashboard activity feed · in-progress
 Both dashboards show a "who did what, when" timeline of the project's meaningful events (authoring, approvals, runs, scans, heals, Jira sync, bugs filed), read from `audit_logs` and refreshed every 30 seconds.
 **Done when:** every catalog event writes one entry with a summary and actor, both dashboards show the feed with Load more and links, and a user sees only entries from projects they can open, on the JSON provider and PostgreSQL alike.
 - [x] Design it (spec): `/architect dashboard activity feed`
@@ -350,6 +382,8 @@ Both dashboards show a "who did what, when" timeline of the project's meaningful
 - SQLite fallback handling for renamed, retyped or dropped columns, or a reset command (from spec 0019)
 - Cleanup of old `local_fallback.db.bak-` backups (from spec 0019)
 - Wrap the final `create_all` retry failure in `SchemaSyncError` with a clearer message (from spec 0019)
+- Move the one scoring run per project guard into the database if the backend runs several workers (from spec 0023)
+- Score golden matches automatically after test case generation, once the token cost of a run is measured (from spec 0023)
 
 - Retention limits for executions, run artifacts and screenshots, token usage, and uploaded knowledge files (from spec 0018 gaps)
 - Region and DPA columns in the provider list (from spec 0018)
@@ -377,6 +411,9 @@ Both dashboards show a "who did what, when" timeline of the project's meaningful
 - Aria snapshot and live inspect evidence for self healing (from spec 0011)
 - Self healing on the batch and webhook execution paths (from spec 0011)
 - Merge a healed element with an existing duplicate element (from spec 0011)
+- A manual "Run analysis again" action for fallback analyses (from spec 0024)
+- A backfill that analyses recent runs saved before analysis status existed (from spec 0024)
+- Jira finish sync for workspace (UI) runs, which have never had it (from spec 0024)
 
 - A retention limit for `audit_logs`, which now grows with every run (from spec dashboard-activity-feed)
 - Category filter chips on the activity feed (from spec dashboard-activity-feed)

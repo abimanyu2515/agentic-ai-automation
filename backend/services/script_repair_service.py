@@ -250,14 +250,15 @@ def failure_page(snapshot: str) -> dict | None:
 def default_audit(project_id: UUID, action: str, changes: dict) -> None:
     """One audit entry with no user, for automatic script heal changes (AC-13)."""
     try:
-        from backend.database.db import SessionLocal
+        from backend.database.request_session import data_session
         from backend.services.audit_service import log_audit
 
-        session = SessionLocal()
-        try:
-            log_audit(session, None, project_id, action, "TESTCASE", changes)
-        finally:
-            session.close()
+        with data_session() as session:
+            try:
+                log_audit(session, None, project_id, action, "TESTCASE", changes)
+            except Exception:
+                session.rollback()
+                raise
     except Exception:
         logger.warning("Could not write the script heal audit entry: project_id=%s action=%s", project_id, action)
 

@@ -106,7 +106,7 @@ describe('audit logs', () => {
 
 const project = {
   id: 'p1', name: 'Shop', description: '', line_of_business: 'general', framework: 'playwright', created_at: '', target_url: 'https://shop.test',
-  is_safe_test_environment: false, golden_dataset: null, self_healing_enabled: true, target_username: 'ada',
+  is_safe_test_environment: false, self_healing_enabled: true, target_username: 'ada',
 } as Project;
 
 describe('project settings', () => {

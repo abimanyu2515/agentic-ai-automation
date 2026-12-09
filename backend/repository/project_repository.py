@@ -1,8 +1,10 @@
 import functools
 import json
 import threading
+import time
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -18,7 +20,13 @@ from backend.models.knowledge import (
     KnowledgeEntry,
     KnowledgeRemoteDelete,
 )
-from backend.models.execution_result import ExecutionResult
+from backend.models.execution_result import (
+    ANALYSIS_BUG_FIELDS,
+    ANALYSIS_OWNED_FIELDS,
+    FINAL_ANALYSIS_STATUSES,
+    AnalysisStatus,
+    ExecutionResult,
+)
 from backend.models.release import Release
 from backend.models.test_cycle import TestCycle
 
@@ -264,8 +272,28 @@ class ProjectRepository(ABC):
 
     @abstractmethod
     def save_execution_result(self, project_id: UUID, result: ExecutionResult) -> None:
-        """Save a run. A `batch_id` saved first is kept on later saves (spec 0012)."""
+        """Save a run. A `batch_id` saved first is kept on later saves (spec 0012).
+
+        Spec 0024: when the stored `analysis_status` is final and the incoming
+        one is null or `pending`, the stored analysis owned fields are kept (and
+        the stored bug fields when the incoming ones are null)."""
         pass
+
+    def save_execution_analysis(self, project_id: UUID, execution_id: UUID, fields: dict) -> bool:
+        """Spec 0024, AC-4: update only the given analysis owned fields
+        (`ANALYSIS_OWNED_FIELDS` plus `ai_provenance`, merged by key), and only
+        while the stored `analysis_status` is `pending`. False when the run is
+        gone or no longer pending."""
+        raise NotImplementedError
+
+    def save_execution_bug_fields(self, project_id: UUID, execution_id: UUID, fields: dict) -> bool:
+        """Spec 0024, AC-6: update only the bug fields, with no status condition."""
+        raise NotImplementedError
+
+    def get_pending_analysis_executions(self) -> list[tuple[UUID, UUID, datetime]]:
+        """Spec 0024, AC-12: (project_id, execution_id, executed_at) of every
+        run still `pending`, across all projects, oldest first."""
+        raise NotImplementedError
 
     @abstractmethod
     def get_scenario_notes(self, scenario_id: UUID) -> list[str]:
@@ -439,7 +467,18 @@ class JSONProjectRepository(ProjectRepository):
         try:
             with open(temp_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, default=str)
-            os.replace(temp_path, self.file_path)
+            # On Windows the rename fails while another thread has the store
+            # open for reading (reads are not locked). Background writers
+            # (knowledge indexer, failure analysis queue, spec 0024) make that
+            # likely, so retry briefly before giving up.
+            for attempt in range(10):
+                try:
+                    os.replace(temp_path, self.file_path)
+                    break
+                except PermissionError:
+                    if attempt == 9:
+                        raise
+                    time.sleep(0.02 * (attempt + 1))
         except Exception as e:
             if temp_path.exists():
                 try:
@@ -1182,8 +1221,82 @@ class JSONProjectRepository(ProjectRepository):
         # Spec 0012: a saved batch id never changes.
         if existing.get("batch_id"):
             dump["batch_id"] = existing["batch_id"]
+        # Spec 0024: a stale copy never undoes a final analysis.
+        if existing.get("analysis_status") in FINAL_ANALYSIS_STATUSES and dump.get("analysis_status") in (
+            None, AnalysisStatus.PENDING.value,
+        ):
+            for field in ANALYSIS_OWNED_FIELDS:
+                dump[field] = existing.get(field)
+            for field in ANALYSIS_BUG_FIELDS:
+                if dump.get(field) is None:
+                    dump[field] = existing.get(field)
+            provenance = dict(dump.get("ai_provenance") or {})
+            stored = (existing.get("ai_provenance") or {}).get("analysis")
+            if stored is not None:
+                provenance["analysis"] = stored
+            else:
+                provenance.pop("analysis", None)
+            dump["ai_provenance"] = provenance
         execs_raw[str(result.id)] = dump
         self._write_raw(raw)
+
+    @staticmethod
+    def _json_value(value):
+        if hasattr(value, "model_dump"):
+            return value.model_dump(mode="json")
+        if isinstance(value, Enum):
+            return value.value
+        if isinstance(value, datetime):
+            return value.isoformat()
+        if isinstance(value, UUID):
+            return str(value)
+        return value
+
+    @_locked
+    def save_execution_analysis(self, project_id: UUID, execution_id: UUID, fields: dict) -> bool:
+        raw = self._read_raw()
+        data = raw.get("execution_results", {}).get(str(execution_id))
+        if (
+            not data
+            or data.get("project_id") != str(project_id)
+            or data.get("analysis_status") != AnalysisStatus.PENDING.value
+        ):
+            return False
+        for field, value in fields.items():
+            if field == "ai_provenance":
+                merged = dict(data.get("ai_provenance") or {})
+                for key, item in (value or {}).items():
+                    merged[key] = self._json_value(item)
+                data["ai_provenance"] = merged
+            elif field in ANALYSIS_OWNED_FIELDS:
+                data[field] = self._json_value(value)
+        self._write_raw(raw)
+        return True
+
+    @_locked
+    def save_execution_bug_fields(self, project_id: UUID, execution_id: UUID, fields: dict) -> bool:
+        raw = self._read_raw()
+        data = raw.get("execution_results", {}).get(str(execution_id))
+        if not data or data.get("project_id") != str(project_id):
+            return False
+        for field, value in fields.items():
+            if field in ANALYSIS_BUG_FIELDS:
+                data[field] = self._json_value(value)
+        self._write_raw(raw)
+        return True
+
+    def get_pending_analysis_executions(self) -> list[tuple[UUID, UUID, datetime]]:
+        rows = []
+        for ex_id, data in self._read_raw().get("execution_results", {}).items():
+            if data.get("analysis_status") != AnalysisStatus.PENDING.value or data.get("is_deleted", False):
+                continue
+            try:
+                executed_at = datetime.fromisoformat(str(data.get("executed_at")).replace("Z", "+00:00"))
+                rows.append((UUID(data["project_id"]), UUID(ex_id), executed_at))
+            except (KeyError, TypeError, ValueError):
+                continue
+        rows.sort(key=lambda row: row[2] if row[2].tzinfo else row[2].replace(tzinfo=timezone.utc))
+        return rows
 
     def get_scenario_notes(self, scenario_id: UUID) -> list[str]:
         raw = self._read_raw()

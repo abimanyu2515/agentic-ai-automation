@@ -15,7 +15,7 @@ These are the steps I recommend for `/check verify`. Run them on the JSON store 
 3. In the target app, break every stored locator for that button while keeping it recognisable, then run again. `orx` tries the whole chain, so if any one locator still matches (for example an unchanged test id), the run passes and no heal happens. The scorer lowercases values, but `getByTestId` and `#id` are case sensitive. So change the case of the test id and id, and reword the label slightly. Keep only one similar button on the page.
    - Example: `<button data-testid="login-btn" id="login">Login</button>` becomes `<button data-testid="LOGIN-BTN" id="Login">Log in</button>`. That scores about 0.88 (test id 0.35, role 0.15, id 0.15, label 0.25 × 0.91), which clears `auto_apply_threshold: 0.85` deterministically.
    - If you can't edit the target app, serve a one-button `index.html` with `python -m http.server 5500` and use `http://127.0.0.1:5500` as the project's target URL.
-   - Expect: the live log shows `self_healing_agent` applying a heal and rerunning once. The final result is passed. The report shows `Passed after heal` and a Self healing row. The element shows a `Healed` badge, its first locator is the new one, and the old one is a backup. (AC-1, AC-7, AC-9, AC-11, AC-14)
+   - Expect: the live log shows `self_healing_agent` applying a heal and rerunning once. The final result is passed. The Self healing card shows `Passed after heal` and a row with the old and new main locator, the confidence, and the method. The element shows a `Healed` badge and its first locator is the new one. The old locators show in the drawer's Healing section (from the heal record), not on the element, since the rerun's harvest replaced them (amendment 2026-12-08). (AC-1, AC-7, AC-9, AC-11, AC-14)
    - Expect: the first run's trace and screenshot open from `artifacts/<test_case_id>/heal-1/`, and the test case's flaky score did not go up. (AC-3, AC-11)
 4. Change the button so it is ambiguous (two similar buttons, no test id) and run.
    - Expect: a `Suggestion` badge, no rerun, and no duplicate element on that page. Accept it in the drawer, run again, and the run passes. (AC-5, AC-8, AC-12)
@@ -38,7 +38,7 @@ _One step per row of the spec's Value sourcing table. Each one varies the input 
 - [ ] Put the only harvested candidate on a page whose path does not match the element's `url_pattern`. Expect no heal and the log line `no harvest evidence for <key>`. (AC-2, candidates)
 - [ ] Set `auto_apply_threshold: 0.95` and rerun the renamed element case. Expect a suggestion and no rerun. (AC-5, thresholds and margin)
 - [ ] Edit the element as a tester between the failed run and the heal apply (see `test_a_tester_edit_between_deciding_and_applying_makes_a_suggestion`). Expect a suggestion, because the version is read after the markers are applied and checked inside `mutate`. (AC-7, version to check)
-- [ ] After a heal rerun, check the `executions` rows. The failed attempt has no `heal_rerun_of`, the rerun row's `heal_rerun_of` equals the failed row's id, and its `heal_ids` lists the heal. (AC-9, `heal_rerun_of`)
+- [x] After a heal rerun, check the `executions` rows. The failed attempt has no `heal_rerun_of`, the rerun row's `heal_rerun_of` equals the failed row's id, and its `heal_ids` lists the heal. (AC-9, `heal_rerun_of`)
 
 Note for step 3 of the manual list above: a locator that still matches in the browser stops `orx` from failing, so a heal needs every stored locator to fail. With the AC-4 weights, a candidate that matches the test id, role, and id (ignoring case) with a close label clears the deterministic bar. If the label is very different, the score drops and the heal goes through the LLM path, where confidence is capped at score + 0.2.
 
@@ -46,16 +46,19 @@ Note for step 3 of the manual list above: a locator that still matches in the br
 
 _Routes under `/api/v1/projects/{project_id}/object-repository`. Make a suggestion first (an unclear match, or a failed heal rerun)._
 
-- [ ] As a Stakeholder, `GET /heals` returns 200 with the heal (`key`, `status`, `confidence`). `POST /heals/{id}/accept`, `/reject`, and `/revert` each return 403. A Tester who is not on the project also gets 403. (AC-12, AC-13)
-- [ ] `GET /heals?status=applied` returns only applied heals, newest first. `?status=bogus` returns 422. (AC-12)
+- [x] As a Stakeholder, `GET /heals` returns 200 with the heal (`key`, `status`, `confidence`). `POST /heals/{id}/accept`, `/reject`, and `/revert` each return 403. A Tester who is not on the project also gets 403. (AC-12, AC-13)
+- [x] `GET /heals?status=applied` returns only applied heals, newest first. `?status=bogus` returns 422. (AC-12)
 - [ ] As a Tester, accept the suggestion. Expect 200 with `heal.status = accepted`, `decided_by` set to you, and the element's locators led by the candidate's. Its `latest_heal.id` is the heal, its health is `needs_review`, and `manually_edited` is unchanged. (AC-12)
-- [ ] Accept the same heal again. Expect `409 heal is accepted`. Revert a suggestion. Expect `409 heal is suggested`. (AC-12)
+- [x] Accept the same heal again. Expect `409 heal is accepted`. Revert a suggestion. Expect `409 heal is suggested`. (AC-12)
 - [ ] Make a new suggestion, edit the element in the drawer, then accept. Expect `409 element changed, review again`, and the heal is still `suggested`. (AC-12, version to check)
 - [ ] Revert the accepted heal. The old locators and fingerprint come back, `locators_version` goes up by 1, and the heal is `reverted`. (AC-12)
+- [x] Make two suggestions for the same candidate on two elements of one page. Accept the first, then accept the second. Expect `409 another element on this page already has this fingerprint, review again`, and the second heal is still `suggested`. Reject it. Expect 200. (AC-32)
+- [x] Delete the element that now holds the fingerprint, then accept the second suggestion again. Expect the same 409, because a soft deleted element still holds its fingerprint. (AC-32)
+- [x] Create two elements by hand on one page (no fingerprint). Get a suggestion for one, accept it, then revert it. Both succeed, and after the revert both elements have no fingerprint. (AC-32)
 - [ ] POST a heal id under another project's path. Expect 404. Delete the element, then accept its suggestion. Expect 404, and the heal is no longer in `GET /heals`. (AC-12, security model)
 - [ ] Check the audit log. Each accept, reject, and revert adds one `OBJECT_REPOSITORY` row whose changes say `entity: object_locator_heal`, `heal_accepted`, `heal_rejected`, or `heal_reverted`, with the key and the old and new main locator. Automatic applies have no user. (AC-13)
-- [ ] (*) Repeat the accept, reject, and revert steps on PostgreSQL. Expect the same results. (AC-17)
-- [ ] `python -m pytest -q backend/tests/test_self_healing.py` reports 25 passed, including `test_accept_reject_revert_on_the_sql_store`. (AC-12, AC-16, AC-17)
+- [x] (*) Repeat the accept, reject, and revert steps on PostgreSQL. Expect the same results. (AC-17)
+- [x] `python -m pytest -q backend/tests/test_self_healing.py` reports 25 passed, including `test_accept_reject_revert_on_the_sql_store`. (AC-12, AC-16, AC-17)
 
 ## Object Repository UI and the Self healing switch (added by /develop, 2026-11-25, milestone 4)
 
@@ -71,7 +74,7 @@ _Make one suggestion and one applied heal first (an unclear match, and a confide
 - [ ] An element with no heal shows the Healing section's empty note in its drawer. (AC-14 empty state)
 - [ ] As a Stakeholder, the drawer can't be opened. Expanding a row with a heal shows the Healing section with no buttons. (AC-13, AC-14)
 - [ ] In project settings, the `Self healing` switch is on for a new project. Turn it off, save, and reload: it stays off, and `GET /api/v1/projects/{id}` returns `self_healing_enabled: false`. Run a test case with a broken locator: no heal is made and the run goes straight to bug reporting. Turn it back on. (AC-1, AC-13, AC-14, value: `self_healing_enabled`)
-- [ ] With the backend running, `cd backend && OBJREPO_BASE_URL=http://127.0.0.1:8000 npx playwright test e2e/object-repository.spec.ts --project=chromium` reports 8 passed, including the two `Object Repository self healing (spec 0011)` tests. (AC-14)
+- [x] With the backend running, `cd backend && OBJREPO_BASE_URL=http://127.0.0.1:8000 npx playwright test e2e/object-repository.spec.ts --project=chromium` reports 8 passed, including the two `Object Repository self healing (spec 0011)` tests. (AC-14)
 
 ## Script repair from the RCA (amendment 2026-11-26)
 
@@ -106,9 +109,9 @@ Value sourcing:
 _Steps for what the amendment build actually shipped. Script heals live in their own store (`backend/database/script_heal_store.json`, or the `test_case_script_heals` table), and the routes use the existing `/testcases` path. /architect recorded both in the spec on 2026-11-26._
 
 ### Commands
-- [ ] `python -m pytest -q backend/tests/test_script_repair.py backend/tests/test_self_healing.py` reports 46 passed. → AC-1, AC-10, AC-11, AC-15, AC-17 to AC-21
-- [ ] `python -m alembic current` shows `f4c2d8e6a915 (head)`, and the `test_case_script_heals` table has the partial unique index `uq_test_case_script_heals_one_suggested`. → AC-17, AC-21
-- [ ] With the backend running, `cd backend && OBJREPO_BASE_URL=http://127.0.0.1:8000 npx playwright test e2e/script-healing.spec.ts --project=chromium` reports 1 passed. → AC-14
+- [x] `python -m pytest -q backend/tests/test_script_repair.py backend/tests/test_self_healing.py` reports 46 passed. → AC-1, AC-10, AC-11, AC-15, AC-17 to AC-21
+- [x] `python -m alembic current` shows `f4c2d8e6a915 (head)`, and the `test_case_script_heals` table has the partial unique index `uq_test_case_script_heals_one_suggested`. → AC-17, AC-21
+- [x] With the backend running, `cd backend && OBJREPO_BASE_URL=http://127.0.0.1:8000 npx playwright test e2e/script-healing.spec.ts --project=chromium` reports 1 passed. → AC-14
 
 ### UI / manual
 - [ ] Run a test case whose locators are fine but whose flow changed (a new Confirm dialog). The live log shows `Self Healing: Repairing the script`, then one rerun. On the Test Cases view the row shows `Script repaired` next to the validation badge, and the expanded row's `Script healing` section shows the RCA, the root cause, and the old and new script with added and removed lines marked in text. → AC-14, AC-18, AC-21
@@ -134,8 +137,8 @@ _Steps for what the amendment build actually shipped. Script heals live in their
 _Steps for the three follow-ups built after the store and route update: the heal row is written before the script, a corrupt JSON store raises, and the store file is ignored by git._
 
 ### Commands
-- [ ] `python -m pytest -q backend/tests/test_script_repair.py backend/tests/test_self_healing.py` reports 48 passed. → AC-15, AC-17, AC-21
-- [ ] `git check-ignore -v backend/database/script_heal_store.json` prints the `.gitignore` line. → project rule (local databases stay out of source)
+- [x] `python -m pytest -q backend/tests/test_script_repair.py backend/tests/test_self_healing.py` reports 48 passed. → AC-15, AC-17, AC-21
+- [x] `git check-ignore -v backend/database/script_heal_store.json` prints the `.gitignore` line. → project rule (local databases stay out of source)
 
 ### Manual
 - [ ] Make the test case save fail during a stage 2 apply (for example, stop PostgreSQL right after the repair is generated). The test case keeps its old script, the heal shows as `Script suggestion` with a reason saying the script could not be saved, no rerun starts, and the failure goes on to bug reporting. → AC-21 (apply order), AC-15
@@ -144,8 +147,8 @@ _Steps for the three follow-ups built after the store and route update: the heal
 ## Summary email, weekly digest (amendments, 2026-11-30 and 2026-12-01)
 
 ### Commands
-- [ ] `python -m pytest -q backend/tests/test_healing_report.py` passes. → AC-22, AC-22a, AC-23, AC-24
-- [ ] `python -m pytest -q backend/tests/test_self_healing.py -k summary` passes: a heal and rerun queue exactly one summary and send nothing until the weekly slot. → AC-22, AC-22a
+- [x] `python -m pytest -q backend/tests/test_healing_report.py` passes. → AC-22, AC-22a, AC-23, AC-24
+- [x] `python -m pytest -q backend/tests/test_self_healing.py -k summary` passes: a heal and rerun queue exactly one summary and send nothing until the weekly slot. → AC-22, AC-22a
 
 ### Manual
 - [ ] Start a local mail catcher (for example `python -m aiosmtpd -n -l localhost:1025`). Set `HEAL_REPORT_EMAIL_ENABLED=true`, `SMTP_HOST=localhost`, `SMTP_PORT=1025`, `SMTP_USE_TLS=false`, and `SMTP_FROM=qa@example.test` in `.env`, then restart the backend. → AC-24
@@ -158,7 +161,7 @@ _Steps for the three follow-ups built after the store and route update: the heal
 ## Manual healing only (2026-12-01, reverts the saved workspace and batch runs amendment)
 
 ### Commands
-- [ ] `python -m pytest -q backend/tests/test_self_healing.py backend/tests/test_script_repair.py backend/tests/test_workflow_service_langgraph.py backend/tests/test_execution_service.py` passes. → AC-11
+- [x] `python -m pytest -q backend/tests/test_self_healing.py backend/tests/test_script_repair.py backend/tests/test_workflow_service_langgraph.py backend/tests/test_execution_service.py` passes. → AC-11
 
 ### Manual
 - [ ] An approved test case with a script shows **Run with self healing** next to **Edit Script** on the Test Cases page. Clicking it opens the live run, and a broken locator is healed and rerun once. → AC-1 to AC-11
@@ -169,7 +172,7 @@ _Steps for the three follow-ups built after the store and route update: the heal
 ## Live status indicator (2026-12-02)
 
 ### Commands
-- [ ] `python -m pytest -q backend/tests/test_self_healing.py -k healing_status backend/tests/test_workflow_service_langgraph.py -k run_execution_and_stream` passes.
+- [x] `python -m pytest -q backend/tests/test_self_healing.py -k healing_status backend/tests/test_workflow_service_langgraph.py -k run_execution_and_stream` passes.
 
 ### Manual
 - [ ] Click **Run with self healing** on a test case whose button label changed. The **Self healing** card goes `Waiting` → `Waiting for analysis` → `Running` (pulsing dot, current step) → `Healed`, lists the locator key with its new main locator, and shows **Open Object Repository**.
@@ -178,3 +181,18 @@ _Steps for the three follow-ups built after the store and route update: the heal
 - [ ] Run a passing test case. The card ends at `Not needed`. Turn the project switch off: the card shows `Off` from the start.
 - [ ] Refresh the page mid run. The card rebuilds its state from the replayed stream.
 
+
+## Heal backups and the report surface (amendment 2026-12-08)
+
+### Commands
+- [x] `python -m pytest -q backend/tests/test_self_healing.py` passes, including the new test that ingests the rerun's harvest after a heal: the element holds only the harvested locators, the heal's `old_locators` hold the pre heal list, and a revert restores that list and the old fingerprint. → AC-7, AC-12
+- [x] With the backend running, the e2e for the saved healing card passes and finds `Passed after heal` and one locator row by text. → AC-11, AC-14
+- [x] `cd backend && npx playwright test e2e/healing-card.spec.ts --project=chromium` passes (4 tests: the saved healed card, a reverted run, a healed run whose test failed, and the live card). → AC-11, AC-14
+
+### UI / manual
+- [x] Repeat manual step 3 above (rename the button, **Run with self healing**). The live card ends with `Passed after heal`, and its locator row reads the key, the old main locator, the new main locator, the confidence as a percent, and the method. → AC-11
+- [x] Open the run again from **Self healing runs** on the Execution Workspace. The saved card shows the same headline and row. → AC-11
+- [x] Open the element's drawer. Its locators are the harvested ones (no old backup), and the Healing section lists the old locators. Press Revert: the old locators and fingerprint come back exactly. → AC-7, AC-12
+- [x] A run that heals but whose rerun fails shows no `Passed after heal` headline. → AC-11
+- [x] A saved run with outcome `healed` but test status `failed` shows no headline, only the `Healed` pill. → AC-11
+- [ ] A locator row whose heal has no confidence or method (for example an LLM failure suggestion) shows neither, never `0%`, and a row with no old main locator leaves out `old →`. The drawer still shows its usual `Confidence` value. → AC-11, AC-14

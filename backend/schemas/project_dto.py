@@ -15,16 +15,6 @@ class ProjectCreate(BaseModel):
     target_url: str = Field(min_length=1)
 
 
-class GoldenDatasetSummary(BaseModel):
-    """Spec 0014, AC-24: the project's golden file. uploaded_by is a user ID."""
-    filename: str
-    format: str
-    size: int
-    case_count: int
-    uploaded_at: datetime
-    uploaded_by: UUID | None = None
-
-
 class ProjectResponse(BaseModel):
     id: UUID
     name: str
@@ -47,5 +37,4 @@ class ProjectResponse(BaseModel):
     visual_gate_mode: str = "warn"
     visual_threshold_percent: float = 0.1
     visual_mask_selectors: list[str] = []
-    golden_dataset: GoldenDatasetSummary | None = None
     readiness: dict[str, Any]

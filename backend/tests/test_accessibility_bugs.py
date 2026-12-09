@@ -305,7 +305,10 @@ def test_postgres_bug_store_a11y_lookups(tmp_path, monkeypatch):
         for table in tables:
             if table.name in saved:
                 table.indexes.update(saved[table.name])
-    monkeypatch.setattr(module, "SessionLocal", sessionmaker(bind=engine))
+    # Spec 0022: stores take their session from data_session(); point it at this engine.
+    from backend.database import request_session
+
+    monkeypatch.setattr(request_session, "_session_factory", sessionmaker(bind=engine))
     project_id = uuid4()
     with sessionmaker(bind=engine)() as session:
         session.add(ProjectDB(id=project_id, name="p", description="d"))

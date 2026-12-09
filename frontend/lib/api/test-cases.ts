@@ -66,19 +66,21 @@ const activity = (activityId: string) => ({ 'X-Activity-Id': activityId });
 
 export const listTestCases = (projectId: string) => api<TestCase[]>(at(projectId));
 
-/** How one test case compares with the project's golden file (spec 0014, AC-26). */
-export type GoldenMatch =
-  | {
-    match_found: true;
-    similarity_percentage: number;
-    title_similarity: number;
-    steps_similarity: number;
-    expected_result_similarity: number;
-    golden_test_case: { ref_id: string; title: string };
-  }
-  | { match_found: false; similarity_percentage: number };
+/** A test case's stored golden score (spec 0023, AC-21). The fields are null unless `status` is `scored`. */
+export interface GoldenMatch {
+  /** `na` when the project has no golden cases, `not_scored` when this test case has no score yet. */
+  status: 'na' | 'not_scored' | 'scored';
+  match_found: boolean;
+  similarity_percentage: number | null;
+  verdict: 'match' | 'partial' | 'no_match' | null;
+  reason: string | null;
+  golden_test_case: { id: string; ref_id: string; title: string } | null;
+  /** The test case or the golden set changed since it was scored. */
+  stale: boolean;
+  scored_at: string | null;
+}
 
-/** Keyed by test case ID. `{}` without a golden file, 409 when the file cannot be read. */
+/** Keyed by test case ID. Reads stored scores only, never the LLM. */
 export const getGoldenComparison = (projectId: string) =>
   api<Record<string, GoldenMatch>>(`${at(projectId)}/golden-dataset-comparison`);
 

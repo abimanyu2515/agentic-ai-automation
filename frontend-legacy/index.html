@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Agentic AI Automation</title>
-  <link rel="stylesheet" href="/css/styles.css?v=16">
+  <link rel="stylesheet" href="/css/styles.css?v=17">
   <link rel="stylesheet" href="/css/token-utilization.css">
   <!-- Chart.js (dashboard and Token Utilization) and the chat assistant's Markdown
        rendering (spec 0005): pinned versions, the Markdown sanitized before use.
@@ -502,10 +502,39 @@
           <div id="testcases-actions-toolbar" class="gap-12" style="display: none;">
             <button data-requires="TestCases.approve" class="btn btn-secondary" id="btn-bulk-tc-approve">Bulk Approve</button>
             <button data-requires="TestCases.approve" class="btn btn-secondary" id="btn-bulk-tc-reject">Bulk Reject</button>
+            <button data-requires="GoldenDataset.create" class="btn btn-secondary" id="btn-golden-promote" type="button" title="Stores a frozen copy of each ticked, approved test case as a golden case">Promote to golden</button>
             <span id="tc-generation-warning" style="color: var(--color-warning); font-size: 0.8rem; align-self: center; display: none;"></span>
             <button data-requires="TestCases.create" class="btn btn-primary" id="btn-generate-testcases">Generate & Evaluate Test Cases</button>
+            <span data-requires="GoldenDataset.create" class="golden-score-controls">
+              <button class="btn btn-secondary" id="btn-golden-score" type="button" aria-describedby="golden-score-hint golden-score-progress">Score against golden</button>
+              <label class="golden-inline-check"><input type="checkbox" id="golden-rescore-all" /> Rescore all</label>
+              <span id="golden-score-hint" class="text-muted golden-small"></span>
+              <span id="golden-score-progress" class="golden-small" role="status" aria-live="polite"></span>
+            </span>
           </div>
         </div>
+
+        <details id="golden-panel" class="golden-panel" style="display: none;">
+          <summary>Golden dataset</summary>
+          <div class="golden-panel-body">
+            <div id="golden-summary" class="golden-summary" aria-live="polite"></div>
+            <div class="golden-actions">
+              <button data-requires="GoldenDataset.create" class="btn btn-secondary" id="btn-golden-import" type="button">Import file</button>
+              <input type="file" id="golden-import-file" accept=".csv,.xlsx,.json,.pdf,.docx" hidden />
+              <button data-requires="GoldenDataset.create" class="btn btn-secondary" id="btn-golden-jira" type="button">Import from Jira</button>
+              <button data-requires="GoldenDataset.create" class="btn btn-secondary" id="btn-golden-add" type="button">Add case</button>
+              <button class="btn btn-secondary" id="btn-golden-template" type="button">Download CSV template</button>
+              <button data-requires="GoldenDataset.delete" class="btn btn-secondary" id="btn-golden-delete-all" type="button">Delete all</button>
+              <label class="golden-inline-check"><input type="checkbox" id="golden-gaps-only" disabled /> Only coverage gaps</label>
+            </div>
+            <div id="golden-list"></div>
+            <div id="golden-pager" class="golden-pager" style="display: none;">
+              <button class="btn btn-secondary" id="golden-prev" type="button">Previous</button>
+              <span id="golden-page-text"></span>
+              <button class="btn btn-secondary" id="golden-next" type="button">Next</button>
+            </div>
+          </div>
+        </details>
 
         <div id="testdata-agent-testcases-status" style="display: none; margin-bottom: 16px;"></div>
         <div id="testdata-run-status" style="display: none; margin-bottom: 16px;"></div>
@@ -1226,6 +1255,94 @@
   </main>
 
   <!-- MODAL: Create Project -->
+  <div class="modal-overlay" id="golden-import-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="golden-import-title">
+    <div class="modal-container golden-import-container">
+      <div class="modal-header">
+        <h3 id="golden-import-title">Import golden cases</h3>
+        <button class="modal-close" id="golden-import-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="golden-import-body">
+        <p>From <strong id="golden-import-source"></strong>. Fix any row in place; rows that still have errors are skipped.</p>
+        <p id="golden-import-counts" role="status" aria-live="polite"></p>
+        <p id="golden-import-ai-note" class="text-muted golden-small" style="display: none;">These rows were read from the source by AI. Check each one before you confirm.</p>
+        <ul id="golden-import-warnings" class="golden-import-warnings" role="alert" style="display: none;"></ul>
+        <div class="golden-preview-scroll">
+          <table class="data-table">
+            <caption class="sr-only">Rows read from the file</caption>
+            <thead><tr><th scope="col">Ref id</th><th scope="col">Title</th><th scope="col">Preconditions</th><th scope="col">Steps</th><th scope="col">Expected result</th><th scope="col">Errors</th></tr></thead>
+            <tbody id="golden-preview-rows"></tbody>
+          </table>
+        </div>
+        <fieldset class="golden-mode">
+          <legend>How to add these rows</legend>
+          <label><input type="radio" name="golden-import-mode" value="merge" checked /> Merge (a row with an existing ref id updates that case)</label>
+          <label><input type="radio" name="golden-import-mode" value="replace" /> Replace all golden cases</label>
+        </fieldset>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-secondary" id="golden-import-cancel" type="button">Cancel</button>
+        <button class="btn btn-primary" id="golden-import-confirm" type="button">Confirm import</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="golden-jira-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="golden-jira-title">
+    <div class="modal-container golden-case-container">
+      <div class="modal-header">
+        <h3 id="golden-jira-title">Import golden cases from Jira</h3>
+        <button class="modal-close" id="golden-jira-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <form id="golden-jira-form" class="golden-case-form" novalidate>
+        <div class="form-group">
+          <label for="golden-jira-jql">JQL query</label>
+          <textarea class="form-control" id="golden-jira-jql" rows="3" maxlength="2000" required aria-describedby="golden-jira-help"></textarea>
+          <p id="golden-jira-help" class="text-muted golden-small">Each issue found becomes one golden case, with its Jira key as the ref id. AI reads the issues, and you check the rows before anything is saved.</p>
+        </div>
+        <p id="golden-jira-errors" class="golden-row-errors" role="alert"></p>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" id="golden-jira-cancel" type="button">Cancel</button>
+          <button class="btn btn-primary" id="golden-jira-submit" type="submit">Preview</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="golden-case-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="golden-case-title">
+    <div class="modal-container golden-case-container">
+      <div class="modal-header">
+        <h3 id="golden-case-title">Add golden case</h3>
+        <button class="modal-close" id="golden-case-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <form id="golden-case-form" class="golden-case-form" novalidate>
+        <div class="form-group">
+          <label for="golden-case-ref">Ref id <span class="text-muted">(optional; a GD id is given when empty)</span></label>
+          <input class="form-control" id="golden-case-ref" maxlength="50" />
+        </div>
+        <div class="form-group">
+          <label for="golden-case-title-input">Title</label>
+          <input class="form-control" id="golden-case-title-input" maxlength="200" required />
+        </div>
+        <div class="form-group">
+          <label for="golden-case-preconditions">Preconditions <span class="text-muted">(one per line, optional)</span></label>
+          <textarea class="form-control" id="golden-case-preconditions" rows="3"></textarea>
+        </div>
+        <div class="form-group">
+          <label for="golden-case-steps">Steps <span class="text-muted">(one per line)</span></label>
+          <textarea class="form-control" id="golden-case-steps" rows="4" required></textarea>
+        </div>
+        <div class="form-group">
+          <label for="golden-case-expected">Expected result</label>
+          <textarea class="form-control" id="golden-case-expected" rows="3" required></textarea>
+        </div>
+        <p id="golden-case-errors" class="golden-row-errors" role="alert"></p>
+        <div class="form-actions">
+          <button class="btn btn-secondary" id="golden-case-cancel" type="button">Cancel</button>
+          <button class="btn btn-primary" id="golden-case-save" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div class="modal-overlay" id="create-project-modal">
     <div class="modal-container">
       <div class="modal-header">
@@ -1610,7 +1727,7 @@
     </div>
   </div>
 
-  <script type="module" src="/js/app.js?v=60"></script>
+  <script type="module" src="/js/app.js?v=66"></script>
   <script>
     document.getElementById('login-form').addEventListener('submit', async function(e) {
       e.preventDefault();

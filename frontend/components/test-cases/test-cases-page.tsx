@@ -18,7 +18,7 @@ import { requirementItem, useChatItem } from '@/lib/chat-context';
 import { useRequirementChoice } from '@/lib/use-requirement';
 import { cn } from '@/lib/utils';
 import { GenerateTestCases, testCaseArea } from './generate-test-cases';
-import { GoldenDatasetFile, GoldenProblem, useGolden } from './golden-dataset';
+import { GoldenDatasetPanel, GoldenProblem, useGolden } from './golden-dataset';
 import { RunSelected, ScriptCheck } from './script-tools';
 import { TestCaseList } from './test-case-list';
 
@@ -52,7 +52,7 @@ export function TestCasesPage({ projectId }: { projectId: string }) {
         )}
       </PageHeader>
 
-      <GoldenDatasetFile projectId={projectId} />
+      <GoldenDatasetPanel projectId={projectId} />
       {error && <LoadError what="The requirements" error={error} onRetry={retry} />}
       {!error && isPending && <PageLoading />}
       {!error && !isPending && !requirement && (

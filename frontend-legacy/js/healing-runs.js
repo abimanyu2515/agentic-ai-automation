@@ -1,8 +1,9 @@
 // Self healing runs (spec 0011): the section on the Execution Workspace page that
 // lists running and finished runs, and the healing card shared by the live and the
 // finished run view.
-import { API } from './api.js?v=39';
-import { escapeHTML } from './components.js?v=16';
+import { API } from './api.js?v=43';
+import { escapeHTML } from './components.js?v=18';
+import { healConfidencePercent, healMethodLabel } from './heal-format.js?v=1';
 
 const esc = (value) => escapeHTML(value === null || value === undefined ? '' : String(value));
 
@@ -49,14 +50,31 @@ function describeChange(status, verified) {
   return status || '';
 }
 
+// One locator heal: key, old → new, confidence, method, and the rerun result (spec 0011, AC-11).
+function locatorRowHtml(h) {
+  const oldLoc = h.old_main_locator ? `<code>${esc(h.old_main_locator)}</code> → ` : '';
+  const newLoc = h.new_main_locator ? `<code>${esc(h.new_main_locator)}</code>` : '';
+  const percent = healConfidencePercent(h.confidence);
+  const facts = [
+    percent === null ? '' : `${percent}%`,
+    healMethodLabel(h.method),
+    describeChange(h.status, h.verified),
+  ].filter(Boolean).map(esc).join(' · ');
+  const locators = oldLoc || newLoc ? ` <span class="heal-indicator-locators">${oldLoc}${newLoc}</span>` : '';
+  return `<li class="heal-indicator-change" data-heal-key="${esc(h.key)}"><strong>Locator</strong> <code>${esc(h.key)}</code>${locators}${facts ? ` <span class="heal-indicator-muted">· ${facts}</span>` : ''}</li>`;
+}
+
+// The live card and the saved card both draw their rows here, so they can't differ.
 function changesHtml(healing) {
   return [
-    ...(healing.locator_heals || []).map(h => `<li><strong>Locator</strong> <code>${esc(h.key)}</code>${h.new_main_locator ? ` → <code>${esc(h.new_main_locator)}</code>` : ''} <span class="heal-indicator-muted">${esc(describeChange(h.status, h.verified))}</span></li>`),
+    ...(healing.locator_heals || []).map(locatorRowHtml),
     ...(healing.script_heals || []).map(h => `<li><strong>Script</strong> repaired from the failure analysis <span class="badge badge-ai" title="The repaired script was written by AI">AI</span> <span class="heal-indicator-muted">${esc(describeChange(h.status, h.verified))}</span></li>`),
   ].join('');
 }
 
-function cardHtml({ state, text, healing = {}, note = '' }) {
+const PASSED_AFTER_HEAL = 'Passed after heal';
+
+function cardHtml({ state, text, healing = {}, note = '', headline = false }) {
   const changes = changesHtml(healing);
   const locators = (healing.locator_heals || []).length > 0;
   const scripts = (healing.script_heals || []).length > 0;
@@ -67,6 +85,7 @@ function cardHtml({ state, text, healing = {}, note = '' }) {
         <h2 id="obs-heal-title" class="heal-indicator-title">Self healing</h2>
         <span class="heal-indicator-state" id="obs-heal-state" role="status" aria-live="polite">${esc(OUTCOME_LABELS[state] || state)}</span>
       </div>
+      <p class="heal-indicator-headline" id="heal-card-headline" ${headline ? '' : 'hidden'}>${PASSED_AFTER_HEAL}</p>
       <p class="heal-indicator-text" id="obs-heal-text">${esc(text)}</p>
       <ul class="heal-indicator-changes" id="obs-heal-changes" ${changes ? '' : 'hidden'}>${changes}</ul>
       <div class="heal-indicator-links" id="obs-heal-links" ${locators || scripts ? '' : 'hidden'}>
@@ -92,6 +111,8 @@ export function savedHealingCardHtml(run) {
     state: run.outcome || 'skipped',
     text: run.message,
     healing: run,
+    // An ended run shows the headline only when the kept change's test passed.
+    headline: run.outcome === 'healed' && run.test_status === 'passed',
     note: `${run.test_case_title || 'Test case'}.${ended}${changed ? ' This is the result at the end of the run. Suggestions may have been reviewed since.' : ''}`,
   });
 }
@@ -101,6 +122,7 @@ export function bindLiveHealingCard() {
   const card = document.getElementById('obs-heal-indicator');
   if (!card) return null;
   const stateEl = document.getElementById('obs-heal-state');
+  const headlineEl = document.getElementById('heal-card-headline');
   const textEl = document.getElementById('obs-heal-text');
   const changesEl = document.getElementById('obs-heal-changes');
   const linksEl = document.getElementById('obs-heal-links');
@@ -110,6 +132,8 @@ export function bindLiveHealingCard() {
 
   const set = (state, text) => {
     card.dataset.state = state;
+    // The live stream has no test status, so a healed outcome is enough here.
+    if (headlineEl) headlineEl.hidden = state !== 'healed';
     stateEl.textContent = OUTCOME_LABELS[state] || state;
     if (text) textEl.textContent = text;
   };

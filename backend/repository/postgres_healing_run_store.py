@@ -11,7 +11,7 @@ from uuid import UUID
 
 from sqlalchemy import case, delete, select
 
-from backend.database.db import SessionLocal
+from backend.database.request_session import data_session
 from backend.database.db_models import HealingRunDB
 from backend.models.healing_run import HEALING_RUNS_KEEP, RUNNING, HealingRun
 from backend.repository.healing_run_store import HealingRunStore
@@ -28,19 +28,31 @@ def _apply(row: HealingRunDB, run: HealingRun) -> None:
         setattr(row, name, getattr(run, name))
 
 
+
+def _committed(session):
+    """Yield the session, commit after the block, roll back on any error."""
+    try:
+        yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
 class PostgresHealingRunStore(HealingRunStore):
     def __init__(self, session_factory=None):
-        self._session_factory = session_factory or SessionLocal
+        # None: the request's session inside a request, else a short one
+        # (spec 0022). Tests pass a sessionmaker on their own engine.
+        self._session_factory = session_factory
 
     @contextmanager
     def _session(self):
+        if self._session_factory is None:
+            with data_session() as session:
+                yield from _committed(session)
+            return
         session = self._session_factory()
         try:
-            yield session
-            session.commit()
-        except Exception:
-            session.rollback()
-            raise
+            yield from _committed(session)
         finally:
             session.close()
 

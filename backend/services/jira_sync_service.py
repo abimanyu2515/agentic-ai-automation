@@ -343,6 +343,42 @@ async def sync_execution_started(scenario_id: UUID):
         log_sync_event(str(scenario_id), issue_key, "TRANSITION_IN_PROGRESS", "FAILED", reason=str(e))
 
 
+def analysis_comment_text(category: str | None, confidence: float | None) -> str:
+    """Spec 0024, AC-7: category and confidence only. Never the root cause,
+    evidence, or page text (spec 0016)."""
+    shown = "n/a" if confidence is None else f"{round(float(confidence) * 100)}%"
+    return (
+        f"AI failure analysis: {category or 'Unknown'} (confidence {shown}). "
+        "Full analysis in the QA platform."
+    )
+
+
+def sync_execution_analysis(project_id: UUID, scenario_id: UUID | None, execution_id: UUID) -> bool:
+    """Spec 0024, AC-7: one comment on the scenario's Jira issue after a run's
+    analysis moved it to `done`. Plain (not async), one attempt, no retries;
+    called from the failure analysis worker thread. Never raises. True when a
+    comment was posted."""
+    if not scenario_id:
+        return False
+    issue_key = None
+    start_time = time.time()
+    try:
+        repo = get_project_repository()
+        scenario = repo.get_scenario(scenario_id)
+        issue_key = getattr(scenario, "jira_issue_key", None) if scenario else None
+        if not issue_key:
+            return False
+        result = repo.get_execution_result(project_id, execution_id)
+        if result is None:
+            return False
+        get_jira_client().add_comment(issue_key, analysis_comment_text(result.failure_category, result.confidence))
+        log_sync_event(str(scenario_id), issue_key, "ANALYSIS_COMMENT", "SUCCESS", duration=time.time() - start_time)
+        return True
+    except Exception as e:
+        log_sync_event(str(scenario_id), issue_key, "ANALYSIS_COMMENT", "FAILED", reason=type(e).__name__)
+        return False
+
+
 async def sync_execution_finished(scenario_id: UUID, execution_result_id: UUID):
     """Synchronizes JIRA after execution finishes, uploading reports and logging failure defects."""
     start_time = time.time()

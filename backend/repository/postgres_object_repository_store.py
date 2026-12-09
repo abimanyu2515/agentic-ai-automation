@@ -5,7 +5,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from backend.database.db import SessionLocal
+from backend.database.request_session import data_session
 from backend.database.db_models import (
     ObjectElementDB,
     ObjectLocatorDB,
@@ -117,14 +117,12 @@ class PostgresObjectRepositoryStore(ObjectRepositoryStore):
         )
 
     def load(self, project_id: UUID) -> ProjectObjectRepository:
-        session = SessionLocal()
-        try:
-            return self._load(session, project_id)
-        except SQLAlchemyError:
-            session.rollback()
-            raise
-        finally:
-            session.close()
+        with data_session() as session:
+            try:
+                return self._load(session, project_id)
+            except SQLAlchemyError:
+                session.rollback()
+                raise
 
     @staticmethod
     def _project_scripts(session, project_id: UUID) -> dict[UUID, str]:
@@ -141,32 +139,30 @@ class PostgresObjectRepositoryStore(ObjectRepositoryStore):
         return {row.id: row.playwright_script or "" for row in rows}
 
     def mutate(self, project_id: UUID, change: Callable[[ObjectRepositoryUnit], T]) -> T:
-        session = SessionLocal()
-        try:
-            # Serializes recon and tester writes for the project, so a write
-            # always sees the latest manually_edited value before changing a row.
-            session.execute(
-                select(ProjectDB.id).where(ProjectDB.id == project_id).with_for_update()
-            )
-            repository = self._load(session, project_id)
-            before = repository.model_copy(deep=True)
-            unit = ObjectRepositoryUnit(repository, lambda: self._project_scripts(session, project_id))
-            result = change(unit)
-            self._save(session, before, repository)
-            for test_case_id, script in unit.script_updates.items():
-                row = session.get(TestCaseDB, test_case_id)
-                if row is not None:
-                    row.playwright_script = script
-            session.commit()
-            return result
-        except IntegrityError as exc:
-            session.rollback()
-            raise ObjectRepositoryIntegrityError(str(exc.orig)) from exc
-        except Exception:
-            session.rollback()
-            raise
-        finally:
-            session.close()
+        with data_session() as session:
+            try:
+                # Serializes recon and tester writes for the project, so a write
+                # always sees the latest manually_edited value before changing a row.
+                session.execute(
+                    select(ProjectDB.id).where(ProjectDB.id == project_id).with_for_update()
+                )
+                repository = self._load(session, project_id)
+                before = repository.model_copy(deep=True)
+                unit = ObjectRepositoryUnit(repository, lambda: self._project_scripts(session, project_id))
+                result = change(unit)
+                self._save(session, before, repository)
+                for test_case_id, script in unit.script_updates.items():
+                    row = session.get(TestCaseDB, test_case_id)
+                    if row is not None:
+                        row.playwright_script = script
+                session.commit()
+                return result
+            except IntegrityError as exc:
+                session.rollback()
+                raise ObjectRepositoryIntegrityError(str(exc.orig)) from exc
+            except Exception:
+                session.rollback()
+                raise
 
     def _save(self, session, before: ProjectObjectRepository, after: ProjectObjectRepository) -> None:
         old_pages = {page.id: page for page in before.pages}

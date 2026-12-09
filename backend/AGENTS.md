@@ -54,6 +54,7 @@ uvicorn backend.main:app --reload --port 8000
 * A run also needs a script. After `require_approved`, a new run path calls `require_script` (a 409 `SCRIPT_REQUIRED`) or filters with `has_script`, both from `approval_service.py`, before anything is queued. A script of only spaces or newlines counts as none.
 * The runner receives project credentials through environment variables. If a generated script needs a URL, it must use the project value or an explicitly supplied runtime value.
 * PostgreSQL uses a scoped SQLAlchemy session. A failed query or write must be followed by rollback and session removal before another repository operation.
+* Each API request uses one database session (spec 0022, see `backend/database/AGENTS.md`). A streaming route finishes its checks, copies the plain values the stream needs (ids, email, role) out of ORM objects, and calls `end_request_session()` before it returns the `StreamingResponse`, so an open stream holds no connection. `test_request_session.py` fails when a streaming route in `main.py` skips it.
 * Avoid editing generated artifacts, local databases, vault data, or cached files unless the task specifically targets them.
 * Chat routes depend on `require_chat_enabled`. Chat settings live under `chat:` in `default_config.yaml`, and `CHAT_*` env vars override them. Unset `CHAT_LLM_*` values fall back to the `analysis` LLM role.
 * LLM roles are `generation`, `analysis`, `chat`, and `retrieval` (`backend/config/settings.py`).

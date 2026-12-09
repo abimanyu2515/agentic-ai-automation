@@ -15,6 +15,26 @@ def is_running_tests() -> bool:
     return "pytest" in sys.modules or os.getenv("APP_ENV") == "testing"
 
 
+class JiraSearchError(Exception):
+    """A Jira search that did not answer 200 (spec 0023, AC-8). `message` is
+    Jira's own error text, shown to the tester."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
+
+
+def _jira_error_message(response) -> str:
+    try:
+        body = response.json()
+        messages = list(body.get("errorMessages") or []) + [str(v) for v in (body.get("errors") or {}).values()]
+        if messages:
+            return f"Jira search failed: {'; '.join(messages)}"
+    except Exception:
+        pass
+    return f"Jira search failed with status {response.status_code}"
+
+
 class JiraService:
     def __init__(self):
         self.settings = get_settings()
@@ -82,6 +102,40 @@ class JiraService:
         except Exception as e:
             logger.error(f"Jira search error: {e}")
         return []
+
+    def search_issues_all(self, jql: str, limit: int = 2000, page_size: int = 100) -> list[dict]:
+        """Every issue a JQL finds, up to `limit`, with only `summary` and
+        `description`. Pages with `nextPageToken`. Unlike `search_issues`, a
+        failed search raises `JiraSearchError` instead of returning []."""
+        if self.mock_mode:
+            raise JiraSearchError("Jira is not configured")
+        url = f"{self.config.base_url.rstrip('/')}/rest/api/3/search/jql"
+        issues: list[dict] = []
+        token: str | None = None
+        while len(issues) < limit:
+            body = {
+                "jql": jql,
+                "maxResults": min(page_size, limit - len(issues)),
+                "fields": ["summary", "description"],
+            }
+            if token:
+                body["nextPageToken"] = token
+            try:
+                response = self.session.post(
+                    url, json=body, headers=self._get_headers(), verify=self.config.verify_ssl, timeout=30,
+                )
+            except requests.RequestException as exc:
+                raise JiraSearchError(f"Jira search failed: {exc}")
+            if response.status_code != 200:
+                logger.error(f"Jira search failed ({response.status_code}): {response.text}")
+                raise JiraSearchError(_jira_error_message(response))
+            data = response.json()
+            page = data.get("issues") or []
+            issues.extend(page)
+            token = data.get("nextPageToken")
+            if not token or not page or data.get("isLast"):
+                break
+        return issues[:limit]
 
     def get_issue(self, issue_key: str) -> dict | None:
         """Fetch details of a single Jira issue by key."""

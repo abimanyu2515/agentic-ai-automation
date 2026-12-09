@@ -46,7 +46,7 @@ async function fakeBackend(page: Page, { role = 'Superadmin', permissions = EVER
     if (path === '/auth/authorize') return route.fulfill({ json: { project_id: PROJECT } });
     const project = {
       id: PROJECT, name: 'Shop', description: '', line_of_business: 'general', framework: 'playwright', created_at: '2026-12-01T10:00:00Z',
-      target_url: 'https://shop.test', target_username: 'ada', is_safe_test_environment: false, golden_dataset: null, self_healing_enabled: true,
+      target_url: 'https://shop.test', target_username: 'ada', is_safe_test_environment: false, self_healing_enabled: true,
       a11y_enabled: true, a11y_gate_mode: 'warn', a11y_block_severity: 'serious', visual_enabled: false, visual_gate_mode: 'warn',
       visual_threshold_percent: 0.1, visual_mask_selectors: [],
     };

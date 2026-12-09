@@ -1,3 +1,5 @@
+import { analysisTagHtml, isAnalysisPending } from './analysis-poll.js?v=1';
+
 // Helper to escape HTML and prevent XSS
 export function escapeHTML(str) {
   if (!str) return '';
@@ -188,6 +190,40 @@ export function aiLabel(provenance, { unknownIsAI = false, label = 'AI' } = {}) 
     text = `${label} · edited by ${provenance.edited_by}`;
   }
   return `<span class="badge badge-ai" title="${escapeHTML(lines.join('\n'))}">${escapeHTML(text)}</span>`;
+}
+
+// Spec 0023, AC-20 and AC-21: one cell of the Test Cases golden match column.
+const GOLDEN_VERDICT_COLOR = {
+  match: 'var(--color-success)',
+  partial: 'var(--color-warning)',
+  no_match: 'var(--color-danger)',
+};
+const GOLDEN_VERDICT_TEXT = { match: 'Match', partial: 'Partial', no_match: 'No match' };
+
+export function goldenMatchCell(entry) {
+  const muted = 'font-size: 0.8rem; color: var(--text-muted);';
+  if (!entry || entry.status === 'na') {
+    return `<span style="${muted}" title="This project has no golden cases yet">N/A</span>`;
+  }
+  if (entry.status === 'not_scored') {
+    return `<span style="${muted}" title="Not scored against the golden dataset yet">Not scored</span>`;
+  }
+  const lines = [`Verdict: ${GOLDEN_VERDICT_TEXT[entry.verdict] || entry.verdict}`];
+  if (entry.reason) lines.push(`Why: ${entry.reason}`);
+  lines.push(entry.golden_test_case
+    ? `Golden case: ${entry.golden_test_case.ref_id} ${entry.golden_test_case.title || ''}`
+    : 'Golden case: none similar');
+  if (entry.scored_at) lines.push(`Scored: ${new Date(entry.scored_at).toLocaleString()}`);
+  if (entry.stale) lines.push('Stale: the test case or the golden set changed since this score. Rescore it.');
+  const color = entry.stale ? 'var(--text-muted)' : (GOLDEN_VERDICT_COLOR[entry.verdict] || 'var(--text-muted)');
+  const ai = aiLabel(entry.ai_provenance?.score);
+  return `
+    <div style="font-size: 0.8rem; font-weight: 600; color: ${color};${entry.stale ? ' opacity: 0.7;' : ''}" title="${escapeHTML(lines.join('\n'))}">
+      ${Math.round(entry.similarity_percentage)}%
+      <span style="font-weight: 400;">${escapeHTML(GOLDEN_VERDICT_TEXT[entry.verdict] || '')}</span>
+    </div>
+    ${entry.stale ? '<div style="font-size: 0.7rem; color: var(--text-muted);">stale, rescore</div>' : ''}
+    ${ai}`;
 }
 
 function approverLine(item) {
@@ -544,15 +580,9 @@ export const Components = {
       const hasScript = !!tc.playwright_script;
 
       // Get golden dataset comparison
-      const goldComparison = goldenDatasetComparison[tc.id] || {};
-      const matchPercentage = goldComparison.similarity_percentage || 0;
-      const matchFound = goldComparison.match_found || false;
-      const matchColor = matchPercentage >= 80 ? 'var(--color-success)' : 
-                         matchPercentage >= 60 ? 'var(--color-warning)' : 
-                         matchPercentage > 0 ? 'var(--color-danger)' : 'var(--text-muted)';
-      
-      // Spec 0014, AC-26: a score is never made up. No match shows "No match".
-      const matchDisplay = matchFound ? `${matchPercentage}%` : 'No match';
+      // Spec 0023, AC-21: N/A without golden cases, Not scored, or the stored score.
+      const goldComparison = goldenDatasetComparison[tc.id] || { status: 'na' };
+      const goldenCell = goldenMatchCell(goldComparison);
 
       // Render notes for testcase
       const notes = notesMap[tc.id] || [];
@@ -600,9 +630,7 @@ export const Components = {
             <input type="number" step="0.01" min="0" max="1" class="form-control" id="tc-conf-in-${tc.id}" value="${tc.confidence}" style="display: none; padding: 4px 8px; font-size: 0.85rem; width: 70px;" onclick="event.stopPropagation();" />
           </td>
           ${showGolden ? `<td>
-            <div style="font-size: 0.8rem; font-weight: ${matchFound ? 600 : 400}; color: ${matchFound ? matchColor : 'var(--text-muted)'};" title="${matchFound ? escapeHTML(`Golden ${goldComparison.golden_test_case?.ref_id || ''}: ${goldComparison.golden_test_case?.title || ''}`) : 'No matching golden test case'}">
-              ${matchDisplay}
-            </div>
+            ${goldenCell}
           </td>` : ''}
           <td>
             ${tc.evaluation_status === 'approved' ? `
@@ -847,6 +875,39 @@ export const Components = {
     `;
   },
 
+  // Failure category cell of one history row. Spec 0024, AC-14: "Analysing"
+  // while the analysis runs, and a "Fallback analysis" tag next to a fallback.
+  ExecutionAnalysisCell(ex) {
+    if (ex.status !== 'failed' && ex.status !== 'error') return '-';
+    if (isAnalysisPending(ex)) return analysisTagHtml(ex);
+    let html = '';
+    if (ex.failure_category) {
+      let badgeClass = 'badge-pending';
+      if (ex.failure_category === 'Product Bug') badgeClass = 'badge-rejected';
+      if (ex.failure_category === 'Test Environment Issue') badgeClass = 'badge-review';
+      if (ex.failure_category === 'Flaky Test / Automation Issue') badgeClass = 'badge-pending';
+      html = `<span class="badge ${badgeClass}" style="font-size: 0.7rem;">${escapeHTML(ex.failure_category)}</span>`;
+      const tag = analysisTagHtml(ex);
+      if (tag) html += ` ${tag}`;
+    }
+    if (typeof ex.flaky_score === 'number' && ex.flaky_score >= 0.5) {
+      html += ` <span class="badge badge-pending" style="font-size: 0.65rem;" title="Flaky score ${Math.round(ex.flaky_score * 100)}% from recent run history">flaky</span>`;
+    }
+    return html || '-';
+  },
+
+  // Jira bug cell of one history row.
+  ExecutionBugCell(ex) {
+    if (ex.status !== 'failed' && ex.status !== 'error') return '-';
+    if (ex.jira_bug_id && ex.jira_bug_url) {
+      return `<a href="${escapeHTML(ex.jira_bug_url)}" target="_blank" rel="noopener" class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.7rem; text-decoration: none;">${escapeHTML(ex.jira_bug_id)}</a>`;
+    }
+    if (ex.bug_report_id) {
+      return `<button type="button" class="btn btn-secondary" onclick="window.openBugReport('${escapeHTML(ex.bug_report_id)}')" style="padding: 2px 6px; font-size: 0.7rem;" title="Open the bug report draft">Bug report</button>`;
+    }
+    return '-';
+  },
+
   // Executions Table Component
   ExecutionsTable(executions) {
     if (!executions || executions.length === 0) {
@@ -871,35 +932,12 @@ export const Components = {
       // Use test_case_ref_id if available, otherwise show truncated UUID
       const tcRefId = testCase?.test_case_ref_id || testCase?.ref_id || `TC-${String(ex.test_case_id).substring(0, 4).toUpperCase()}`;
 
-      // Defect triage information
-      let failureCategoryBadge = '';
-      let jiraBugLink = '';
-      
-      if (ex.status === 'failed' || ex.status === 'error') {
-        if (ex.failure_category) {
-          let badgeClass = 'badge-pending';
-          if (ex.failure_category === 'Product Bug') badgeClass = 'badge-rejected';
-          if (ex.failure_category === 'Test Environment Issue') badgeClass = 'badge-review';
-          if (ex.failure_category === 'Flaky Test / Automation Issue') badgeClass = 'badge-pending';
-          failureCategoryBadge = `<span class="badge ${badgeClass}" style="font-size: 0.7rem;">${escapeHTML(ex.failure_category)}</span>`;
-        }
-        if (typeof ex.flaky_score === 'number' && ex.flaky_score >= 0.5) {
-          failureCategoryBadge += ` <span class="badge badge-pending" style="font-size: 0.65rem;" title="Flaky score ${Math.round(ex.flaky_score * 100)}% from recent run history">flaky</span>`;
-        }
-        
-        if (ex.jira_bug_id && ex.jira_bug_url) {
-          jiraBugLink = `<a href="${escapeHTML(ex.jira_bug_url)}" target="_blank" rel="noopener" class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.7rem; text-decoration: none;">${escapeHTML(ex.jira_bug_id)}</a>`;
-        } else if (ex.bug_report_id) {
-          jiraBugLink = `<button type="button" class="btn btn-secondary" onclick="window.openBugReport('${escapeHTML(ex.bug_report_id)}')" style="padding: 2px 6px; font-size: 0.7rem;" title="Open the bug report draft">Bug report</button>`;
-        }
-      }
-
       return `
-        <tr>
+        <tr data-execution-id="${escapeHTML(ex.id)}">
           <td style="font-family: monospace; font-weight: 600; font-size: 0.85rem;">${escapeHTML(tcRefId)}: ${escapeHTML(tcTitle)}</td>
           <td>${statusBadge}</td>
-          <td>${failureCategoryBadge || '-'}</td>
-          <td>${jiraBugLink || '-'}</td>
+          <td data-analysis-cell="${escapeHTML(ex.id)}">${this.ExecutionAnalysisCell(ex)}</td>
+          <td data-bug-cell="${escapeHTML(ex.id)}">${this.ExecutionBugCell(ex)}</td>
           <td>${escapeHTML(String(ex.duration_seconds))} sec</td>
           <td style="color: var(--text-muted);">${escapeHTML(date)}</td>
           <td style="text-align: right;">

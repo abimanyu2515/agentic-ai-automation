@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 import logging
+import threading
 from functools import wraps
 from sqlalchemy.orm import scoped_session
 from sqlalchemy import select, func, update, delete
@@ -12,12 +13,19 @@ from backend.models.scenario import Scenario
 from backend.models.test_case import TestCase
 from backend.models.document import Document
 from backend.models.knowledge import KnowledgeEntry
-from backend.models.execution_result import ExecutionResult
+from backend.models.execution_result import (
+    ANALYSIS_BUG_FIELDS,
+    ANALYSIS_OWNED_FIELDS,
+    FINAL_ANALYSIS_STATUSES,
+    AnalysisStatus,
+    ExecutionResult,
+)
 from backend.models.release import Release
 from backend.models.test_cycle import TestCycle
 from backend.repository.project_repository import ProjectRepository
 from backend.repository.project_repository import ProjectURLConflictError
 from backend.database.db import SessionLocal
+from backend.database.request_session import current_session
 from backend.database.db_models import (
     ProjectDB, RequirementDB, ScenarioDB, TestCaseDB, 
     ExecutionDB, ReportDB, DocumentDB, KnowledgeEntryDB, ScenarioNoteDB, TestCaseNoteDB,
@@ -33,10 +41,22 @@ from backend.models.knowledge import (
 logger = logging.getLogger("backend.repository.postgres_project_repository")
 
 
+_call_depth = threading.local()
+
+
 def _rollback_on_database_errors(repository_class):
+    """Wrap every public method: roll back on a database error, and, outside a
+    request, release the thread's scoped session when the outermost call
+    returns. Without the release a read leaves its connection idle in
+    transaction on that worker thread, and concurrent page loads use up the
+    pool (QueuePool limit reached). Inside a request the repository uses the
+    request session (spec 0022), which only the request closes."""
+
     def wrap_method(method):
         @wraps(method)
         def wrapped(self, *args, **kwargs):
+            depth = getattr(_call_depth, "value", 0)
+            _call_depth.value = depth + 1
             try:
                 return method(self, *args, **kwargs)
             except SQLAlchemyError:
@@ -45,6 +65,10 @@ def _rollback_on_database_errors(repository_class):
                 except Exception:
                     logger.exception("Failed to recover PostgreSQL repository session")
                 raise
+            finally:
+                _call_depth.value = depth
+                if depth == 0 and not self._in_explicit_transaction():
+                    self._release()
 
         return wrapped
 
@@ -97,8 +121,13 @@ def _document_from_db(d) -> Document:
     )
 
 
-# Set up scoped session
+# The fallback session outside a request: one per thread, released after the
+# outermost call (spec 0022, AC-3).
 db_session = scoped_session(SessionLocal)
+
+# session.info key: set while begin_transaction() is open on that session. It
+# lives on the session, not the shared repository object every thread reads.
+EXPLICIT_TRANSACTION = "explicit_transaction"
 
 
 def _min_confidence(row) -> float:
@@ -141,57 +170,61 @@ def _visual_fields(row) -> dict:
     }
 
 
-GOLDEN_FIELDS = ("filename", "format", "size", "case_count", "uploaded_at", "uploaded_by")
-
-
-def _golden_fields(row) -> dict:
-    """Spec 0014, AC-24: the golden dataset columns. An unknown format reads
-    as no golden file instead of failing the whole project load."""
-    if getattr(row, "golden_dataset_format", None) not in ("pdf", "csv"):
-        return {f"golden_dataset_{name}": None for name in GOLDEN_FIELDS}
-    return {f"golden_dataset_{name}": getattr(row, f"golden_dataset_{name}", None) for name in GOLDEN_FIELDS}
-
-
 @_rollback_on_database_errors
 class PostgresProjectRepository(ProjectRepository):
-    def __init__(self):
-        super().__init__()
-        self._in_explicit_transaction = False
-
     @property
     def session(self):
-        return db_session()
+        """The request session inside a request (spec 0022), else this
+        thread's fallback scoped session."""
+        session = current_session()
+        return session if session is not None else db_session()
+
+    def _in_explicit_transaction(self) -> bool:
+        session = current_session()
+        if session is None:
+            registry = getattr(db_session, "registry", None)
+            if registry is not None and not registry.has():
+                return False  # never open a fallback session just to ask
+            session = db_session()
+        return bool(getattr(session, "info", {}).get(EXPLICIT_TRANSACTION))
+
+    @staticmethod
+    def _release() -> None:
+        """Drop the thread's fallback session. The request session is never
+        removed here: only the request closes it."""
+        if current_session() is None:
+            db_session.remove()
 
     def begin_transaction(self) -> None:
         session = self.session
-        self._in_explicit_transaction = True
+        session.info[EXPLICIT_TRANSACTION] = True
         if not session.in_transaction():
             session.begin()
 
     def commit(self) -> None:
         session = self.session
-        self._in_explicit_transaction = False
+        getattr(session, "info", {}).pop(EXPLICIT_TRANSACTION, None)
         if session.in_transaction():
             session.commit()
-        db_session.remove()
+        self._release()
 
     def rollback(self) -> None:
         session = self.session
-        self._in_explicit_transaction = False
+        getattr(session, "info", {}).pop(EXPLICIT_TRANSACTION, None)
         if session.in_transaction():
             session.rollback()
-        db_session.remove()
+        self._release()
 
     def _flush_or_commit(self) -> None:
         session = self.session
-        if not getattr(self, "_in_explicit_transaction", False):
+        if not self._in_explicit_transaction():
             try:
                 session.commit()
             except Exception as e:
                 session.rollback()
                 raise e
             finally:
-                db_session.remove()
+                self._release()
         else:
             session.flush()
 
@@ -221,7 +254,6 @@ class PostgresProjectRepository(ProjectRepository):
                 self_healing_enabled=_self_healing_enabled(p),
                 **_a11y_fields(p),
                 **_visual_fields(p),
-                **_golden_fields(p),
                 created_at=p.created_at,
                 requirements=[r.id for r in p.requirements if include_deleted or not r.is_deleted],
                 is_deleted=p.is_deleted,
@@ -256,7 +288,6 @@ class PostgresProjectRepository(ProjectRepository):
             self_healing_enabled=_self_healing_enabled(p),
             **_a11y_fields(p),
             **_visual_fields(p),
-            **_golden_fields(p),
             created_at=p.created_at,
             requirements=[r.id for r in p.requirements if include_deleted or not r.is_deleted],
             is_deleted=p.is_deleted,
@@ -349,8 +380,6 @@ class PostgresProjectRepository(ProjectRepository):
         db_proj.visual_gate_mode = project.visual_gate_mode
         db_proj.visual_threshold_percent = project.visual_threshold_percent
         db_proj.visual_mask_selectors = list(project.visual_mask_selectors)
-        for name in GOLDEN_FIELDS:
-            setattr(db_proj, f"golden_dataset_{name}", getattr(project, f"golden_dataset_{name}", None))
         owner_id = db_proj.owner_id
         try:
             self._flush_or_commit()
@@ -383,8 +412,8 @@ class PostgresProjectRepository(ProjectRepository):
             logger.warning("Could not read the conflicting project after a URL conflict")
             return None
         finally:
-            if not getattr(self, "_in_explicit_transaction", False):
-                db_session.remove()
+            if not self._in_explicit_transaction():
+                self._release()
 
     def delete_project(self, project_id: UUID, deleted_by: UUID | None = None) -> bool:
         session = self.session
@@ -1283,6 +1312,8 @@ class PostgresProjectRepository(ProjectRepository):
             project_config_snapshot=ex.project_config_snapshot,
             heal_ids=getattr(ex, "heal_ids", None),
             ai_provenance=getattr(ex, "ai_provenance", None) or {},
+            analysis_status=getattr(ex, "analysis_status", None),
+            analyzed_at=getattr(ex, "analyzed_at", None),
             **{field: getattr(ex, field) for field in self._EXECUTION_TRIAGE_FIELDS},
         )
 
@@ -1343,6 +1374,8 @@ class PostgresProjectRepository(ProjectRepository):
                 project_config_snapshot=result.project_config_snapshot,
                 heal_ids=self._heal_ids_out(result),
                 ai_provenance=_provenance_out(result),
+                analysis_status=_get_val(result.analysis_status),
+                analyzed_at=result.analyzed_at,
                 **{field: getattr(result, field) for field in self._EXECUTION_TRIAGE_FIELDS},
             )
             session.add(db_ex)
@@ -1361,14 +1394,94 @@ class PostgresProjectRepository(ProjectRepository):
                 db_ex.batch_id = result.batch_id
             db_ex.timeline = result.timeline
             db_ex.screenshots = result.screenshots
+            # Spec 0024: a stale copy (null or pending status) never undoes a
+            # final analysis. Keep the stored analysis fields, and the stored
+            # bug fields when the incoming ones are empty.
+            keep_analysis = (
+                db_ex.analysis_status in FINAL_ANALYSIS_STATUSES
+                and _get_val(result.analysis_status) in (None, AnalysisStatus.PENDING.value)
+            )
+            provenance = _provenance_out(result)
             for field in self._EXECUTION_TRIAGE_FIELDS:
+                if keep_analysis and field in ANALYSIS_OWNED_FIELDS:
+                    continue
+                if keep_analysis and field in ANALYSIS_BUG_FIELDS and getattr(result, field) is None:
+                    continue
                 setattr(db_ex, field, getattr(result, field))
-            db_ex.ai_provenance = _provenance_out(result)
+            if keep_analysis:
+                stored = dict(db_ex.ai_provenance or {})
+                if "analysis" in stored:
+                    provenance["analysis"] = stored["analysis"]
+                else:
+                    provenance.pop("analysis", None)
+            else:
+                db_ex.analysis_status = _get_val(result.analysis_status)
+                db_ex.analyzed_at = result.analyzed_at
+            db_ex.ai_provenance = provenance
             db_ex.heal_ids = self._heal_ids_out(result)
             # The snapshot is immutable: keep the first one, only fill it when missing.
             if db_ex.project_config_snapshot is None:
                 db_ex.project_config_snapshot = result.project_config_snapshot
         self._flush_or_commit()
+
+    @staticmethod
+    def _analysis_value(field: str, value):
+        if field == "analysis_status":
+            return _get_val(value)
+        if field == "bug_report_id" and value is not None and not isinstance(value, UUID):
+            return UUID(str(value))
+        return value
+
+    def save_execution_analysis(self, project_id: UUID, execution_id: UUID, fields: dict) -> bool:
+        """Spec 0024, AC-4: write only the analysis owned fields, and only while
+        the stored status is still `pending`. False when the run is gone or no
+        longer pending. `ai_provenance` is merged by key, never replaced."""
+        session = self.session
+        stmt = (
+            select(ExecutionDB)
+            .where(ExecutionDB.project_id == project_id, ExecutionDB.id == execution_id)
+            .with_for_update()
+        )
+        db_ex = session.scalar(stmt)
+        if db_ex is None or db_ex.analysis_status != AnalysisStatus.PENDING.value:
+            self._flush_or_commit()
+            return False
+        for field, value in fields.items():
+            if field == "ai_provenance":
+                merged = dict(db_ex.ai_provenance or {})
+                for key, item in (value or {}).items():
+                    merged[key] = item.model_dump(mode="json") if hasattr(item, "model_dump") else item
+                db_ex.ai_provenance = merged
+            elif field in ANALYSIS_OWNED_FIELDS:
+                setattr(db_ex, field, self._analysis_value(field, value))
+        self._flush_or_commit()
+        return True
+
+    def save_execution_bug_fields(self, project_id: UUID, execution_id: UUID, fields: dict) -> bool:
+        """Spec 0024, AC-6: write the bug fields only, with no status condition."""
+        session = self.session
+        stmt = select(ExecutionDB).where(ExecutionDB.project_id == project_id, ExecutionDB.id == execution_id)
+        db_ex = session.scalar(stmt)
+        if db_ex is None:
+            self._flush_or_commit()
+            return False
+        for field, value in fields.items():
+            if field in ANALYSIS_BUG_FIELDS:
+                setattr(db_ex, field, self._analysis_value(field, value))
+        self._flush_or_commit()
+        return True
+
+    def get_pending_analysis_executions(self) -> list[tuple[UUID, UUID, datetime]]:
+        """Spec 0024, AC-12: (project_id, execution_id, executed_at) of every
+        run still `pending`, oldest first."""
+        stmt = (
+            select(ExecutionDB.project_id, ExecutionDB.id, ExecutionDB.executed_at)
+            .where(ExecutionDB.analysis_status == AnalysisStatus.PENDING.value)
+            .order_by(ExecutionDB.executed_at)
+        )
+        rows = [(row[0], row[1], row[2]) for row in self.session.execute(stmt).all()]
+        self._flush_or_commit()
+        return rows
 
     def get_scenario_notes(self, scenario_id: UUID) -> list[str]:
         session = self.session

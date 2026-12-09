@@ -155,6 +155,26 @@ guardrails:
   max_prompt_chars: 500000     # a larger prompt is refused before it is sent
   allowed_email_domains: []    # stay readable, besides example.com and the reserved test domains
 
+golden_dataset:
+  # Each project's own golden test cases and their LLM judged scores (spec 0023).
+  max_upload_mb: 10
+  max_cases: 2000
+  extract_chunk_chars: 20000
+  max_extract_chunks: 10
+  jira_page_size: 100
+  shortlist_size: 3
+  shortlist_min_similarity: 0.2
+  match_threshold: 80
+  partial_threshold: 60
+  judge_timeout_seconds: 60
+  extract_timeout_seconds: 180
+
+failure_analysis:
+  # AI failure analysis of failed UI and batch runs, in a background queue (spec 0024).
+  # FAILURE_ANALYSIS_* env vars override these.
+  workers: 2                  # analyses running at once, across UI runs, batches, and the startup sweep
+  sweep_max_age_hours: 24     # at startup, a run still pending and older than this becomes fallback
+
 chat:
   # Chat assistant (spec 0005). CHAT_* env vars override these.
   enabled: true

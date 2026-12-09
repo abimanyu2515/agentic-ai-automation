@@ -51,13 +51,6 @@ class ProjectDB(Base):
     visual_gate_mode = Column(String(10), nullable=False, default="warn", server_default="warn")
     visual_threshold_percent = Column(Float, nullable=False, default=0.1, server_default=text("0.1"))
     visual_mask_selectors = Column(JSON, nullable=False, default=list, server_default=text("'[]'"))
-    # Spec 0014, AC-24: golden dataset file, all null without one.
-    golden_dataset_filename = Column(String(255), nullable=True)
-    golden_dataset_format = Column(String(10), nullable=True)
-    golden_dataset_size = Column(Integer, nullable=True)
-    golden_dataset_case_count = Column(Integer, nullable=True)
-    golden_dataset_uploaded_at = Column(DateTime(timezone=True), nullable=True)
-    golden_dataset_uploaded_by = Column(UUID(as_uuid=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
     
@@ -239,7 +232,11 @@ class TestCaseDB(Base):
 class ExecutionDB(Base):
     __tablename__ = "executions"
     # Spec 0012: every batch read filters by project first, then batch.
-    __table_args__ = (Index("ix_executions_project_batch", "project_id", "batch_id"),)
+    __table_args__ = (
+        Index("ix_executions_project_batch", "project_id", "batch_id"),
+        # Spec 0024: the startup sweep reads pending runs, oldest first.
+        Index("ix_executions_analysis_status_executed_at", "analysis_status", "executed_at"),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     test_case_id = Column(UUID(as_uuid=True), ForeignKey("test_cases.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -273,6 +270,9 @@ class ExecutionDB(Base):
     frontend_error_detected = Column(Boolean, nullable=True)
     frontend_error_details = Column(Text, nullable=True)
     run_history_summary = Column(JSON, nullable=True)
+    # Spec 0024: pending, done, fallback, or skipped; a plain string, not a native enum.
+    analysis_status = Column(String(16), nullable=True)
+    analyzed_at = Column(DateTime(timezone=True), nullable=True)
     jira_bug_id = Column(String(100), nullable=True)
     jira_bug_url = Column(String(500), nullable=True)
     # The bug report drafted for this run (BugReportingAgent). No FK: reports live
@@ -904,3 +904,49 @@ class VisualBaselineDB(Base):
             sqlite_where=text("active"),
         ),
     )
+
+
+class GoldenTestCaseDB(Base):
+    """One reference test case of a project's golden dataset (spec 0023)."""
+    __tablename__ = "golden_test_cases"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    ref_id = Column(String(50), nullable=False)
+    title = Column(String(200), nullable=False)
+    preconditions = Column(JSON, nullable=False, default=list)
+    steps = Column(JSON, nullable=False, default=list)
+    expected_result = Column(Text, nullable=False)
+    source = Column(String(20), nullable=False)
+    source_ref = Column(Text, nullable=True)
+    # Not a foreign key: a promoted copy outlives its test case.
+    source_test_case_id = Column(UUID(as_uuid=True), nullable=True, index=True)
+    ai_provenance = Column(JSON, nullable=False, default=dict)
+    created_by = Column(String(255), nullable=False, default="")
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    __table_args__ = (
+        # Backstop for the service's case insensitive ref id check (AC-13).
+        Index("uq_golden_test_cases_project_ref", "project_id", "ref_id", unique=True),
+    )
+
+
+class GoldenScoreDB(Base):
+    """The stored LLM judgment of one test case against its project's golden set (spec 0023)."""
+    __tablename__ = "golden_scores"
+
+    test_case_id = Column(UUID(as_uuid=True), ForeignKey("test_cases.id", ondelete="CASCADE"), primary_key=True)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    score = Column(Float, nullable=False)
+    verdict = Column(String(20), nullable=False)
+    reason = Column(String(200), nullable=False, default="")
+    golden_test_case_id = Column(
+        UUID(as_uuid=True), ForeignKey("golden_test_cases.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    golden_ref_id = Column(String(50), nullable=True)
+    golden_title = Column(String(200), nullable=True)
+    test_case_hash = Column(String(64), nullable=False)
+    golden_set_fingerprint = Column(String(64), nullable=False)
+    ai_provenance = Column(JSON, nullable=False, default=dict)
+    scored_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)

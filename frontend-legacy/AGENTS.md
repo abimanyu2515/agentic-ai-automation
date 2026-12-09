@@ -21,6 +21,7 @@ The frontend is a vanilla HTML, CSS, and JavaScript single page application serv
 | `frontend-legacy/js/agent-activity.js` | "What the agents are doing" panel: `start` polls the steps of a request, `follow` takes steps from an open stream |
 | `frontend-legacy/js/sidebar-toggle.js` | Sidebar open/close button, Ctrl+B shortcut, and the collapsed state hint in `localStorage` |
 | `frontend-legacy/js/healing-runs.js` | Self healing runs section of the Execution Workspace page, and the healing card of the live and finished run views |
+| `frontend-legacy/js/golden-dataset.js` | Golden dataset panel of the Test Cases page (spec 0023): import preview, hand edits, promote, and scoring runs it polls |
 | `frontend-legacy/css/styles.css` | Global layout, themes, forms, tables, and dashboard styling |
 
 ## Conventions

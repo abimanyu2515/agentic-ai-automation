@@ -106,11 +106,27 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.config.settings import get_settings
+from backend.models.golden import (
+    GoldenCaseInput,
+    GoldenImportConfirm,
+    GoldenJiraPreviewRequest,
+    GoldenPromoteRequest,
+    GoldenScoringRunRequest,
+)
+from backend.services.golden_dataset_service import (
+    GoldenDatasetService,
+    GoldenImportError,
+    check_extension,
+    read_limited,
+    template_csv,
+)
+from backend.services.golden_scoring_jobs import NoGoldenCases, RunAlreadyGoing, get_golden_scoring_jobs
+from backend.services.golden_scoring_service import GoldenScoringService
 from backend.services.project_service import ProjectService
 from backend.services.workflow_service import WorkflowService
 from backend.services.grounded_playwright_service import GroundedPlaywrightScriptService
 from backend.services.script_generation_jobs import ScriptGenerationJobs
-from backend.schemas.project_dto import GoldenDatasetSummary, ProjectCreate, ProjectResponse
+from backend.schemas.project_dto import ProjectCreate, ProjectResponse
 from backend.repository.project_repository import ProjectURLConflictError, get_project_repository
 from backend.services.project_configuration import (
     ProjectConfigurationError,
@@ -193,11 +209,17 @@ from backend.dependencies.auth_dependencies import (
 from backend.services.auth_service import REFRESH, hash_password, verify_password, create_access_token, create_refresh_token, decode_token, signing_key
 from backend.services.artifact_manager import find_published_screenshot, find_run_artifact, remove_orphaned_run_folders
 from backend.services.audit_service import log_audit
-from backend.services.golden_dataset_service import GoldenDatasetError, GoldenDatasetService, summary as golden_dataset_summary
 from backend.services.project_membership import assign_user, release_deleted_project
 from backend.services.role_permissions import replace_role_permissions
 from backend.services.agent_activity import AgentActivityMiddleware, agent_activity_store, record_activity
 from backend.services.llm_context import LLMContextMiddleware
+from backend.database.request_session import (
+    RequestSessionMiddleware,
+    data_session,
+    end_request_session,
+    log_pool_exhausted,
+)
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from backend.services.token_usage_service import get_token_usage_service
 from backend.models.token_usage import TokenUsageFilters
 from backend.schemas.token_usage_dto import ModelPriceRow, TokenUsageCallsPage, TokenUsageSettings
@@ -276,6 +298,10 @@ app = FastAPI(
 )
 
 
+# Spec 0022: one database session per request. Added first, so it is the
+# innermost middleware: its send sees the route's own final message, and the
+# session ends before BackgroundTasks run.
+app.add_middleware(RequestSessionMiddleware)
 # Attributes LLM token usage to the route and project of each API request.
 app.add_middleware(LLMContextMiddleware)
 # Records agent steps for requests that send X-Activity-Id (live activity panel).
@@ -320,6 +346,17 @@ async def disable_frontend_asset_caching(request: Request, call_next):
     if request.url.path in {"/", "/index.html"} or request.url.path.startswith("/js/"):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@app.exception_handler(PoolTimeoutError)
+async def pool_exhausted_handler(request: Request, exc: PoolTimeoutError):
+    """Spec 0022, AC-8: no connection within pool_timeout is overload, not a bug."""
+    log_pool_exhausted()
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The server is busy, try again shortly"},
+        headers={"Retry-After": "5"},
+    )
 
 
 @app.exception_handler(UnsafeScriptError)
@@ -378,7 +415,7 @@ def on_startup():
         2. Seed default data (users, roles, permissions)
         3. Migrate legacy project credentials to secure vault
     """
-    from backend.database.db import SessionLocal, Base, engine, provider
+    from backend.database.db import Base, engine, provider
     import backend.database.db_models  # Ensure models are loaded and registered with Base metadata
     from backend.database.db_seeder import seed_database
     signing_key()  # stops startup when JWT_SECRET_KEY is missing or unsafe
@@ -391,11 +428,12 @@ def on_startup():
     # Spec 0009: mask `?secret=` in access lines and warn about empty secrets.
     install_access_log_filter()
     warn_missing_webhook_secrets()
-    db = SessionLocal()
-    try:
-        seed_database(db)
-    finally:
-        db.close()
+    with data_session() as db:
+        try:
+            seed_database(db)
+        except Exception:
+            db.rollback()
+            raise
     try:
         migrate_credentials_to_vault()
     except Exception as e:
@@ -432,6 +470,15 @@ def on_startup():
     # indexer worker, and the sweep of documents a restart left behind.
     knowledge_service.on_startup()
 
+    # Failure analysis (spec 0024, AC-12): runs a restart left `pending` are
+    # queued again or ended as fallback, on a background thread.
+    try:
+        from backend.services.failure_analysis_queue import get_failure_analysis_queue
+
+        get_failure_analysis_queue().start_sweep()
+    except Exception:
+        logging.getLogger(__name__).exception("Failure analysis sweep could not start")
+
     # Batch identity (spec 0012, AC-10): old JSON batch runs move their batch
     # id out of test_cycle_id, once.
     try:
@@ -451,6 +498,17 @@ def on_startup():
     from backend.services.healing_report_service import healing_digest_worker
     asyncio.create_task(healing_digest_worker())
 
+@app.on_event("shutdown")
+def on_shutdown_failure_analysis():
+    """Spec 0024, AC-11: cancel queued analyses; never wait for running ones."""
+    try:
+        from backend.services.failure_analysis_queue import get_failure_analysis_queue
+
+        get_failure_analysis_queue().shutdown()
+    except Exception:
+        logging.getLogger(__name__).exception("Failure analysis queue shutdown failed")
+
+
 # Initialize application services
 project_service = ProjectService()
 workflow_service = WorkflowService()
@@ -467,7 +525,6 @@ object_repository_scan_service = ObjectRepositoryScanService(object_repository_s
 locator_healing_service = LocatorHealingService()
 script_repair_service = ScriptRepairService()
 healing_run_service = HealingRunService()
-golden_dataset_service = GoldenDatasetService()
 
 
 def _script_heal_response(heal) -> ScriptHealResponse:
@@ -605,7 +662,6 @@ def resolve_project_response(p, all_projects=None) -> ProjectResponse:
         visual_gate_mode=getattr(p, "visual_gate_mode", "warn"),
         visual_threshold_percent=getattr(p, "visual_threshold_percent", 0.1),
         visual_mask_selectors=list(getattr(p, "visual_mask_selectors", None) or []),
-        golden_dataset=golden_dataset_summary(p),
         readiness=readiness_for_project(p, owner_projects),
     )
 
@@ -862,42 +918,6 @@ def get_project(
     return resolve_project_response(p)
 
 
-# Golden dataset (spec 0014, AC-24, AC-25). Plain `def` routes, so FastAPI
-# parses the file in its thread pool.
-
-def _golden_audit(db: Session, user: UserDB, project_id: UUID):
-    return lambda action, changes: log_audit(db, user.id, project_id, action, "PROJECT", changes)
-
-
-@app.put("/api/v1/projects/{project_id}/golden-dataset", response_model=GoldenDatasetSummary)
-def upload_golden_dataset(
-    project_id: UUID,
-    file: UploadFile = File(...),
-    user: UserDB = Depends(require_project_permission("Projects", "edit")),
-    db: Session = Depends(get_db),
-):
-    project = project_service.get_project(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-    try:
-        return golden_dataset_service.upload(
-            project, file.file, file.filename or "", user.id, audit=_golden_audit(db, user, project_id)
-        )
-    except GoldenDatasetError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
-
-
-@app.delete("/api/v1/projects/{project_id}/golden-dataset", status_code=status.HTTP_204_NO_CONTENT)
-def delete_golden_dataset(
-    project_id: UUID,
-    user: UserDB = Depends(require_project_permission("Projects", "edit")),
-    db: Session = Depends(get_db),
-):
-    project = project_service.get_project(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-    golden_dataset_service.remove(project, audit=_golden_audit(db, user, project_id))
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 class DashboardRecentExecution(BaseModel):
     id: UUID
     test_case_id: UUID
@@ -1992,38 +2012,210 @@ def get_test_cases(
         raise HTTPException(status_code=500, detail=str(exc))
 
 
-# Golden dataset comparison (spec 0014, AC-26, AC-27). Registered before the
-# /testcases/{test_case_id} routes so `golden-dataset-comparison` is never read as an id.
-
+# Registered before /testcases/{test_case_id} so the path is never read as an id.
+# Spec 0023, AC-21: reads stored scores only; stays on TestCases.view.
 @app.get("/api/v1/projects/{project_id}/testcases/golden-dataset-comparison")
 def golden_dataset_comparison(
     project_id: UUID,
     requirement_id: Optional[UUID] = Query(None),
     user: UserDB = Depends(require_project_permission("TestCases", "view")),
 ):
-    project = project_service.get_project(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
     test_cases = project_service.get_test_cases_for_project(project_id)
     if requirement_id is not None:
         scenario_ids = {
             s.id for s in project_service.get_scenarios_for_project(project_id) if s.requirement_id == requirement_id
         }
         test_cases = [tc for tc in test_cases if tc.scenario_id in scenario_ids]
-    rows = [
-        {
-            "id": tc.id,
-            "test_case_ref_id": tc.test_case_ref_id,
-            "title": tc.title,
-            "steps": tc.steps,
-            "expected_result": tc.expected_result,
-        }
-        for tc in test_cases
-    ]
+    return GoldenScoringService().comparison(project_id, test_cases)
+
+
+# Golden dataset per project (spec 0023). Fixed /golden-cases paths stay
+# registered before /golden-cases/{golden_id}.
+
+def _golden_error(exc: GoldenImportError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.get("/api/v1/projects/{project_id}/golden-cases")
+def list_golden_cases(
+    project_id: UUID,
+    gaps_only: bool = False,
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "view")),
+):
+    return GoldenDatasetService().list_view(
+        project_id,
+        project_service.get_test_cases_for_project(project_id),
+        gaps_only=gaps_only,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.get("/api/v1/projects/{project_id}/golden-cases/template.csv")
+def download_golden_template(
+    project_id: UUID,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "view")),
+):
+    return Response(
+        content=template_csv(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="golden-cases-template.csv"'},
+    )
+
+
+@app.post("/api/v1/projects/{project_id}/golden-cases", status_code=status.HTTP_201_CREATED)
+def add_golden_case(
+    project_id: UUID,
+    body: GoldenCaseInput,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "create")),
+):
     try:
-        return golden_dataset_service.compare_project(project, rows)
-    except GoldenDatasetError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+        return GoldenDatasetService().add_case(project_id, body, user.email)
+    except GoldenImportError as exc:
+        raise _golden_error(exc)
+
+
+@app.delete("/api/v1/projects/{project_id}/golden-cases")
+def delete_all_golden_cases(
+    project_id: UUID,
+    confirm: bool = False,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "delete")),
+    db: Session = Depends(get_db),
+):
+    if not confirm:
+        raise HTTPException(status_code=400, detail="Deleting every golden case needs confirm=true")
+    deleted = GoldenDatasetService().delete_all(project_id)
+    log_audit(db, user.id, project_id, "DELETE_ALL", "GOLDEN_DATASET", {"deleted": deleted})
+    return {"deleted": deleted}
+
+
+@app.post("/api/v1/projects/{project_id}/golden-cases/promote")
+def promote_to_golden(
+    project_id: UUID,
+    body: GoldenPromoteRequest,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "create")),
+    db: Session = Depends(get_db),
+):
+    try:
+        result = GoldenDatasetService().promote(
+            project_id, body, project_service.get_test_cases_for_project(project_id), user.email,
+        )
+    except GoldenImportError as exc:
+        raise _golden_error(exc)
+    log_audit(db, user.id, project_id, "PROMOTE", "GOLDEN_DATASET", {
+        "promoted": result.promoted, "refreshed": result.refreshed, "skipped": len(result.skipped),
+    })
+    return result
+
+
+@app.post("/api/v1/projects/{project_id}/golden-cases/import/preview")
+def preview_golden_import(
+    project_id: UUID,
+    file: UploadFile = File(...),
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "create")),
+):
+    service = GoldenDatasetService()
+    try:
+        check_extension(file.filename or "")
+        data = read_limited(file.file, service.limits.max_upload_bytes)
+        return service.preview_upload(file.filename or "", data)
+    except GoldenImportError as exc:
+        raise _golden_error(exc)
+
+
+@app.post("/api/v1/projects/{project_id}/golden-cases/import/jira/preview")
+def preview_golden_jira_import(
+    project_id: UUID,
+    body: GoldenJiraPreviewRequest,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "create")),
+):
+    try:
+        return GoldenDatasetService().preview_jira(body.jql)
+    except GoldenImportError as exc:
+        raise _golden_error(exc)
+
+
+@app.post("/api/v1/projects/{project_id}/golden-cases/import/confirm")
+def confirm_golden_import(
+    project_id: UUID,
+    body: GoldenImportConfirm,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "create")),
+    db: Session = Depends(get_db),
+):
+    try:
+        result = GoldenDatasetService().confirm(project_id, body, user.email)
+    except GoldenImportError as exc:
+        raise _golden_error(exc)
+    log_audit(db, user.id, project_id, "IMPORT", "GOLDEN_DATASET", {
+        "mode": body.mode, "source": body.source, "source_ref": body.source_ref, **result.model_dump(),
+    })
+    return result
+
+
+@app.put("/api/v1/projects/{project_id}/golden-cases/{golden_id}")
+def update_golden_case(
+    project_id: UUID,
+    golden_id: UUID,
+    body: GoldenCaseInput,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "edit")),
+):
+    try:
+        return GoldenDatasetService().update_case(project_id, golden_id, body, user.email)
+    except GoldenImportError as exc:
+        raise _golden_error(exc)
+
+
+@app.delete("/api/v1/projects/{project_id}/golden-cases/{golden_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_golden_case(
+    project_id: UUID,
+    golden_id: UUID,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "delete")),
+):
+    try:
+        GoldenDatasetService().delete_case(project_id, golden_id)
+    except GoldenImportError as exc:
+        raise _golden_error(exc)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post("/api/v1/projects/{project_id}/golden-scoring-runs", status_code=status.HTTP_202_ACCEPTED)
+def start_golden_scoring_run(
+    project_id: UUID,
+    body: GoldenScoringRunRequest | None = None,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "create")),
+    db: Session = Depends(get_db),
+):
+    rescore_all = bool(body and body.rescore_all)
+
+    def audit(job):
+        # AC-25: written in the request, before the worker thread starts.
+        log_audit(db, user.id, project_id, "SCORE_RUN", "GOLDEN_DATASET", {
+            "run_id": str(job.id), "total": job.total, "rescore_all": rescore_all,
+        })
+
+    try:
+        job = get_golden_scoring_jobs().start_run(
+            project_id, project_service.get_test_cases_for_project(project_id), rescore_all, before_start=audit,
+        )
+    except NoGoldenCases:
+        raise HTTPException(status_code=422, detail="project has no golden cases")
+    except RunAlreadyGoing as exc:
+        raise HTTPException(status_code=409, detail={"message": "A scoring run is already going", "run_id": str(exc.run_id)})
+    return {"run_id": str(job.id), "total": job.total}
+
+
+@app.get("/api/v1/projects/{project_id}/golden-scoring-runs/{run_id}")
+def get_golden_scoring_run(
+    project_id: UUID,
+    run_id: UUID,
+    user: UserDB = Depends(require_project_permission("GoldenDataset", "view")),
+):
+    job = get_golden_scoring_jobs().get(project_id, run_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    return job.view()
 
 
 # Script heals (spec 0011, AC-12, AC-13). Registered before the
@@ -2671,7 +2863,9 @@ def get_execution_stream(
     # refusal is a plain HTTP error. An open stream is never cut off.
     _require_test_case_in_project(project_id, test_case_id)
     tc_id_str = str(test_case_id)
-    
+    # Spec 0022, AC-6: the open stream holds no database connection.
+    end_request_session()
+
     async def event_generator():
         # Clear out previous runs first so connections don't bleed
         from backend.services.workflow_service import active_execution_events
@@ -2752,6 +2946,8 @@ def get_batch_stream(
     # Spec 0012, AC-17: only this project's tracked batch streams. Anything else
     # (unknown id, not a UUID, another project's batch, a restart) gets one
     # untracked Error event and the stream ends.
+    # Spec 0022, AC-6: the open stream holds no database connection.
+    end_request_session()
     if ExecutionService.batch_log_state(project_id, batch_id) is None:
         async def untracked_generator():
             yield f"data: {json.dumps(UNTRACKED_BATCH_EVENT)}\n\n"
@@ -2809,8 +3005,13 @@ def get_healing_run(
 @app.get("/api/v1/projects/{project_id}/executions", response_model=list[ExecutionResult])
 def list_execution_results(
     project_id: UUID,
+    batch_id: UUID | None = None,
     user: UserDB | None = Depends(workspace_or_project_permission("Executions", "view")),
 ):
+    # Spec 0024, AC-16: `batch_id` keeps only that batch's runs in this
+    # project; another project's batch id gives an empty list.
+    if batch_id is not None:
+        return project_service.get_execution_results_for_batch(project_id, batch_id)
     return project_service.get_execution_results(project_id)
 
 
@@ -2875,6 +3076,8 @@ def get_execution_detail(
                 "suggest_retry", "retest_pending_candidate", "failing_step", "evidence", "confidence",
                 "flaky_score", "frontend_error_detected", "frontend_error_details", "run_history_summary",
                 "jira_bug_id", "jira_bug_url", "bug_report_id", "heal_rerun_of", "heal_ids",
+                # Spec 0024, AC-13: the badge and polling read these.
+                "analysis_status", "analyzed_at",
             }),
         },
         "timeline": timeline,
@@ -4901,33 +5104,31 @@ def reset_demo_data(
 
 def _chat_approval_audit(user_id, project_id, action: str, module: str, changes: dict) -> None:
     """Chat decisions get the same audit entries as the review screens (spec 0015, AC-7)."""
-    from backend.database.db import SessionLocal
-
-    db = SessionLocal()
-    try:
-        log_audit(db, UUID(str(user_id)) if user_id else None, project_id, action, module, changes)
-    finally:
-        db.close()
+    with data_session() as db:
+        try:
+            log_audit(db, UUID(str(user_id)) if user_id else None, project_id, action, module, changes)
+        except Exception:
+            db.rollback()
+            raise
 
 
 def _chat_action_audit(event: str, *, user_id, project_id, action: dict) -> None:
     """AC-22: one audit entry per confirm, cancel, and final result. Runs in
     worker threads too, so it opens its own session."""
-    from backend.database.db import SessionLocal
-
     permission = action.get("permission") or {}
-    db = SessionLocal()
-    try:
-        log_audit(
-            db,
-            UUID(str(user_id)) if user_id else None,
-            project_id,
-            f"CHAT_ACTION_{event}",
-            permission.get("module") or "CHAT",
-            action_audit_fields(event, action),
-        )
-    finally:
-        db.close()
+    with data_session() as db:
+        try:
+            log_audit(
+                db,
+                UUID(str(user_id)) if user_id else None,
+                project_id,
+                f"CHAT_ACTION_{event}",
+                permission.get("module") or "CHAT",
+                action_audit_fields(event, action),
+            )
+        except Exception:
+            db.rollback()
+            raise
 
 
 # The executor reads workflow_service through the module global so tests can swap it.
@@ -4975,6 +5176,9 @@ def post_chat_message(
         )
     except ChatError as exc:
         raise _chat_http_error(exc)
+    # Spec 0022, AC-6: the turn holds plain values only; the open stream holds
+    # no database connection.
+    end_request_session()
     return StreamingResponse(
         guard_disconnect(request, chat_service.stream_turn(turn)),
         media_type="text/event-stream",
@@ -4996,6 +5200,7 @@ def retry_chat_message(
         turn = chat_service.prepare_retry(project, user.id, thread_id, allowed_actions=allowed)
     except ChatError as exc:
         raise _chat_http_error(exc)
+    end_request_session()  # spec 0022, AC-6
     return StreamingResponse(
         guard_disconnect(request, chat_service.stream_turn(turn)),
         media_type="text/event-stream",
@@ -5009,12 +5214,14 @@ def post_chat_help(
     request: Request,
     user: UserDB = Depends(get_current_user),
 ):
+    user_id = user.id  # a plain value: the user row detaches below
     try:
-        chat_service.check_rate_limit(user.id)
+        chat_service.check_rate_limit(user_id)
     except ChatError as exc:
         raise _chat_http_error(exc)
+    end_request_session()  # spec 0022, AC-6
     return StreamingResponse(
-        guard_disconnect(request, chat_service.stream_help(user.id, payload.content, payload.history)),
+        guard_disconnect(request, chat_service.stream_help(user_id, payload.content, payload.history)),
         media_type="text/event-stream",
         headers=_SSE_HEADERS,
     )

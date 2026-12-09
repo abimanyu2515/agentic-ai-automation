@@ -155,3 +155,13 @@ def test_cors_never_allows_credentials_with_a_wildcard_origin():
                 assert "*" not in (options.get("allow_origins") or []), (
                     "CORS sends credentials while any origin is allowed: cookie reads would leak"
                 )
+
+
+def test_get_current_user_never_blocks_the_event_loop():
+    """Regression: as `async def`, its first query waited for a pooled database
+    connection on the event loop. With the pool busy that froze the loop, so no
+    finished request could return its connection and the server hung. A sync
+    dependency runs on a worker thread instead."""
+    import inspect
+
+    assert not inspect.iscoroutinefunction(get_current_user)

@@ -187,13 +187,15 @@ Every failed or errored run is triaged by `LogAnalysisService`, on all three exe
 | Path | Where triage runs | Then |
 |---|---|---|
 | Single run (LangGraph) | `ExecutionAnalysisAgent` node | BugReportingAgent, ReportAgent |
-| Batch run | `ExecutionService.start_batch_run`, per failed item, before saving | Bug report draft for a Product Bug; saved; Story sync |
-| Workspace webhook | `ExecutionService.triage_saved_execution`, as a background task after the result is saved, so the webhook responds without waiting for the LLM | Triage fields saved onto the stored result |
+| Batch run | The failure analysis queue (`backend/services/failure_analysis_queue.py`, spec 0024), after the item is saved `pending` and its per item steps ran | Only the analysis fields saved; bug report draft for a Product Bug; knowledge entry and reports refreshed; one Jira analysis comment |
+| Workspace webhook | The same queue, after the result is saved `pending`, so the webhook responds without waiting for the LLM | Same as the batch run |
 
 How it works:
 - **Inputs.** It reads `report.json`, `trace.zip` and `error-context.md` from the run folder (text only, redacted, size-capped), plus the test's last 10 runs.
 - **Output.** It stores the category, root cause, failing step, quoted evidence, confidence and flaky score on the `ExecutionResult`.
-- **Batch events.** A batch shows `Analysing failure logs for <test>...` and `Triage complete for <test>: <category>` events.
+- **Status.** `analysis_status` is `pending` while a UI or batch run waits in the queue, then `done` (LLM analysis), `fallback` (the LLM call failed, or a restart left it pending past `failure_analysis.sweep_max_age_hours`), or `skipped` (a blocked script, analysed inline with no LLM call). Passed and skipped runs keep it null. The details view, the history list, and the batch observer show "Analysis running" or "Analysing" and poll until it lands.
+- **Queue.** `failure_analysis.workers` (default 2) analyses run at once. A startup sweep queues runs a restart left `pending` again. The queue writes only through `save_execution_analysis`, which changes a run only while it is still `pending`, so a stale save never undoes an analysis.
+- **Batch events.** A batch shows `Failure analysis queued for <test>` per failed item, and its Completed line says how many analyses are still running.
 - **Never blocks a run.** A triage error never fails a run, a batch, or a webhook. An LLM failure saves the fallback category `Test Environment Issue`.
 - **Bug reports.** After triage, a `Product Bug` gets a bug report draft (`BugReportService`) on every path. Jira bugs are filed only when a person submits the draft, or by project auto-submit. `sync_execution_finished` updates the Story but no longer creates bugs.
 

@@ -6,7 +6,6 @@ It owns requirement IDs, but requirements remain unaware of their project parent
 """
 
 from datetime import datetime, timezone
-from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
@@ -46,14 +45,6 @@ class Project(BaseModel):
     visual_gate_mode: VisualGateModeSetting = "warn"
     visual_threshold_percent: float = Field(default=0.1, ge=0.0, le=100.0)
     visual_mask_selectors: list[str] = Field(default_factory=list, max_length=MAX_MASK_SELECTORS)
-    # Spec 0014, AC-24: the project's golden dataset file. All None without one.
-    # Written only by GoldenDatasetService; the file path is derived, never stored.
-    golden_dataset_filename: str | None = Field(default=None, max_length=255)
-    golden_dataset_format: Literal["pdf", "csv"] | None = None
-    golden_dataset_size: int | None = Field(default=None, ge=0)
-    golden_dataset_case_count: int | None = Field(default=None, ge=1)
-    golden_dataset_uploaded_at: datetime | None = None
-    golden_dataset_uploaded_by: UUID | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     requirements: list[UUID] = Field(default_factory=list)
     is_deleted: bool = False

@@ -38,7 +38,10 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/dashboard_metrics.py` | Dashboard metric computation, shared by the dashboard and chat tools |
 | `backend/services/project_membership.py` | Project memberships (`project_users`) for both stores: `assign_user`, the JSON store placeholder `projects` row, and `release_deleted_project` |
 | `backend/services/role_permissions.py` | `replace_role_permissions`: checks every ID, then replaces a role's permission set (the admin permission matrix) |
-| `backend/services/golden_dataset_service.py` | Parses the golden dataset PDF and scores each test case against it (the Test Cases table's match column) |
+| `backend/services/golden_dataset_service.py` | Each project's golden cases (spec 0023): upload parsing, row checks, import preview (file and Jira) and confirm, hand edits, promote, the panel list |
+| `backend/services/golden_extraction.py` | LLM extraction of golden cases from PDF, DOCX, and Jira issues (spec 0023): document text, chunking, the Jira description flattener, two attempts per chunk |
+| `backend/services/golden_scoring_service.py` | Judges a test case against its project's golden cases (shortlist, LLM judge, verdict bands) and reads stored scores for the match column |
+| `backend/services/golden_scoring_jobs.py` | In memory golden scoring runs, one per project; the page polls them |
 | `backend/services/object_repository_service.py` | Object repository rules: CRUD, recon and harvest ingest (`ingest_recon`), run markers, detection score |
 | `backend/services/object_repository_script.py` | Inserts (render) and removes (strip) the `orx` block in scripts, and rewrites recorded selectors to keys |
 | `backend/services/object_repository_harvest.py` | Shared extractor loading, harvest parsing, redaction, and path normalization |
@@ -74,6 +77,7 @@ Services contain backend business behavior that supports API routes and workflow
 * Capture the selected project configuration before queueing execution work.
 * Construct `LLMService(role=..., agent="<agent_name>")` so token usage is attributed. New `WorkflowService` operations get `@llm_operation("<name>")`.
 * Wrap callables handed to a `ThreadPoolExecutor` with `run_in_context(fn)`; otherwise LLM calls in worker threads lose their project and run attribution, and agent steps never reach the activity panel. The same goes for `threading.Thread` targets.
+* `run_in_context` also leaves the request's database session behind (spec 0022, AC-7), so worker thread work gets short sessions of its own. Never hand an ORM object loaded in the request to that work; pass ids and plain values.
 
 ## Gotchas
 
@@ -99,7 +103,8 @@ Services contain backend business behavior that supports API routes and workflow
 * Get the retriever with `get_retriever()`. With RAG off it is a `NullRetriever`.
 * A user has one membership per project (unique index `uq_project_users_project_id_user_id`). `assign_user` changes the role of an existing membership, and turns a second insert that loses a race into the same role change.
 * Memberships live in SQL for both stores, so the project repository never removes them. Deleting a project calls `release_deleted_project`, which removes its memberships and marks the SQL `projects` row deleted (only the placeholder row with the JSON store).
-* `GoldenDatasetService` reads one PDF, `Sample-TestCases_HotelApplication.pdf`, from the working directory for every project; golden datasets are not project data yet. With the file missing, every test case reports `match_found: false`.
+* Golden cases and scores are project data (spec 0023). Every golden read and write takes the `project_id`, and the scorer only sees the test case's own project. The comparison route reads stored scores only; it never calls the LLM.
+* A golden score's verdict comes from its score bands, never from the LLM. The judge sees candidates as `C1` to `C3`, never their ref ids, so PII masking cannot garble them.
 * Knowledge indexer queue items carry IDs only, and every remote RAGFlow delete is saved as a `KnowledgeRemoteDelete` row before it is sent (spec 0007).
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

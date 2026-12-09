@@ -241,6 +241,27 @@ class VisualConfig(BaseModel):
         return f"{self.viewport_width}x{self.viewport_height}"
 
 
+class GoldenDatasetConfig(BaseModel):
+    """Golden dataset limits (spec 0023)."""
+    max_upload_mb: int = Field(default=10, ge=1)
+    max_cases: int = Field(default=2000, ge=1)
+    extract_chunk_chars: int = Field(default=20000, ge=1000)
+    max_extract_chunks: int = Field(default=10, ge=1)
+    jira_page_size: int = Field(default=100, ge=1, le=100)
+    shortlist_size: int = Field(default=3, ge=1, le=3)
+    shortlist_min_similarity: float = Field(default=0.2, ge=0, le=1)
+    match_threshold: float = Field(default=80, ge=0, le=100)
+    partial_threshold: float = Field(default=60, ge=0, le=100)
+    judge_timeout_seconds: int = Field(default=60, ge=1)
+    extract_timeout_seconds: int = Field(default=180, ge=1)
+
+
+class FailureAnalysisConfig(BaseModel):
+    """The background failure analysis queue for UI and batch runs (spec 0024)."""
+    workers: int = Field(default=2, ge=1)
+    sweep_max_age_hours: float = Field(default=24, gt=0)
+
+
 class ChatConfig(BaseModel):
     """Chat assistant (spec 0005). Defaults live under `chat:` in
     default_config.yaml; CHAT_* env vars override them."""
@@ -362,6 +383,8 @@ class Settings(BaseSettings):
     object_repository: ObjectRepositoryConfig = ObjectRepositoryConfig()
     accessibility: AccessibilityConfig = AccessibilityConfig()
     visual: VisualConfig = VisualConfig()
+    golden_dataset: GoldenDatasetConfig = GoldenDatasetConfig()
+    failure_analysis: FailureAnalysisConfig = FailureAnalysisConfig()
     chat: ChatConfig = ChatConfig()
     token_usage: TokenUsageConfig = TokenUsageConfig()
     auth: AuthConfig = AuthConfig()
@@ -423,6 +446,8 @@ class Settings(BaseSettings):
         _override(raw, "rag", "index_retry_delays", "RAG_INDEX_RETRY_DELAYS", cast=_csv_floats)
         _override(raw, "rag", "delete_resweep_minutes", "RAG_DELETE_RESWEEP_MINUTES", cast=float)
         _override(raw, "rag", "workflow_retrieval_enabled", "RAG_WORKFLOW_RETRIEVAL_ENABLED", cast=_bool)
+        _override(raw, "failure_analysis", "workers", "FAILURE_ANALYSIS_WORKERS", cast=int)
+        _override(raw, "failure_analysis", "sweep_max_age_hours", "FAILURE_ANALYSIS_SWEEP_MAX_AGE_HOURS", cast=float)
         _override(raw, "rag", "top_k", "RAG_TOP_K", cast=int)
         _override(raw, "rag", "max_retrieval_attempts", "RAG_MAX_RETRIEVAL_ATTEMPTS", cast=int)
         _override(raw, "rag", "min_relevant_chunks", "RAG_MIN_RELEVANT_CHUNKS", cast=int)

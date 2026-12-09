@@ -10,7 +10,7 @@ from uuid import UUID
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
-from backend.database.db import SessionLocal
+from backend.database.request_session import data_session
 from backend.database.db_models import VisualBaselineDB, VisualReportDB
 from backend.models.visual import VisualBaseline, VisualReport, VisualReportStatus, VisualSource
 from backend.repository.visual_repository import ActiveVisualScanExists, VisualRepository
@@ -62,15 +62,14 @@ def _key(project_id, path_key, viewport):
 class PostgresVisualRepository(VisualRepository):
     @contextmanager
     def _session(self):
-        session = SessionLocal()
-        try:
-            yield session
-            session.commit()
-        except Exception:
-            session.rollback()
-            raise
-        finally:
-            session.close()
+        # The request's session inside a request, else a short one (spec 0022).
+        with data_session() as session:
+            try:
+                yield session
+                session.commit()
+            except Exception:
+                session.rollback()
+                raise
 
     # ---- reports -------------------------------------------------------
     def get(self, report_id):

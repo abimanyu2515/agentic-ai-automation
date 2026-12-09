@@ -319,7 +319,16 @@ class ProjectService:
         audit(action, {"test_case_id": str(tc.id), "old_status": old_status.value, "new_status": new_status.value})
 
     def delete_test_case(self, test_case_id: UUID) -> bool:
-        return self.repo.delete_test_case(test_case_id)
+        deleted = self.repo.delete_test_case(test_case_id)
+        if deleted:
+            # Spec 0023: a test case's golden score goes with it in both providers.
+            from backend.repository.golden_repository import get_golden_repository
+
+            try:
+                get_golden_repository().delete_score(test_case_id)
+            except Exception:
+                logger.exception("Golden score was not removed: test_case_id=%s", test_case_id)
+        return deleted
 
     def update_project(self, project_id: UUID, name: str, description: str, line_of_business: str = "general") -> Project | None:
         proj = self.repo.get_project(project_id)
@@ -345,6 +354,14 @@ class ProjectService:
             except Exception:
                 logger.exception("Accessibility reports were not removed: project_id=%s", project_id)
 
+            # Spec 0023: golden cases and scores go with the project.
+            from backend.repository.golden_repository import get_golden_repository
+
+            try:
+                get_golden_repository().delete_for_project(project_id)
+            except Exception:
+                logger.exception("Golden dataset was not removed: project_id=%s", project_id)
+
             # Spec 0013: visual reports, baselines, and their image files go with the project.
             try:
                 from backend.services.visual_regression_service import VisualRegressionService
@@ -364,6 +381,11 @@ class ProjectService:
 
     def save_execution_result(self, project_id: UUID, result: ExecutionResult) -> None:
         self.repo.save_execution_result(project_id, result)
+
+    def get_execution_results_for_batch(self, project_id: UUID, batch_id: UUID) -> list[ExecutionResult]:
+        """Spec 0024, AC-16: one batch's runs in this project, newest first like the full list."""
+        results = self.repo.get_execution_results_for_batch(project_id, batch_id)
+        return sorted(results, key=lambda result: result.executed_at, reverse=True)
 
     def get_scenario_notes(self, scenario_id: UUID) -> list[str]:
         return self.repo.get_scenario_notes(scenario_id)
