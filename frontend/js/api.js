@@ -1,4 +1,4 @@
-import { showToast } from './components.js?v=17';
+import { showToast } from './components.js?v=18';
 
 const API_BASE = '/api/v1';
 const TEST_CASE_GENERATION_TIMEOUT_MS = 20 * 60 * 1000;
@@ -807,6 +807,11 @@ export const API = {
   // Execution Results history
   async getExecutionResults(projectId, options = {}) {
     return request(`/projects/${projectId}/executions`, options);
+  },
+
+  // Spec 0024, AC-16: one batch's runs, for the observer's analysis tags.
+  async getBatchExecutionResults(projectId, batchId) {
+    return request(`/projects/${projectId}/executions?batch_id=${encodeURIComponent(batchId)}`);
   },
 
   // Spec 0011: saved self healing runs, running ones first. The run id is the execution id.

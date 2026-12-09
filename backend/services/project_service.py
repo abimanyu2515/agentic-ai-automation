@@ -381,6 +381,11 @@ class ProjectService:
     def save_execution_result(self, project_id: UUID, result: ExecutionResult) -> None:
         self.repo.save_execution_result(project_id, result)
 
+    def get_execution_results_for_batch(self, project_id: UUID, batch_id: UUID) -> list[ExecutionResult]:
+        """Spec 0024, AC-16: one batch's runs in this project, newest first like the full list."""
+        results = self.repo.get_execution_results_for_batch(project_id, batch_id)
+        return sorted(results, key=lambda result: result.executed_at, reverse=True)
+
     def get_scenario_notes(self, scenario_id: UUID) -> list[str]:
         return self.repo.get_scenario_notes(scenario_id)
 

@@ -100,6 +100,9 @@ class ProfessionalReportContext(BaseModel):
     # Spec 0013, AC-11: the run's visual regression section
     # (visual_report_section.visual_template_context); None hides it.
     visual: Optional[dict] = None
+    # Spec 0024, AC-5: the run's failure analysis section
+    # (failure_analysis_report_section.failure_analysis_template_context); None hides it.
+    failure_analysis: Optional[dict] = None
 
     # Metadata
     generated_at: datetime = Field(default_factory=datetime.utcnow)

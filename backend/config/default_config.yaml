@@ -169,6 +169,12 @@ golden_dataset:
   judge_timeout_seconds: 60
   extract_timeout_seconds: 180
 
+failure_analysis:
+  # AI failure analysis of failed UI and batch runs, in a background queue (spec 0024).
+  # FAILURE_ANALYSIS_* env vars override these.
+  workers: 2                  # analyses running at once, across UI runs, batches, and the startup sweep
+  sweep_max_age_hours: 24     # at startup, a run still pending and older than this becomes fallback
+
 chat:
   # Chat assistant (spec 0005). CHAT_* env vars override these.
   enabled: true

@@ -1,15 +1,16 @@
-import { API, ensureFreshLogin, needsFreshLogin, probeStreamStatus } from './api.js?v=42';
+import { API, ensureFreshLogin, needsFreshLogin, probeStreamStatus } from './api.js?v=43';
 import { ChatPanel } from './chat.js?v=20';
 import { OpenRows, ROW_VIEWS } from './chat-context.js?v=1';
 import { ObjectRepositoryView } from './object-repository.js?v=22';
 import { TokenUtilizationView } from './token-utilization.js?v=15';
-import { Components, aiLabel, escapeHTML, showToast } from './components.js?v=17';
+import { Components, aiLabel, escapeHTML, showToast } from './components.js?v=18';
 import { initSidebarToggle } from './sidebar-toggle.js?v=1';
 import { BugReportsView } from './bug-reports.js?v=13';
 import { AccessibilityScansPanel, renderAccessibilitySection } from './accessibility.js?v=14';
 import { AgentActivityPanel } from './agent-activity.js?v=9';
 import { VisualScansPanel, renderVisualSection } from './visual.js?v=8';
 import { GoldenDatasetPanel } from './golden-dataset.js?v=3';
+import { STILL_RUNNING_TEXT, analysisTagHtml, isAnalysisPending, pollAnalysis } from './analysis-poll.js?v=1';
 import { HealingRunsPanel, bindLiveHealingCard, healingProgressText, liveHealingCardHtml, savedHealingCardHtml } from './healing-runs.js?v=7';
 
 // Log analyser scores (0 to 1) shown as a percentage, or N/A when absent.
@@ -3492,6 +3493,7 @@ class App {
   renderExecutions() {
     const container = document.getElementById('executions-list-container');
     container.innerHTML = Components.ExecutionsTable(this.filteredExecutions);
+    this.followHistoryAnalyses();
   }
 
   // Self healing runs section of the Execution Workspace page (spec 0011).
@@ -3548,6 +3550,7 @@ class App {
     }
 
     const isBatch = execId.startsWith('BATCH-');
+    this.stopAnalysisPolls();
 
     if (!isBatch) {
       container.innerHTML = Components.Spinner("Loading execution details...");
@@ -3644,6 +3647,8 @@ class App {
                 <div id="obs-progress-bar" style="background-color: var(--color-success); width: 0%; height: 100%; transition: width 0.3s ease;"></div>
               </div>
               <div id="obs-batch-report-slot" style="margin-top: 12px;"></div>
+              ${isBatch ? '<p id="obs-batch-completed" role="status" hidden style="margin: 12px 0 0; font-size: 0.85rem; color: var(--text-primary);"></p>' : ''}
+              ${isBatch ? '<div id="obs-batch-analyses" aria-live="polite"></div>' : ''}
             </div>
           </div>
 
@@ -3833,10 +3838,130 @@ class App {
           if (isBatch && (data.status === 'Completed' || data.untracked !== true)) {
             showBatchReportButton();
           }
+          if (isBatch && data.status === 'Completed') {
+            // Spec 0024, AC-15: the Completed line carries how many failure
+            // analyses were still running when the batch ended. The log card
+            // is hidden, so show it here where the user can read it.
+            const completedLine = document.getElementById('obs-batch-completed');
+            if (completedLine && data.log) {
+              completedLine.textContent = data.log;
+              completedLine.hidden = false;
+            }
+            this.followBatchAnalyses(projectId, streamId);
+          }
         }
       };
     };
     openStream(true);
+  }
+
+  // Spec 0024: stop every failure analysis poll this page started.
+  stopAnalysisPolls() {
+    for (const key of ['executionAnalysisPoll', 'batchAnalysisPoll']) {
+      this[key]?.stop();
+      this[key] = null;
+    }
+  }
+
+  // Spec 0024, AC-13: while the analysis runs, poll the detail route and
+  // render the category and root cause in place once it lands.
+  followExecutionAnalysis(ex) {
+    this.executionAnalysisPoll?.stop();
+    this.executionAnalysisPoll = null;
+    if (!isAnalysisPending(ex) || !this.currentProject) return;
+    const projectId = this.currentProject.id;
+    const hash = window.location.hash;
+    this.executionAnalysisPoll = pollAnalysis({
+      load: () => API.getExecutionDetail(projectId, ex.id),
+      isPending: data => isAnalysisPending(data.execution),
+      isActive: () => window.location.hash === hash && Boolean(document.getElementById('analysis-running-badge')),
+      onData: data => {
+        if (!isAnalysisPending(data.execution)) this.renderHistoricalExecution(data);
+      },
+      onTimeout: () => {
+        const badge = document.getElementById('analysis-running-badge');
+        if (badge) badge.textContent = STILL_RUNNING_TEXT;
+      },
+    });
+  }
+
+  // Spec 0024, AC-15: each failed batch item shows "Analysing" until its
+  // analysis lands, matched by test case, from the list filtered by batch.
+  followBatchAnalyses(projectId, batchId) {
+    this.batchAnalysisPoll?.stop();
+    const slot = document.getElementById('obs-batch-analyses');
+    if (!slot) return;
+    const hash = window.location.hash;
+    const titleOf = testCaseId => this.testCases?.find(tc => tc.id === testCaseId)?.title || 'Test case';
+    const render = rows => {
+      const failed = (rows || []).filter(row => row.status === 'failed' || row.status === 'error');
+      if (!failed.length) {
+        slot.innerHTML = '';
+        return;
+      }
+      slot.innerHTML = `
+        <h3 style="font-size: 0.85rem; margin: 16px 0 8px;">Failure analyses</h3>
+        <ul style="list-style: none; margin: 0; padding: 0; display: grid; gap: 6px;">
+          ${failed.map(row => `
+            <li data-test-case-id="${escapeHTML(row.test_case_id)}" style="display: flex; justify-content: space-between; gap: 12px; font-size: 0.85rem;">
+              <span>${escapeHTML(titleOf(row.test_case_id))}</span>
+              <span>${Components.ExecutionAnalysisCell(row)}</span>
+            </li>`).join('')}
+        </ul>`;
+    };
+    const load = () => API.getBatchExecutionResults(projectId, batchId);
+    load().then(rows => {
+      if (window.location.hash !== hash) return;
+      render(rows);
+      if (!(rows || []).some(isAnalysisPending)) return;
+      this.batchAnalysisPoll = pollAnalysis({
+        load,
+        isPending: data => (data || []).some(isAnalysisPending),
+        isActive: () => window.location.hash === hash && document.getElementById('obs-batch-analyses') === slot,
+        onData: render,
+        onTimeout: () => {
+          slot.querySelectorAll('.analysis-tag[role="status"]').forEach(tag => { tag.textContent = STILL_RUNNING_TEXT; });
+        },
+      });
+    }).catch(err => console.warn('Batch analyses could not be loaded:', err));
+  }
+
+  // Spec 0024, AC-14: refresh the history rows still "Analysing", changing
+  // only their category and bug cells so scroll and open rows stay as they are.
+  followHistoryAnalyses() {
+    this.historyAnalysisPoll?.stop();
+    this.historyAnalysisPoll = null;
+    const container = document.getElementById('executions-list-container');
+    const pendingIds = new Set((this.filteredExecutions || []).filter(isAnalysisPending).map(ex => ex.id));
+    if (!pendingIds.size || !this.currentProject || !container) return;
+    const projectId = this.currentProject.id;
+    const cell = (kind, id) => container.querySelector(`td[data-${kind}-cell="${CSS.escape(String(id))}"]`);
+    const stillVisible = () => [...pendingIds].some(id => cell('analysis', id));
+    this.historyAnalysisPoll = pollAnalysis({
+      load: () => API.getExecutionResults(projectId),
+      isPending: () => pendingIds.size > 0,
+      isActive: () => container.isConnected && container.offsetParent !== null && stillVisible(),
+      onData: rows => {
+        for (const row of rows || []) {
+          if (!pendingIds.has(row.id) || isAnalysisPending(row)) continue;
+          pendingIds.delete(row.id);
+          for (const list of [this.executions, this.filteredExecutions]) {
+            const cached = (list || []).find(ex => ex.id === row.id);
+            if (cached) Object.assign(cached, row);
+          }
+          const analysisCell = cell('analysis', row.id);
+          if (analysisCell) analysisCell.innerHTML = Components.ExecutionAnalysisCell(row);
+          const bugCell = cell('bug', row.id);
+          if (bugCell) bugCell.innerHTML = Components.ExecutionBugCell(row);
+        }
+      },
+      onTimeout: () => {
+        for (const id of pendingIds) {
+          const tag = cell('analysis', id)?.querySelector('.analysis-tag');
+          if (tag) tag.textContent = STILL_RUNNING_TEXT;
+        }
+      },
+    });
   }
 
   renderHistoricalExecution(data) {
@@ -3901,7 +4026,14 @@ class App {
     }).join('<div style="flex-grow: 1; height: 2px; background: var(--border-color); margin-top: 12px; max-width: 40px;"></div>');
 
     let triageHtml = `<div style="color: var(--text-muted); font-size: 0.85rem;">No triage findings for successful run.</div>`;
-    if (ex.failure_category && ex.failure_category !== 'None') {
+    if (isAnalysisPending(ex)) {
+      // Spec 0024, AC-13: the analysis lands in the background; polling swaps this out.
+      triageHtml = `
+        <div style="display: flex; align-items: center; gap: 10px;">
+          ${analysisTagHtml(ex, { details: true, id: 'analysis-running-badge' })}
+          <span style="color: var(--text-muted); font-size: 0.85rem;">The category and root cause appear here when the AI failure analysis finishes.</span>
+        </div>`;
+    } else if (ex.failure_category && ex.failure_category !== 'None') {
       triageHtml = `
         <div style="display: grid; grid-template-columns: 1fr 1.5fr; gap: 20px;">
           <div>
@@ -3909,6 +4041,7 @@ class App {
               <span class="badge ${ex.failure_category === 'Product Bug' ? 'badge-rejected' : 'badge-review'}" style="font-size: 0.85rem; padding: 4px 10px;">
                 ${escapeHTML(ex.failure_category)}
               </span>
+              ${analysisTagHtml(ex, { details: true })}
               ${aiLabel(ex.ai_provenance?.analysis, { label: 'AI suggestion' })}
             </div>
             <div style="font-size: 0.85rem; margin-bottom: 8px;"><strong>Suggest Retry:</strong> ${ex.suggest_retry ? 'Yes' : 'No'}</div>
@@ -4011,6 +4144,7 @@ class App {
     `;
       renderAccessibilitySection(document.getElementById('execution-accessibility'), this.currentProject.id, ex.id);
       renderVisualSection(document.getElementById('execution-visual'), this.currentProject.id, ex.id);
+      this.followExecutionAnalysis(ex);
     } catch (err) {
       container.innerHTML = `<div style="color: var(--color-danger); font-size: 0.88rem; padding: 24px;">Failed to render workspace details: ${escapeHTML(err.message)}</div>`;
     }
@@ -5357,7 +5491,10 @@ class App {
     document.getElementById('triage-execution-id').textContent = executionId;
     // Spec 0017: say when the category and root cause are an AI suggestion.
     const analysis = execution.ai_provenance?.analysis;
-    document.getElementById('triage-failure-category').textContent = (execution.failure_category || 'N/A')
+    // Spec 0024: a pending analysis says so instead of "N/A"; a fallback says it is one.
+    const categoryText = isAnalysisPending(execution) ? 'Analysis running'
+      : (execution.failure_category || 'N/A') + (execution.analysis_status === 'fallback' ? ' (fallback analysis)' : '');
+    document.getElementById('triage-failure-category').textContent = categoryText
       + (analysis ? ` (AI suggestion, ${analysis.model && analysis.model !== 'unrecorded' ? analysis.model : 'model not recorded'})` : '');
     document.getElementById('triage-root-cause').textContent = execution.root_cause_summary || 'N/A';
     document.getElementById('triage-trace-analysis').textContent = execution.trace_analysis || 'N/A';

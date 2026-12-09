@@ -29,10 +29,15 @@ Outputs (on each non-passed ExecutionResult):
     - failing_step, evidence, confidence, flaky_score, frontend_error_detected,
       frontend_error_details, run_history_summary
 
-The analysis itself lives in LogAnalysisService, which the batch and webhook
-execution paths also use. It reads the run's report.json, error-context.md and
-trace.zip (text only), plus earlier runs of the same test case. It falls back to
-"Test Environment Issue" with suggest_retry=True when the LLM call fails.
+The analysis itself lives in LogAnalysisService. Batch and webhook (UI) runs
+get the same analysis from the failure analysis queue (spec 0024,
+backend/services/failure_analysis_queue.py): they are saved `pending` first
+and analysed in the background. Here, `analyze` sets `analysis_status` to
+`done`, `fallback`, or `skipped` and `analyzed_at` directly.
+
+It reads the run's report.json, error-context.md and trace.zip (text only),
+plus earlier runs of the same test case. It falls back to "Test Environment
+Issue" with suggest_retry=True when the LLM call fails.
 """
 
 import time

@@ -259,6 +259,51 @@ def offline_log_analysis():
     LogAnalysisService.llm_service = original
 
 
+class RecordingFailureAnalysisQueue:
+    """Spec 0024: stands in for the failure analysis queue. It records what
+    was queued and runs nothing, so no test starts background analyses or the
+    startup sweep. A test that needs the real queue builds a FailureAnalysisQueue."""
+
+    def __init__(self):
+        self.enqueued = []
+
+    def enqueue(self, project_id, execution_id):
+        if execution_id in self.enqueued:
+            return False
+        self.enqueued.append(execution_id)
+        return True
+
+    def is_in_flight(self, execution_id):
+        return execution_id in self.enqueued
+
+    def count_in_flight(self, execution_ids):
+        return sum(1 for execution_id in set(execution_ids) if execution_id in self.enqueued)
+
+    def shutdown(self):
+        pass
+
+    def sweep_pending(self, repo=None):
+        return 0, 0
+
+    def start_sweep(self):
+        return None
+
+
+@pytest.fixture(autouse=True)
+def failure_analysis_queue():
+    """Every test gets a RecordingFailureAnalysisQueue. Restored by hand, like
+    offline_log_analysis."""
+    from backend.services import failure_analysis_queue as module
+
+    previous = module._queue
+    queue = RecordingFailureAnalysisQueue()
+    module.set_failure_analysis_queue(queue)
+    try:
+        yield queue
+    finally:
+        module.set_failure_analysis_queue(previous)
+
+
 @pytest.fixture(autouse=True)
 def offline_accessibility_enrichment():
     """Spec 0021, AC-4: unless a test injects an LLM, AccessibilityService uses

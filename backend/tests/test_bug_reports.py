@@ -389,28 +389,65 @@ def test_agent_requires_a_project_for_product_bugs(world):
         BugReportingAgent(bug_report_service=SimpleNamespace()).run(state)
 
 
-# ---------------------------------------------------------------- batch triage
+# ---------------------------------------------------------------- queued analysis
 
 
-def test_batch_triage_drafts_after_analysis():
-    from backend.services.execution_service import ExecutionService
+def test_queued_analysis_drafts_a_product_bug_and_saves_its_bug_fields():
+    # Spec 0024, AC-6: the queue drafts after the analysis, with the retrieved
+    # context, and stores the bug fields with their own targeted save.
+    from backend.models.execution_result import AnalysisStatus
+    from backend.services.failure_analysis_queue import FailureAnalysisQueue
 
-    case = SimpleNamespace(id=uuid4(), title="Refund", steps=["a"], expected_result="b", test_data={}, test_data_sets=[])
+    case = SimpleNamespace(id=uuid4(), title="Refund", steps=["a"], expected_result="b", scenario_id=None)
+    project_id = uuid4()
+    run = ExecutionResult(test_case_id=case.id, status=ExecutionStatus.FAILED, analysis_status=AnalysisStatus.PENDING)
+    report_id = uuid4()
     calls = []
 
+    class Repo:
+        def get_execution_result(self, pid, execution_id):
+            return run.model_copy(deep=True)
+
+        def get_test_case(self, test_case_id):
+            return case
+
+        def save_execution_analysis(self, pid, execution_id, fields):
+            calls.append(("analysis", fields["failure_category"], fields["analysis_status"]))
+            return True
+
+        def save_execution_bug_fields(self, pid, execution_id, fields):
+            calls.append(("bug_fields", fields))
+            return True
+
+        def rollback(self):
+            pass
+
     class Analysis:
-        def analyze(self, project_id, result, test_case=None, retrieved_context=None):
+        def analyze(self, pid, result, test_case=None, retrieved_context=None):
             result.failure_category = PRODUCT_BUG
+            result.analysis_status = AnalysisStatus.DONE
             return result
 
     class Drafts:
-        def draft_from_execution(self, project_id, result, test_case=None):
-            calls.append((result.failure_category, test_case))
+        def draft_from_execution(self, pid, result, test_case=None, retrieved_context=None):
+            calls.append(("draft", result.failure_category, test_case))
+            result.bug_report_id = report_id
 
-    service = ExecutionService(analysis_service=Analysis(), bug_report_service=Drafts())
-    service._triage(uuid4(), ExecutionResult(test_case_id=case.id, status=ExecutionStatus.FAILED), case)
-    service._triage(uuid4(), ExecutionResult(test_case_id=case.id, status=ExecutionStatus.PASSED), case)
-    assert calls == [(PRODUCT_BUG, case)]
+    service = SimpleNamespace(repo=Repo(), analysis_service=Analysis(), bug_report_service=Drafts())
+    queue = FailureAnalysisQueue(
+        service_factory=lambda: service,
+        settings=SimpleNamespace(rag=SimpleNamespace(workflow_retrieval_enabled=False)),
+        report_compiler=lambda *args: None,
+        knowledge_queue=lambda *args: None,
+        jira_comment=lambda *args: None,
+        session_release=lambda repo: None,
+    )
+    queue._run_job(project_id, run.id)
+    assert calls == [
+        ("analysis", PRODUCT_BUG, AnalysisStatus.DONE),
+        ("draft", PRODUCT_BUG, case),
+        ("bug_fields", {"bug_report_id": report_id}),
+    ]
 
 
 # ---------------------------------------------------------------- stores

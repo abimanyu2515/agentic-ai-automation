@@ -484,8 +484,16 @@ def test_agent_with_no_results_only_logs():
 # ---------------------------------------------------------------- execution service paths
 
 
-def test_finalize_execution_triages_failed_run_before_saving(monkeypatch):
+@pytest.fixture
+def analysis_queue(failure_analysis_queue):
+    """The recording queue conftest installs for every test (spec 0024)."""
+    return failure_analysis_queue
+
+
+def test_finalize_execution_saves_failed_run_pending_then_queues_it(monkeypatch, analysis_queue):
+    # Spec 0024, AC-2: no analysis before the save; the run is queued at the end.
     import backend.services.execution_service as execution_service
+    from backend.models.execution_result import AnalysisStatus
     from backend.services.execution_service import ExecutionService
 
     order = []
@@ -493,7 +501,10 @@ def test_finalize_execution_triages_failed_run_before_saving(monkeypatch):
 
     class Repo:
         def save_execution_result(self, project_id, result):
-            order.append(("save", result.failure_category))
+            order.append(("save", result.analysis_status))
+
+        def get_execution_result(self, project_id, execution_id):
+            return None
 
         def get_test_case(self, test_case_id):
             return case
@@ -501,38 +512,36 @@ def test_finalize_execution_triages_failed_run_before_saving(monkeypatch):
         def update_test_case(self, test_case):
             pass
 
-    class Analysis:
-        def analyze(self, project_id, result, test_case=None, retrieved_context=None):
-            order.append(("analyze", test_case))
-            result.failure_category = FLAKY_ISSUE
-            return result
-
+    analysis = RecordingAnalysis()
     monkeypatch.setattr(execution_service, "get_project_repository", lambda: Repo())
-    monkeypatch.setattr(execution_service, "emit_execution_completed", lambda *args: None)
+    monkeypatch.setattr(execution_service, "emit_execution_completed", lambda *args: order.append(("event",)))
     monkeypatch.setattr(ExecutionService, "apply_object_repository_markers", lambda *args: 0)
     monkeypatch.setattr(ExecutionService, "_queue_failure_knowledge", staticmethod(lambda *args: None))
 
-    service = ExecutionService(analysis_service=Analysis())
-    service.finalize_execution(uuid4(), {"test_case_id": str(case.id), "status": "failed", "error_message": "boom"})
-    assert order == [("analyze", case), ("save", FLAKY_ISSUE)]
+    service = ExecutionService(analysis_service=analysis)
+    result = service.finalize_execution(uuid4(), {"test_case_id": str(case.id), "status": "failed", "error_message": "boom"})
+    assert analysis.calls == []
+    assert order == [("save", AnalysisStatus.PENDING), ("event",)]
+    assert analysis_queue.enqueued == [result.id]
 
     order.clear()
     service.finalize_execution(uuid4(), {"test_case_id": str(case.id), "status": "passed"})
-    assert order == [("save", None)]
+    assert order == [("save", None), ("event",)]
+    assert analysis_queue.enqueued == [result.id]
 
 
-def test_webhook_finalize_saves_first_and_triages_in_background(monkeypatch):
+def test_webhook_repeat_keeps_the_saved_analysis_and_queues_nothing(monkeypatch, analysis_queue):
+    # Spec 0024, AC-10.
     import backend.services.execution_service as execution_service
+    from backend.models.execution_result import AnalysisStatus
     from backend.services.execution_service import ExecutionService
 
-    order = []
     stored = {}
     case = SimpleNamespace(id=uuid4(), title="Login", steps=["a"], expected_result="b", status=None)
 
     class Repo:
         def save_execution_result(self, project_id, result):
-            order.append(("save", result.failure_category))
-            stored[result.id] = result
+            stored[result.id] = result.model_copy(deep=True)
 
         def get_execution_result(self, project_id, execution_id):
             return stored.get(execution_id)
@@ -543,73 +552,64 @@ def test_webhook_finalize_saves_first_and_triages_in_background(monkeypatch):
         def update_test_case(self, test_case):
             pass
 
-    class Analysis:
-        def analyze(self, project_id, result, test_case=None, retrieved_context=None):
-            order.append(("analyze", test_case.title))
-            result.failure_category = PRODUCT_BUG
-            return result
-
-    class Tasks:
-        def __init__(self):
-            self.tasks = []
-
-        def add_task(self, func, *args):
-            self.tasks.append((func, args))
-
     monkeypatch.setattr(execution_service, "get_project_repository", lambda: Repo())
     monkeypatch.setattr(execution_service, "emit_execution_completed", lambda *args: None)
     monkeypatch.setattr(ExecutionService, "apply_object_repository_markers", lambda *args: 0)
     monkeypatch.setattr(ExecutionService, "_queue_failure_knowledge", staticmethod(lambda *args: None))
 
-    tasks = Tasks()
-    result = ExecutionService(analysis_service=Analysis()).finalize_execution(
-        uuid4(), {"test_case_id": str(case.id), "status": "failed", "error_message": "boom"}, background_tasks=tasks
-    )
-    assert order == [("save", None)]
-    assert len(tasks.tasks) == 1
+    payload = {"execution_id": str(uuid4()), "test_case_id": str(case.id), "status": "failed", "error_message": "boom"}
+    service = ExecutionService(analysis_service=RecordingAnalysis())
+    first = service.finalize_execution(uuid4(), payload)
+    stored[first.id].analysis_status = AnalysisStatus.DONE
+    stored[first.id].failure_category = PRODUCT_BUG
+    stored[first.id].root_cause_summary = "Login API returned 500."
 
-    func, args = tasks.tasks[0]
-    func(*args)
-    assert order == [("save", None), ("analyze", "Login"), ("save", PRODUCT_BUG)]
-    assert stored[result.id].failure_category == PRODUCT_BUG
-
-    tasks.tasks.clear()
-    ExecutionService(analysis_service=Analysis()).finalize_execution(
-        uuid4(), {"test_case_id": str(case.id), "status": "passed"}, background_tasks=tasks
-    )
-    assert tasks.tasks == []
+    project_id = uuid4()
+    again = service.finalize_execution(project_id, payload)
+    assert analysis_queue.enqueued == [first.id]
+    assert again.analysis_status == AnalysisStatus.DONE
+    assert stored[first.id].failure_category == PRODUCT_BUG
+    assert stored[first.id].root_cause_summary == "Login API returned 500."
 
 
-def test_finalize_execution_survives_triage_exception(monkeypatch):
+def test_finalize_execution_analyses_a_blocked_run_inline(monkeypatch, analysis_queue):
+    # Spec 0024, AC-9: no LLM call, `skipped`, nothing queued.
     import backend.services.execution_service as execution_service
+    from backend.models.execution_result import AnalysisStatus
     from backend.services.execution_service import ExecutionService
+    from backend.services.log_analysis_service import LogAnalysisService
+    from backend.services.script_safety import BLOCKED_SCRIPT
 
     saved = []
 
     class Repo:
         def save_execution_result(self, project_id, result):
-            saved.append(result)
+            saved.append(result.model_copy(deep=True))
+
+        def get_execution_result(self, project_id, execution_id):
+            return None
 
         def get_test_case(self, test_case_id):
             return None
 
-    class Broken:
-        def analyze(self, *args, **kwargs):
-            raise RuntimeError("analysis exploded")
-
+    llm = StubLLMService()
     monkeypatch.setattr(execution_service, "get_project_repository", lambda: Repo())
     monkeypatch.setattr(execution_service, "emit_execution_completed", lambda *args: None)
     monkeypatch.setattr(ExecutionService, "apply_object_repository_markers", lambda *args: 0)
     monkeypatch.setattr(ExecutionService, "_queue_failure_knowledge", staticmethod(lambda *args: None))
 
-    result = ExecutionService(analysis_service=Broken()).finalize_execution(
-        uuid4(), {"test_case_id": str(uuid4()), "status": "error", "error_message": "boom"}
-    )
-    assert saved == [result]
-    assert result.status == ExecutionStatus.ERROR
+    service = ExecutionService(analysis_service=LogAnalysisService(llm_service=llm, repo=Repo()))
+    result = ExecutionResult(test_case_id=uuid4(), status=ExecutionStatus.ERROR, failure_category=BLOCKED_SCRIPT,
+                             error_message="Refused: unsafe script")
+    assert service._prepare_analysis(uuid4(), result) is False
+    assert result.analysis_status == AnalysisStatus.SKIPPED
+    assert result.analyzed_at is not None
+    assert result.root_cause_summary == "Refused: unsafe script"
+    assert analysis_queue.enqueued == []
 
 
-def test_batch_run_triages_failed_items_before_saving(monkeypatch):
+def test_batch_run_saves_failed_items_pending_and_queues_them(monkeypatch, analysis_queue):
+    # Spec 0024, AC-1, AC-15.
     # Import before PlaywrightRunner is patched below: the batch run imports
     # execution_agent lazily, and its annotations reference PlaywrightRunner.
     import backend.agents.execution_agent  # noqa: F401
@@ -619,6 +619,7 @@ def test_batch_run_triages_failed_items_before_saving(monkeypatch):
     import backend.services.object_repository_service as object_repository_service
     import backend.services.playwright_runner as playwright_runner
     import backend.services.report_service as report_service
+    from backend.models.execution_result import AnalysisStatus
     from backend.services.execution_service import ExecutionService
 
     project_id = uuid4()
@@ -644,7 +645,7 @@ def test_batch_run_triages_failed_items_before_saving(monkeypatch):
             pass
 
         def save_execution_result(self, project_id, result):
-            saved.append((result.status, result.failure_category))
+            saved.append((result.status, result.analysis_status))
 
     from backend.services.llm_context import current_llm_context
 
@@ -704,18 +705,19 @@ def test_batch_run_triages_failed_items_before_saving(monkeypatch):
     worker.start()
     worker.join()
 
-    assert analysis.seen == ["Checkout", "Search"]
-    # Token usage of the triage calls is attributed to the project and the batch.
-    expected = {"operation": "execute_batch", "project_id": str(project_id), "run_id": str(batch_id)}
-    assert analysis.contexts == [expected, expected]
+    # The batch never waits on the analysis LLM: nothing is analysed inline.
+    assert analysis.seen == []
     assert saved == [
-        (ExecutionStatus.FAILED, PRODUCT_BUG),
+        (ExecutionStatus.FAILED, AnalysisStatus.PENDING),
         (ExecutionStatus.PASSED, None),
-        (ExecutionStatus.ERROR, None),
+        (ExecutionStatus.ERROR, AnalysisStatus.PENDING),
     ]
+    assert len(analysis_queue.enqueued) == 2
     events = execution_service.active_batch_events[str(batch_id)]
     assert events[-1]["status"] == "Completed"
-    assert any("Triage complete for Checkout: Product Bug" in event["log"] for event in events)
+    assert events[-1]["log"] == "Batch execution complete. 2 failure analyses still running."
+    assert any(event["log"] == "Failure analysis queued for Checkout" for event in events)
+    assert not any("Triage complete" in event["log"] for event in events)
 
 
 # ---------------------------------------------------------------- persistence

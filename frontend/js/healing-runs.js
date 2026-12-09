@@ -1,8 +1,8 @@
 // Self healing runs (spec 0011): the section on the Execution Workspace page that
 // lists running and finished runs, and the healing card shared by the live and the
 // finished run view.
-import { API } from './api.js?v=42';
-import { escapeHTML } from './components.js?v=17';
+import { API } from './api.js?v=43';
+import { escapeHTML } from './components.js?v=18';
 import { healConfidencePercent, healMethodLabel } from './heal-format.js?v=1';
 
 const esc = (value) => escapeHTML(value === null || value === undefined ? '' : String(value));
