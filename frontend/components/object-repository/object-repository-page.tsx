@@ -46,7 +46,7 @@ export function ObjectRepositoryPage({ projectId }: { projectId: string }) {
   const can: Can = { create: actions.includes('create'), edit: actions.includes('edit'), delete: actions.includes('delete') };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="dash-neon flex flex-col gap-6">
       <PageHeader title="Object Repository" description="The pages and elements of the project's site, and the locators scripts use to find them." />
       {permissions.isPending && <PageLoading />}
       {permissions.error && (
@@ -308,7 +308,7 @@ function PageList({ projectId, pages, selectedId, can, onOpen }: {
       )}
       {pages.length > 0 && !found.length && <p className="text-sm text-muted-foreground">No page matches &ldquo;{query}&rdquo;.</p>}
       {found.length > 0 && (
-        <Card className="py-0">
+        <Card className="border-0! py-0">
           <Table>
             <TableHeader>
               <TableRow>

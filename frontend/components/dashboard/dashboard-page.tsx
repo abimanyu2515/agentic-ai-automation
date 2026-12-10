@@ -45,7 +45,7 @@ export function ProjectDashboard({ projectId }: { projectId: string }) {
 
   return (
     <div className="dash-neon flex flex-col gap-6">
-      <PageHeader title="QA testing dashboard" description={<>{project.data?.name ?? 'Project'} · {choice.label}</>}>
+      <PageHeader title="QA Testing Dashboard" description={<>{project.data?.name ?? 'Project'} · {choice.label}</>}>
         <LastRun metrics={metrics.data} />
       </PageHeader>
       <div role="group" aria-label="Dashboard scope" className="flex w-fit max-w-full flex-wrap gap-1 rounded-full border bg-muted p-1">
@@ -79,7 +79,7 @@ export function AllProjectsDashboard() {
   const metrics = useQuery({ queryKey: keys.allDashboard, queryFn: getAllMetrics });
   return (
     <div className="dash-neon flex flex-col gap-6">
-      <PageHeader title="QA testing dashboard" description="All projects, combined">
+      <PageHeader title="QA Testing Dashboard" description="All projects, combined">
         <LastRun metrics={metrics.data} />
       </PageHeader>
       <Metrics query={metrics} projectName="All projects (combined)" />

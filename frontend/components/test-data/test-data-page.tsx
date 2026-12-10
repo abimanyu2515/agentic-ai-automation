@@ -59,9 +59,11 @@ export function TestDataPage({ projectId }: { projectId: string }) {
         <>
           <div className="flex flex-wrap items-center justify-between gap-4">
             <RequirementPicker requirements={choices} chosen={requirement} onChoose={choose} placeholder="Choose a requirement" />
-            {canCreate && <GenerateTestData key={requirement.id} projectId={projectId} requirement={requirement} />}
+            <div className="ml-auto flex flex-wrap items-start justify-end gap-4">
+              {canCreate && <GenerateTestData key={requirement.id} projectId={projectId} requirement={requirement} />}
+              <AgentActivity projectId={projectId} area={testDataArea(requirement.id)} />
+            </div>
           </div>
-          <AgentActivity projectId={projectId} area={testDataArea(requirement.id)} />
           <LastResult key={requirement.id} projectId={projectId} requirement={requirement} />
         </>
       )}

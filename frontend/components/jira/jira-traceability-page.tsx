@@ -24,7 +24,7 @@ export function JiraTraceabilityPage({ projectId }: { projectId: string }) {
   const shown = scenarios.data?.filter(({ requirement_id }) => requirement_id === requirement?.id) ?? [];
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="dash-neon flex flex-col gap-6">
       <PageHeader title="Jira Traceability & Status" description="Which Jira issue each scenario of a requirement is linked to, and its last sync status." />
 
       {error && <LoadError what="The requirements" error={error} onRetry={retry} />}

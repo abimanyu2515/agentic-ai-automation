@@ -212,8 +212,8 @@
   mix-blend-mode: normal;
 }
 
-/* The dashboard's neon look, dark theme only (dashboard-page.tsx): colored
-   outlines, no glows. Text and fill colors, and their contrast, stay as the
+/* The neon look, dark theme only (dashboard, object repository, and Jira
+   traceability pages): colored outlines, no glows. Text and fill colors, and their contrast, stay as the
    tokens set them. Pills and icon circles name their color in --glow. */
 :is(.dark, .midnight) .dash-neon {
   --neon: var(--primary);
@@ -227,6 +227,19 @@
 }
 :is(.dark, .midnight) .dash-neon .neon-pill {
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--glow, var(--neon)) 60%, transparent);
+}
+
+/* Dark theme tables stand out from the page: a lighter panel, and row hover and
+   selection that lighten it further instead of going darker. */
+.dark [data-slot='table-container'] {
+  background-color: #251d1b;
+  border-radius: 0.5rem;
+}
+.dark [data-slot='table-row']:is(:hover, :has([aria-expanded='true'])) {
+  background-color: rgb(255 255 255 / 5%);
+}
+.dark [data-slot='table-row'][data-state='selected'] {
+  background-color: rgb(255 255 255 / 8%);
 }
 
 /* Midnight's glass look (des_4.png): a soft cyan and violet glow behind the

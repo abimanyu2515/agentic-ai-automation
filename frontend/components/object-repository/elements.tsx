@@ -107,7 +107,7 @@ export function ElementsSection({ projectId, page, can, health, onHealth, expand
       )}
       {shown.length > 0 && (
         <>
-          <Card className="py-0">
+          <Card className="border-0! py-0">
             <Table>
               <TableHeader>
                 <TableRow>

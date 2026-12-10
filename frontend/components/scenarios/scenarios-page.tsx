@@ -53,11 +53,13 @@ export function ScenariosPage({ projectId }: { projectId: string }) {
         <>
           <div className="flex flex-wrap items-center justify-between gap-4">
             <RequirementPicker requirements={choices} chosen={requirement} onChoose={choose} placeholder="Choose a requirement" />
-            {canCreate && scenarios.data && (
-              <GenerateScenarios key={requirement.id} projectId={projectId} requirement={requirement} existing={shown.length} />
-            )}
+            <div className="ml-auto flex flex-wrap items-start justify-end gap-4">
+              {canCreate && scenarios.data && (
+                <GenerateScenarios key={requirement.id} projectId={projectId} requirement={requirement} existing={shown.length} />
+              )}
+              <AgentActivity projectId={projectId} area={scenarioArea(requirement.id)} />
+            </div>
           </div>
-          <AgentActivity projectId={projectId} area={scenarioArea(requirement.id)} />
           {scenarios.isPending && <PageLoading />}
           {!scenarios.data && scenarios.error && (
             <LoadError what="The scenarios" error={scenarios.error} onRetry={() => void scenarios.refetch()} />

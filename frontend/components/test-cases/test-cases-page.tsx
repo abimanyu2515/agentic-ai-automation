@@ -43,11 +43,6 @@ export function TestCasesPage({ projectId }: { projectId: string }) {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="Test cases" description="Steps and expected results, written from approved scenarios and scored by the agents.">
-        {canCreate && (
-          <Link href={routes.testData(projectId, { requirement: requirement?.id })} className={cn(buttonVariants({ variant: 'outline' }))}>
-            TestDataAgent
-          </Link>
-        )}
         {canReview && (
           <Link href={routes.testCaseReview(projectId)} className={cn(buttonVariants({ variant: 'outline' }))}>Review queue ({waiting})</Link>
         )}
@@ -70,13 +65,15 @@ export function TestCasesPage({ projectId }: { projectId: string }) {
         <>
           <div className="flex flex-wrap items-start justify-between gap-4">
             <RequirementPicker requirements={choices} chosen={requirement} onChoose={choose} placeholder="Choose a requirement" />
-            {canCreate && scenarios.data && testCases.data && (
-              <GenerateTestCases
-                key={requirement.id} projectId={projectId} requirement={requirement} state={generationState(ofRequirement, shown)}
-              />
-            )}
+            <div className="ml-auto flex flex-wrap items-start justify-end gap-4">
+              {canCreate && scenarios.data && testCases.data && (
+                <GenerateTestCases
+                  key={requirement.id} projectId={projectId} requirement={requirement} state={generationState(ofRequirement, shown)}
+                />
+              )}
+              <AgentActivity projectId={projectId} area={testCaseArea(requirement.id)} />
+            </div>
           </div>
-          <AgentActivity projectId={projectId} area={testCaseArea(requirement.id)} />
           {!failed && (scenarios.isPending || testCases.isPending) && <PageLoading />}
           {failed && (
             <LoadError

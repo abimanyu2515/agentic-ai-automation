@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { createContext, useContext, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDownIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
@@ -12,6 +13,9 @@ const states = {
   failed: { text: 'Stopped with an error', variant: 'destructive' },
 } as const;
 
+/** The right column of the shell. An open panel shows there, a closed one stays in the page. */
+export const AgentRail = createContext<HTMLElement | null>(null);
+
 const AiMark = () => <span aria-hidden className="text-primary">✦</span>;
 
 /** The live steps of the agents in one area of a project. Nothing until something ran. */
@@ -22,27 +26,35 @@ export function AgentActivity({ projectId, area }: { projectId: string; area: st
 
 /** The steps of one activity, also from a run stream that sends them itself. */
 export function ActivityPanel({ activity: { state, tasks, steps } }: { activity: Activity }) {
-  // Closes when the work is done, and stays open on a failure, until you choose.
   const [chosen, setChosen] = useState<boolean | null>(null);
-  const isOpen = chosen ?? state !== 'done';
+  const isOpen = chosen ?? true;
+  const rail = useContext(AgentRail);
+  // Opening and closing moves the panel, so the new header takes the focus back.
+  const shouldFocus = useRef(false);
   const { text, variant } = states[state];
 
-  return (
-    <Card className="gap-0 py-0">
+  const panel = (
+    <Card className={`gap-0 py-0 text-sm ${isOpen ? 'xl:sticky xl:top-20' : 'ml-auto w-fit max-w-full'}`}>
       <details open={isOpen} className="group">
         <summary
+          ref={(node) => {
+            if (!node || !shouldFocus.current) return;
+            shouldFocus.current = false;
+            node.focus();
+          }}
           onClick={(event) => {
             event.preventDefault();
+            shouldFocus.current = true;
             setChosen(!isOpen);
           }}
-          className="flex cursor-pointer list-none items-center gap-3 rounded-xl px-5 py-4 outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
+          className="flex cursor-pointer list-none flex-wrap items-center gap-2 rounded-xl px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
         >
-          <span className="font-medium">{state === 'running' ? 'What the agents are doing' : 'What the agents did'}</span>
+          <span className="font-medium">{state === 'running' ? 'Agents Activity' : 'Agents Activity'}</span>
           <Badge role="status" variant={variant}>{text}</Badge>
-          <span className="text-muted-foreground">{steps.length} {steps.length === 1 ? 'step' : 'steps'}</span>
-          <ChevronDownIcon aria-hidden className="ml-auto size-4 text-muted-foreground transition-transform group-open:rotate-180" />
+          <span className="ml-auto text-muted-foreground">{steps.length} {steps.length === 1 ? 'step' : 'steps'}</span>
+          <ChevronDownIcon aria-hidden className="size-4 text-muted-foreground transition-transform group-open:rotate-180" />
         </summary>
-        <div className="flex flex-col gap-3 border-t px-5 py-4">
+        <div className="flex flex-col gap-2 border-t px-4 py-3">
           {tasks.length > 0 && <p>{tasks.join(', ')}</p>}
           <p className="text-muted-foreground"><AiMark /> marks a step reasoned by AI</p>
           {!steps.length && (
@@ -52,10 +64,10 @@ export function ActivityPanel({ activity: { state, tasks, steps } }: { activity:
           )}
           <ol
             reversed aria-live="polite" aria-label="Agent steps, newest first" tabIndex={0}
-            className="flex max-h-80 flex-col divide-y overflow-y-auto outline-none empty:hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex max-h-64 flex-col gap-3 overflow-y-auto xl:max-h-[calc(100vh-18rem)] outline-none empty:hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             {steps.toReversed().map((step) => (
-              <li key={step.seq} className="flex flex-col gap-1 py-2">
+              <li key={step.seq} className={`flex flex-col gap-0.5 border-l-2 pl-3 ${step.ai ? 'border-primary' : 'border-border'}`}>
                 <span className="flex items-center gap-2">
                   <span className="font-medium">{step.agent}</span>
                   {step.ai && <><AiMark /><span className="sr-only">(reasoned by AI)</span></>}
@@ -71,4 +83,6 @@ export function ActivityPanel({ activity: { state, tasks, steps } }: { activity:
       </details>
     </Card>
   );
+
+  return rail && isOpen ? createPortal(panel, rail) : panel;
 }
