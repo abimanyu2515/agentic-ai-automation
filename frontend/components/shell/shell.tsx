@@ -1,7 +1,8 @@
 'use client';
 
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
+import { AgentRail } from '@/components/agent-activity';
 import { ChatPanel } from '@/components/chat/chat-panel';
 import { LoadError, PageLoading } from '@/components/page';
 import { can, pageNeeds } from '@/lib/permissions';
@@ -41,6 +42,7 @@ function Frame({ children }: { children: ReactNode }) {
   const project = useMenuProject();
   const pathname = usePathname();
   const isCollapsed = useStored(SIDEBAR_COLLAPSED)[0] === '1';
+  const [rail, setRail] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -73,9 +75,17 @@ function Frame({ children }: { children: ReactNode }) {
         <header className="sticky top-0 z-30 peer-has-[p]:top-9">
           <TopBar project={project} isCollapsed={isCollapsed} onToggleSidebar={toggleSidebar} />
         </header>
-        <main id="main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col p-6 outline-none">
-          {can(me, need) ? children : <NoAccess reason={reason} />}
-        </main>
+        <div className="flex flex-1 flex-col xl:flex-row">
+          <main id="main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col p-6 outline-none">
+            <AgentRail value={rail}>{can(me, need) ? children : <NoAccess reason={reason} />}</AgentRail>
+          </main>
+          {/* Filled by the agent activity panel of a page. Above the page on a narrow screen. */}
+          <aside
+            ref={setRail}
+            aria-label="Agent activity"
+            className="order-first shrink-0 px-6 pt-6 empty:hidden xl:order-none xl:w-[26rem] xl:py-6 xl:pl-0"
+          />
+        </div>
       </div>
       {/* Outside the pages, so moving between them keeps the conversation (AC-17). */}
       {me.chat_enabled === true && <ChatPanel />}
