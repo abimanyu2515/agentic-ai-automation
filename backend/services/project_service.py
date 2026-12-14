@@ -242,6 +242,7 @@ class ProjectService:
         evaluation_reason: str | None = None,
         *,
         test_data: dict[str, str] | None = None,
+        record_video: bool | None = None,
         reviewer: str | None = None,
         editor: str | None = None,
         audit=None,
@@ -286,6 +287,9 @@ class ProjectService:
             tc.status = status
         if confidence is not None:
             tc.confidence = confidence
+        # A run setting, not content: changing it never resets the approval.
+        if record_video is not None:
+            tc.record_video = record_video
         # The edit form sends the current status back, so only a new one is a decision.
         if evaluation_status is not None and EvaluationStatus(evaluation_status) != old_status:
             if evaluation_status == EvaluationStatus.APPROVED:
@@ -371,6 +375,14 @@ class ProjectService:
                 visual.delete_project_files(project_id)
             except Exception:
                 logger.exception("Visual regression data was not removed: project_id=%s", project_id)
+
+            # The target application login goes with the project (docs/compliance/retention.md).
+            from backend.services.vault_service import VaultService
+
+            try:
+                VaultService().delete_credentials(str(project_id))
+            except Exception:
+                logger.exception("Project credentials were not removed: project_id=%s", project_id)
         return deleted
 
     def get_documents(self, project_id: UUID) -> list[Document]:

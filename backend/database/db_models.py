@@ -203,6 +203,7 @@ class TestCaseDB(Base):
     approved_at = Column(DateTime(timezone=True), nullable=True)
     generated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     is_frozen = Column(Boolean, default=False, nullable=False)
+    record_video = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     jira_issue_key = Column(String(100), nullable=True, index=True)
     jira_issue_url = Column(String(500), nullable=True)
     jira_sync_status = Column(String(50), nullable=True)

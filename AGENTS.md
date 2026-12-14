@@ -76,5 +76,6 @@ Declined: vercel React best practices, Next.js best practices, web design guidel
 * [frontend/AGENTS.md](frontend/AGENTS.md): Next.js and Playwright execution workspace conventions
 * [backend/graph/AGENTS.md](backend/graph/AGENTS.md): LangGraph construction, node registration, and routing
 * [backend/services/AGENTS.md](backend/services/AGENTS.md): Business services, execution, credentials, and grounded script generation
+* [backend/models/AGENTS.md](backend/models/AGENTS.md): Domain models and the WorkflowState contract
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

@@ -866,6 +866,7 @@ class PostgresProjectRepository(ProjectRepository):
                     approved_at=tc.approved_at,
                     generated_at=tc.generated_at,
                     is_frozen=tc.is_frozen,
+                    record_video=tc.record_video,
                     jira_issue_key=tc.jira_issue_key,
                     jira_issue_url=tc.jira_issue_url,
                     jira_sync_status=tc.jira_sync_status,
@@ -897,6 +898,7 @@ class PostgresProjectRepository(ProjectRepository):
                 db_tc.approved_at = tc.approved_at
                 db_tc.generated_at = tc.generated_at
                 db_tc.is_frozen = tc.is_frozen
+                db_tc.record_video = tc.record_video
                 db_tc.jira_issue_key = tc.jira_issue_key
                 db_tc.jira_issue_url = tc.jira_issue_url
                 db_tc.jira_sync_status = tc.jira_sync_status
@@ -934,6 +936,7 @@ class PostgresProjectRepository(ProjectRepository):
         db_tc.approved_at = test_case.approved_at
         db_tc.generated_at = test_case.generated_at
         db_tc.is_frozen = test_case.is_frozen
+        db_tc.record_video = test_case.record_video
         db_tc.jira_issue_key = test_case.jira_issue_key
         db_tc.jira_issue_url = test_case.jira_issue_url
         db_tc.jira_sync_status = test_case.jira_sync_status

@@ -205,6 +205,7 @@ class ExecutionAgent(BaseAgent):
                 testcase_id=tc.id,
                 required_state=required_state,
                 playwright_script=renderer.render(tc),
+                record_video=tc.record_video,
                 dataset_row=i,
                 priority=1,
                 estimated_duration=30.0,

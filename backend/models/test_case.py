@@ -80,6 +80,8 @@ class TestCase(BaseModel):
     reviewer: str | None = None
     approved_at: datetime | None = None
     is_frozen: bool = False
+    # Runs of this test case save a video. Off unless a person turns it on.
+    record_video: bool = False
     jira_issue_key: str | None = None
     jira_issue_url: str | None = None
     jira_sync_status: str | None = None

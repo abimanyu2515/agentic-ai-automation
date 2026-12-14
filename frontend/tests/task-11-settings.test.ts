@@ -3,11 +3,11 @@ import type { Project } from '../lib/api/projects';
 import type { Settings } from '../lib/api/settings';
 import type { BreakdownRow, PriceRow, Timeseries } from '../lib/api/token-usage';
 import {
-  SETTINGS_TABS, auditProject, auditTone, canOpenTab, generalSchema, generalValues, matrixModules, permissionIdsOf, projectSettings,
+  SETTINGS_TABS, auditProject, auditTone, canOpenTab, confirmsDelete, generalSchema, generalValues, matrixModules, permissionIdsOf, projectSettings,
   projectSettingsSchema, projectSettingsValues, settingsUpdate,
 } from '../lib/settings';
 import {
-  DEFAULT_PREFS, NO_FILTERS, budgetProblem, colorOf, defaultBucket, deltaOf, formatCost, formatMs, formatTokens, labelFor, nextCallSort,
+  BUCKETS, DEFAULT_PREFS, NO_FILTERS, budgetProblem, colorOf, defaultBucket, deltaOf, formatCost, formatMs, formatTokens, labelFor, nextCallSort,
   nextSort, pageInfo, parsePrefs, prettyAgent, priceOverrides, rangeBounds, sortRows, timelineRows, usageQuery,
 } from '../lib/token-usage';
 
@@ -110,6 +110,13 @@ const project = {
 } as Project;
 
 describe('project settings', () => {
+  test('deleting needs the name of the project, never an empty field', () => {
+    expect(confirmsDelete(' shop ', 'Shop')).toBe(true);
+    expect(confirmsDelete('Sho', 'Shop')).toBe(false);
+    expect(confirmsDelete('', 'Shop')).toBe(false);
+    expect(confirmsDelete(' ', ' ')).toBe(false);
+  });
+
   test('defaults of the old view when the answer predates a field', () => {
     const values = projectSettingsValues({ ...project, self_healing_enabled: undefined as unknown as boolean });
     expect(values.selfHealing).toBe(true);
@@ -142,8 +149,18 @@ describe('token utilization preferences', () => {
   test('a broken or old hint falls back, value by value', () => {
     expect(parsePrefs(null)).toEqual(DEFAULT_PREFS);
     expect(parsePrefs('not json')).toEqual(DEFAULT_PREFS);
-    const prefs = parsePrefs(JSON.stringify({ range: 'decade', split: '', groupBy: 'project_id', bucket: 'month', customFrom: '2026-01-01', autoRefresh: 'yes' }));
+    const prefs = parsePrefs(JSON.stringify({ range: 'decade', split: '', groupBy: 'project_id', bucket: 'year', customFrom: '2026-01-01', autoRefresh: 'yes' }));
     expect(prefs).toMatchObject({ range: '30d', split: '', groupBy: 'project_id', bucket: '', customFrom: '2026-01-01', autoRefresh: false });
+  });
+
+  test('a remembered "Today" opens on the default range, so earlier days are never hidden', () => {
+    expect(parsePrefs(JSON.stringify({ range: 'today' })).range).toBe('30d');
+    expect(parsePrefs(JSON.stringify({ range: '90d' })).range).toBe('90d');
+  });
+
+  test('the interval can be monthly, and there is no automatic one to choose', () => {
+    expect(BUCKETS.map(([, text]) => text)).toEqual(['Hourly', 'Daily', 'Weekly', 'Monthly']);
+    expect(parsePrefs(JSON.stringify({ bucket: 'month' })).bucket).toBe('month');
   });
 });
 
@@ -166,7 +183,7 @@ describe('date ranges', () => {
   test('the interval follows the range unless chosen', () => {
     expect(defaultBucket('today')).toBe('hour');
     expect(defaultBucket('30d')).toBe('day');
-    expect(defaultBucket('all')).toBe('week');
+    expect(defaultBucket('all')).toBe('month');
   });
 
   test('the query holds the bounds and only the filters that are set', () => {
@@ -193,6 +210,18 @@ describe('formats', () => {
     expect(labelFor('project_id', 'p1', [{ id: 'p1', name: 'Shop' }])).toBe('Shop');
     expect(labelFor('project_id', '(none)', [])).toBe('No project');
     expect(labelFor('role', '(none)', [])).toBe('None');
+  });
+});
+
+describe('interval names', () => {
+  const names = (bucket: Timeseries['bucket'], moments: Date[]) =>
+    timelineRows({ bucket, split_by: null, labels: moments.map((m) => m.toISOString()), series: [] }, 'cost', {}, []).rows.map((row) => row.label);
+
+  test('months carry their year, and hours their day once there is more than one', () => {
+    expect(names('month', [new Date(2026, 11, 1), new Date(2027, 0, 1)])).toEqual(['Dec 2026', 'Jan 2027']);
+    expect(names('day', [new Date(2026, 11, 13)])).toEqual(['Dec 13']);
+    expect(names('hour', [new Date(2026, 11, 13, 9)])).toEqual(['09:00 AM']);
+    expect(names('hour', [new Date(2026, 11, 13, 9), new Date(2026, 11, 14, 9)])).toEqual(['Dec 13, 09:00 AM', 'Dec 14, 09:00 AM']);
   });
 });
 

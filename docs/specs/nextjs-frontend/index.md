@@ -184,7 +184,7 @@ The build deletes no evidence from the old folder. You can remove it by hand whe
 | `/projects/[projectId]/executions/[executionId]/report`, `/projects/[projectId]/batches/[batchId]/report` | report tabs | Report in a sandboxed frame (AC-9) |
 | `/projects/[projectId]/langsmith` | `langsmith` | |
 | `/token-utilization` | `token-utilization` | `?project=` narrows it to one project |
-| `/settings/[tab]` | `settings` | `general`, `external-tools`, `project`, `rbac`, `users`, `audit`, `admin`. The project tab takes `?project=` |
+| `/settings/[tab]` | `settings` | `general`, `external-tools`, `project`, `rbac`, `users`, `audit`, `admin`. The project tab takes `?project=`, and deletes the project with `Projects.delete` |
 | `/execution/[id]` | links in old reports | Finds the project, then redirects to the run page of its kind |
 
 **Start page rules** for `/`, in order:

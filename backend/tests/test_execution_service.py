@@ -29,7 +29,7 @@ def test_batch_run_uses_queue_manager_and_persists_each_result(monkeypatch):
     import backend.services.report_service as report_service
 
     case = SimpleNamespace(
-        id=uuid4(), title="Search for a product", playwright_script="saved script",
+        id=uuid4(), title="Search for a product", playwright_script="saved script", record_video=False,
         scenario_id=uuid4(), status=None, evaluation_status="approved",
     )
 
@@ -132,7 +132,7 @@ def test_batch_run_saved_copy_carries_batch_id_on_postgres_like_store(monkeypatc
     import backend.services.report_service as report_service
 
     case = SimpleNamespace(
-        id=uuid4(), title="Search for a product", playwright_script="saved script",
+        id=uuid4(), title="Search for a product", playwright_script="saved script", record_video=False,
         scenario_id=uuid4(), status=None, evaluation_status="approved",
     )
     project_id = uuid4()
@@ -313,7 +313,7 @@ def test_batch_run_queues_each_failed_item_for_knowledge(monkeypatch):
     project_id = uuid4()
     project = SimpleNamespace(id=project_id, target_url="https://shop.example.com/", framework="playwright")
     cases = [
-        SimpleNamespace(id=uuid4(), title=title, playwright_script="script", scenario_id=uuid4(), status=None,
+        SimpleNamespace(id=uuid4(), title=title, playwright_script="script", record_video=False, scenario_id=uuid4(), status=None,
                         evaluation_status="approved")
         for title in ("Checkout fails", "Login passes", "Search errors")
     ]

@@ -46,3 +46,8 @@ class VaultService:
         username = decrypt_value(creds.get("username_enc"))
         password = decrypt_value(creds.get("password_enc"))
         return username, password
+
+    def delete_credentials(self, project_id: str) -> None:
+        vault = self._read_vault()
+        if vault.pop(project_id, None) is not None:
+            self._save_vault(vault)

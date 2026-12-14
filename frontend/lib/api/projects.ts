@@ -82,7 +82,8 @@ export const createProject = (project: NewProject) =>
 /** Needs `Projects.edit`. */
 export const updateProjectSettings = (projectId: string, settings: ProjectSettings) =>
   api<Project>(at(projectId), { method: 'PUT', json: settings });
-
+/** Needs `Projects.delete`. */
+export const deleteProject = (projectId: string) => api<{ detail: string }>(at(projectId), { method: 'DELETE' });
 
 export const listReleases = (projectId: string) => api<Release[]>(`${at(projectId)}/releases`);
 export const createRelease = (projectId: string, release: NewRelease) =>

@@ -89,6 +89,7 @@ function answer(path: string, search: URLSearchParams): unknown {
       budget: { monthly_budget_usd: 0, alert_threshold_pct: 80, month_to_date_usd: 0, projected_month_end_usd: 0, used_pct: 0, projected_pct: 0, state: 'none' },
     };
   }
+  if (path === '/token-usage/periods') return { tz: 'UTC', periods: [] };
   if (path === '/token-usage/timeseries') return { bucket: 'day', split_by: null, labels: [], series: [] };
   if (path === '/token-usage/breakdown') return { group_by: search.get('group_by'), rows: [] };
   if (path === '/token-usage/calls') return { page: 1, page_size: 25, total: 0, items: [] };

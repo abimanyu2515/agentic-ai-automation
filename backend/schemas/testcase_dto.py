@@ -16,6 +16,7 @@ class TestCaseUpdate(BaseModel):
     confidence: float | None = None
     evaluation_status: EvaluationStatus | None = None
     evaluation_reason: str | None = None
+    record_video: bool | None = None
 
 
 class ScriptHealResponse(BaseModel):
@@ -66,6 +67,7 @@ class TestCaseResponse(BaseModel):
     jira_sync_status: str | None = None
     jira_last_synced_at: datetime | None = None
     test_data_sets: list[dict[str, str]] = Field(default_factory=list)
+    record_video: bool = False
     # Spec 0011, AC-12: the test case's latest script heal, or null.
     latest_script_heal: ScriptHealResponse | None = None
 

@@ -9,6 +9,7 @@ class QueueItem(BaseModel):
     testcase_id: UUID
     required_state: str
     playwright_script: Optional[str] = None
+    record_video: bool = False
     dataset_row: Optional[int] = None
     priority: int = 1
     estimated_duration: float = 0.0

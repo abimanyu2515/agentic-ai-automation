@@ -30,11 +30,13 @@ import {
 } from '@/lib/settings';
 import { useMenuProject, useProjects } from '@/lib/use-project';
 import { cn } from '@/lib/utils';
+import { DeleteProject } from './delete-project';
 import { ChoiceField } from './fields';
 
 // Project settings: the target application, its login, and the per project
 // switches. The project is `?project=`, else the last one opened.
 export function ProjectTab() {
+  const me = useMe();
   const router = useRouter();
   const fromAddress = useSearchParams().get('project');
   const menuProject = useMenuProject();
@@ -72,6 +74,7 @@ export function ProjectTab() {
       {projectId !== null && !project.error && !project.data && <PageLoading />}
       {/* A new form per project, so one project's values never stay in another's form. */}
       {project.data && <ProjectForm key={project.data.id} project={project.data} />}
+      {project.data && can(me, 'Projects.delete') && <DeleteProject key={`delete-${project.data.id}`} project={project.data} />}
     </div>
   );
 }

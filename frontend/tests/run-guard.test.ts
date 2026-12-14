@@ -3,11 +3,18 @@ import * as path from 'path';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-const { getExecution, createExecution } = vi.hoisted(() => ({ getExecution: vi.fn(), createExecution: vi.fn() }));
+const { getExecution, createExecution, engineRun } = vi.hoisted(() => ({ getExecution: vi.fn(), createExecution: vi.fn(), engineRun: vi.fn() }));
 vi.mock('@/lib/playwright/execution-queue', () => ({
-  executionQueue: { getExecution, createExecution, getAllExecutions: () => [], getQueue: () => [], getCurrentExecution: () => null },
+  executionQueue: {
+    getExecution, createExecution, runInTurn: async (_id: string, run: () => unknown) => run(), getAllExecutions: () => [], getQueue: () => [], getCurrentExecution: () => null,
+  },
 }));
-vi.mock('@/lib/playwright/execution-engine', () => ({ ExecutionEngine: class {} }));
+vi.mock('@/lib/playwright/execution-engine', () => ({
+  ExecutionEngine: class {
+    run = engineRun;
+    validateScript = async () => ({ valid: true });
+  },
+}));
 
 import { POST as execute } from '../app/api/execute/route';
 import { GET as status, PUT as control } from '../app/api/status/route';
@@ -126,6 +133,19 @@ test('a refused start queues nothing', async () => {
   expect((await start({ script: 'x' })).status).toBe(400);
   expect((await start({ script: 'x', projectId: 'demo-project' })).status).toBe(400);
   expect(createExecution).not.toHaveBeenCalled();
+});
+
+test('a run records video only when its test case turned it on', async () => {
+  createExecution.mockReturnValue(RUN);
+  const start = async (check: object, testCaseIds = ['t1']) => {
+    answer(200, { project_id: PROJECT, script: 'x', ...check });
+    await execute(request('/api/execute', { method: 'POST', body: JSON.stringify({ script: 'x', projectId: PROJECT, testCaseIds }) }));
+    return engineRun.mock.lastCall![0].recordVideo;
+  };
+  expect(await start({ record_video: true })).toBe(true);
+  expect(await start({ record_video: false })).toBe(false);
+  expect(await start({})).toBe(false);
+  expect(await start({ record_video: true }, [])).toBe(false); // A draft.
 });
 
 test('status: one target is needed, and the secret reads but never controls', async () => {

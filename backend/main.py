@@ -564,6 +564,7 @@ def _test_case_response(tc, renderer: ScriptRenderer | None = None, latest_heals
         jira_sync_status=getattr(tc, "jira_sync_status", None),
         jira_last_synced_at=getattr(tc, "jira_last_synced_at", None),
         test_data_sets=tc.test_data_sets or [],
+        record_video=tc.record_video,
     )
 
 
@@ -2337,6 +2338,7 @@ def update_test_case(
         confidence=data.confidence,
         evaluation_status=data.evaluation_status,
         evaluation_reason=data.evaluation_reason,
+        record_video=data.record_video,
         reviewer=reviewer_name(user),
         editor=reviewer_name(user),
         audit=_approval_audit(db, user.id, project_id, "TESTCASE"),
@@ -2563,6 +2565,7 @@ def delete_project(
         logger.exception("Project memberships were not removed: project_id=%s", project_id)
     if project is not None:
         knowledge_service.project_deleted(project)
+    log_audit(db, user.id, project_id, "DELETE", "PROJECT", {"name": project.name if project is not None else None})
     return {"detail": "Project deleted successfully"}
 
 
@@ -3361,20 +3364,32 @@ def _token_usage_call(func, *args, **kwargs):
 
 @app.get("/api/v1/token-usage/summary")
 def get_token_usage_summary(
+    tz: str = "UTC",
     filters: TokenUsageFilters = Depends(token_usage_filters),
     authorized: bool = Depends(has_permission("TokenUsage", "view")),
 ):
-    return get_token_usage_service().summary(filters)
+    return _token_usage_call(get_token_usage_service().summary, filters, tz=tz)
+
+
+@app.get("/api/v1/token-usage/periods")
+def get_token_usage_periods(
+    tz: str = "UTC",
+    filters: TokenUsageFilters = Depends(token_usage_filters),
+    authorized: bool = Depends(has_permission("TokenUsage", "view")),
+):
+    """Totals of today, yesterday, and this and last week and month."""
+    return _token_usage_call(get_token_usage_service().periods, filters, tz=tz)
 
 
 @app.get("/api/v1/token-usage/timeseries")
 def get_token_usage_timeseries(
     bucket: str = "day",
     split_by: str | None = None,
+    tz: str = "UTC",
     filters: TokenUsageFilters = Depends(token_usage_filters),
     authorized: bool = Depends(has_permission("TokenUsage", "view")),
 ):
-    return _token_usage_call(get_token_usage_service().timeseries, filters, bucket=bucket, split_by=split_by)
+    return _token_usage_call(get_token_usage_service().timeseries, filters, bucket=bucket, split_by=split_by, tz=tz)
 
 
 @app.get("/api/v1/token-usage/breakdown")
@@ -3624,7 +3639,7 @@ def check_workspace_run(payload: RunCheckBody, caller: str = Depends(require_wor
             status_code=409,
             detail="This script is not the approved one. Reload the test case, or save the change and have it approved",
         )
-    return {"script": object_repository_service.render_for_test_case(tc)}
+    return {"script": object_repository_service.render_for_test_case(tc), "record_video": tc.record_video}
 
 
 @app.put("/api/v1/playwright/freeze")

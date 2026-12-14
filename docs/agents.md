@@ -338,7 +338,7 @@ The script is saved to `tc.playwright_script` with `script_validation_status = u
 
 Executes Playwright TypeScript tests against the target application. Features:
 - Launches Playwright via `npx playwright test`
-- Captures screenshots, video, and trace files
+- Captures screenshots and trace files, and a video when the test case has `record_video` on (off by default)
 - Streams real-time logs via callback (`on_log`)
 - Determines pass/fail based on exit code and assertion results
 

@@ -15,6 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import type { Requirement } from '@/lib/api/requirements';
@@ -304,6 +305,7 @@ function TestCaseDetails({ projectId, testCase, requirement, isQueue, decisionBu
               {testCase.script_validation_diagnostic}
             </p>
           )}
+          <RecordVideo projectId={projectId} testCase={testCase} />
         </Detail>
         <Detail title="Jira defect">
           {testCase.jira_issue_key ? (
@@ -331,6 +333,32 @@ function TestCaseDetails({ projectId, testCase, requirement, isQueue, decisionBu
         <TestCaseActions projectId={projectId} testCase={testCase} />
       </div>
     </div>
+  );
+}
+
+/** Video is off until it is turned on here, for this test case only. */
+function RecordVideo({ projectId, testCase }: { projectId: string; testCase: TestCase }) {
+  const client = useQueryClient();
+  const canEdit = useCan('TestCases.edit');
+  const { id } = testCase;
+  const save = useMutation({
+    mutationFn: (isOn: boolean) => updateTestCase(projectId, id, { record_video: isOn }),
+    onSuccess: (saved) => {
+      client.setQueryData<TestCase[]>(keys.testCases(projectId), (list) => list?.map((item) => (item.id === id ? saved : item)));
+    },
+  });
+  if (!canEdit) return <p className="mt-3 text-muted-foreground">Video recording is {testCase.record_video ? 'on' : 'off'}.</p>;
+  return (
+    <Field orientation="horizontal" className="mt-3">
+      <Checkbox
+        id={`record-video-${id}`} aria-describedby={`record-video-${id}-hint`} disabled={save.isPending}
+        checked={save.isPending ? save.variables : testCase.record_video} onCheckedChange={(isOn) => save.mutate(isOn)}
+      />
+      <div className="flex flex-col gap-1">
+        <FieldLabel htmlFor={`record-video-${id}`}>Record video</FieldLabel>
+        <FieldDescription id={`record-video-${id}-hint`}>Saves a video of each run of this test case.</FieldDescription>
+      </div>
+    </Field>
   );
 }
 

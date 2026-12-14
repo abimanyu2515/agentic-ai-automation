@@ -24,7 +24,7 @@ const testCase = (id: string, scenario_id: string, change = {}) => ({
   expected_result: `Result of ${id}`, priority: 'medium', status: 'pending', confidence: 0.8, evaluation_status: 'pending',
   evaluation_reason: null, playwright_script: null, script_validation_status: 'unverified', script_validation_attempts: 0,
   script_validation_completed_at: null, script_validation_diagnostic: null, jira_issue_key: null, jira_issue_url: null,
-  jira_sync_status: null, test_data_sets: [], latest_script_heal: null, ...change,
+  jira_sync_status: null, test_data_sets: [], latest_script_heal: null, record_video: false, ...change,
 });
 
 interface Fake {
@@ -187,6 +187,19 @@ test('a row opens to its steps, data, script repair, and actions', async ({ page
     }],
     ['POST', 't3/execute', null],
   ]);
+});
+
+test('video is off until it is turned on for one test case', async ({ page }) => {
+  const { writes } = await fakeBackend(page);
+  await page.goto(at('test-cases'));
+  await page.getByRole('button', { name: 'Case t3', exact: true }).click();
+  const video = page.getByRole('checkbox', { name: 'Record video' });
+  await expect(video).not.toBeChecked();
+  await video.click();
+  await expect(video).toBeChecked();
+  await expect(video).toBeEnabled();
+  expect(writes.at(-1)).toMatchObject({ method: 'PUT', body: { record_video: true } });
+  expect(writes.at(-1)!.path).toContain('/testcases/t3');
 });
 
 test('an unapproved case blocks a batch, and scripts are written before it runs once approved', async ({ page }) => {

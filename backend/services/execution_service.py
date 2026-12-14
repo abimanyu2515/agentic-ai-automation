@@ -406,6 +406,7 @@ class ExecutionService:
                 testcase_id=case.id,
                 required_state=required_state,
                 playwright_script=renderer.render(case),
+                record_video=case.record_video,
                 dataset_row=index,
                 priority=1,
                 estimated_duration=30.0,
