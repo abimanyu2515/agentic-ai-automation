@@ -28,6 +28,12 @@ export const SETTINGS_TABS: SettingsTab[] = [
 export const settingsTab = (id: string) => SETTINGS_TABS.find((tab) => tab.id === id) ?? null;
 export const canOpenTab = (user: Pick<Me, 'role' | 'permissions'>, tab: SettingsTab) => tab.needs.every((need) => can(user, need));
 
+/** A project is deleted only after its name is typed. Outer spaces and letter case don't count. */
+export const confirmsDelete = (typed: string, name: string) => {
+  const plain = (text: string) => text.trim().toLowerCase();
+  return plain(typed) !== '' && plain(typed) === plain(name);
+};
+
 // ── General settings ────────────────────────────────────────────────
 
 export const LLM_PROVIDERS = [

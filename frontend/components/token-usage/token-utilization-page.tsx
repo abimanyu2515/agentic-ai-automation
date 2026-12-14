@@ -15,7 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import {
-  type Bucket, type Summary, type Totals, exportCsv, getBreakdown, getCalls, getFacets, getSummary, getTimeseries,
+  type Bucket, type Period, type Summary, type Totals, exportCsv, getBreakdown, getCalls, getFacets, getPeriods, getSummary, getTimeseries,
 } from '@/lib/api/token-usage';
 import type { Edge } from '@/lib/edge';
 import { can } from '@/lib/permissions';
@@ -23,7 +23,7 @@ import { keys } from '@/lib/query';
 import { routes } from '@/lib/routes';
 import { useStored } from '@/lib/stored';
 import {
-  FILTER_KEYS, type FilterKey, type Filters, GROUPS, NO_FILTERS, PREFS_KEY, type Prefs, RANGES, SPLITS,
+  BUCKETS, FILTER_KEYS, type FilterKey, type Filters, GROUPS, NO_FILTERS, PERIOD_LABELS, PREFS_KEY, type Prefs, RANGES, SPLITS,
   defaultBucket, deltaOf, formatCost, formatCount, formatMetric, formatMs, formatTokens, labelFor, nextCallSort,
   parsePrefs, timelineRows, usageQuery,
 } from '@/lib/token-usage';
@@ -38,7 +38,6 @@ const FILTER_NAMES: Record<FilterKey, [string, string]> = {
   project_id: ['Project', 'All projects'], agent: ['Agent', 'All agents'], model: ['Model', 'All models'],
   role: ['Role', 'All roles'], status: ['Status', 'All statuses'],
 };
-const BUCKETS = [['', 'Automatic'], ['hour', 'Hourly'], ['day', 'Daily'], ['week', 'Weekly']] as const;
 
 /** A group of toggle buttons, one of them pressed. */
 function Toggles<T extends string>({ label, options, value, onChange }: {
@@ -99,6 +98,29 @@ function Kpis({ summary }: { summary: Summary }) {
   );
 }
 
+/** Spend per day, week and month. It stays the same whatever date range is chosen. */
+function PeriodCosts({ periods }: { periods: Period[] }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle><h2>Cost by period</h2></CardTitle>
+        <CardDescription>Calendar days, weeks from Monday, and calendar months. The filters apply, the date range does not.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <dl className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+          {periods.map((period) => (
+            <div key={period.key} className="flex flex-col gap-1">
+              <dt className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{PERIOD_LABELS[period.key]}</dt>
+              <dd className="font-mono text-xl font-semibold">{formatCost(period.cost_usd)}</dd>
+              <dd className="text-sm text-muted-foreground">{formatTokens(period.total_tokens)} tokens, {formatCount(period.calls)} calls</dd>
+            </div>
+          ))}
+        </dl>
+      </CardContent>
+    </Card>
+  );
+}
+
 function FilterSelect({ field, value, values, label, onChange }: {
   field: FilterKey; value: string; values: string[]; label: (value: string) => string; onChange: (value: string) => void;
 }) {
@@ -143,15 +165,23 @@ export function TokenUtilizationPage() {
   const projects = useProjects().data ?? [];
 
   const [stored, store] = useStored(PREFS_KEY);
-  const prefs = parsePrefs(stored);
+  const saved = parsePrefs(stored);
+  // "Today" lasts for this visit only, so the page never opens without the earlier days.
+  const [isToday, setToday] = useState(false);
+  const prefs: Prefs = isToday ? { ...saved, range: 'today' } : saved;
   const [chosen, setChosen] = useState<Omit<Filters, 'project_id'>>(NO_FILTERS);
   const [callsPage, setCallsPage] = useState(1);
   const [callsSort, setCallsSort] = useState('-created_at');
   const filters: Filters = { ...chosen, project_id: projectFilter };
 
   const setPrefs = (change: Partial<Prefs>) => {
-    store(JSON.stringify({ ...prefs, ...change }));
+    store(JSON.stringify({ ...saved, ...change }));
     setCallsPage(1);
+  };
+  const setRange = (range: Prefs['range']) => {
+    setToday(range === 'today');
+    if (range === 'today') setCallsPage(1);
+    else setPrefs({ range });
   };
   const setFilter = (field: FilterKey, value: string) => {
     setCallsPage(1);
@@ -175,6 +205,7 @@ export function TokenUtilizationPage() {
     refetchInterval: prefs.autoRefresh ? 30_000 : (false as const),
   };
   const summary = useQuery({ queryKey: keys.tokenUsageView('summary', ...scope), queryFn: () => getSummary(query()), ...common });
+  const periods = useQuery({ queryKey: keys.tokenUsageView('periods', filters), queryFn: () => getPeriods(query()), ...common });
   const series = useQuery({
     queryKey: keys.tokenUsageView('timeseries', ...scope, bucket, prefs.split),
     queryFn: () => getTimeseries(query(), bucket, prefs.split), ...common,
@@ -188,7 +219,7 @@ export function TokenUtilizationPage() {
   });
   const facets = useQuery({ queryKey: keys.tokenUsageView('facets'), queryFn: getFacets, ...common });
 
-  const all = [summary, series, breakdown, agents, models, calls, facets];
+  const all = [summary, periods, series, breakdown, agents, models, calls, facets];
   const error = all.find((result) => result.error)?.error ?? null;
   const isFetching = all.some((result) => result.isFetching);
   const facetData = facets.data ?? {};
@@ -215,7 +246,7 @@ export function TokenUtilizationPage() {
 
       <Card>
         <CardContent className="flex flex-col gap-4">
-          <Toggles label="Date range" options={RANGES} value={prefs.range} onChange={(range) => setPrefs({ range })} />
+          <Toggles label="Date range" options={RANGES} value={prefs.range} onChange={setRange} />
           {prefs.range === 'custom' && (
             <div className="flex flex-wrap gap-3">
               <Field className="w-44">
@@ -272,6 +303,8 @@ export function TokenUtilizationPage() {
       {!summary.data && !error && <PageLoading />}
       {summary.data && (
         <>
+          {periods.data && <PeriodCosts periods={periods.data.periods} />}
+
           <Kpis summary={summary.data} />
 
           <div className="grid gap-6 xl:grid-cols-[2fr_1fr]">
@@ -284,12 +317,12 @@ export function TokenUtilizationPage() {
                   <Field className="w-36">
                     <FieldLabel htmlFor="token-bucket" className="sr-only">Interval</FieldLabel>
                     <Select
-                      items={BUCKETS.map(([value, text]) => ({ value: value || ALL, label: text }))} value={prefs.bucket || ALL}
-                      onValueChange={(next: string | null) => setPrefs({ bucket: !next || next === ALL ? '' : (next as Bucket) })}
+                      items={BUCKETS.map(([value, text]) => ({ value, label: text }))} value={bucket}
+                      onValueChange={(next: string | null) => next && setPrefs({ bucket: next as Bucket })}
                     >
                       <SelectTrigger id="token-bucket" aria-label="Interval" className="w-full"><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        <SelectGroup>{BUCKETS.map(([value, text]) => <SelectItem key={text} value={value || ALL}>{text}</SelectItem>)}</SelectGroup>
+                        <SelectGroup>{BUCKETS.map(([value, text]) => <SelectItem key={value} value={value}>{text}</SelectItem>)}</SelectGroup>
                       </SelectContent>
                     </Select>
                   </Field>
@@ -300,6 +333,11 @@ export function TokenUtilizationPage() {
                 {timeline
                   ? <TimelineChart rows={timeline.rows} series={timeline.series} isSplit={!!series.data?.split_by} format={(value) => formatMetric(prefs.metric, value)} />
                   : <div className="h-72" />}
+                {series.data?.truncated && (
+                  <p className="text-sm text-muted-foreground">
+                    Only the latest {series.data.labels.length} intervals are shown. Choose a longer interval to see the whole range.
+                  </p>
+                )}
               </CardContent>
             </Card>
             {/* Fresh form values after a save, but an open form survives the 30 second refresh. */}

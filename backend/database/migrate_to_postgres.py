@@ -13,8 +13,10 @@ from backend.database.db import Base
 from backend.database.db_models import (
     UserDB, RoleDB, PermissionDB, RolePermissionDB, ProjectUserDB, AuditLogDB,
     ProjectDB, RequirementDB, ScenarioDB, TestCaseDB, ExecutionDB, ReportDB,
-    DocumentDB, ScenarioNoteDB, TestCaseNoteDB, ReleaseDB, TestCycleDB
+    DocumentDB, ScenarioNoteDB, TestCaseNoteDB, ReleaseDB, TestCycleDB, TokenUsageDB
 )
+from backend.models.token_usage import TokenUsageFilters, TokenUsageRecord
+from backend.repository.token_usage_store import DEFAULT_JSONL_PATH, JSONTokenUsageStore
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("migration")
@@ -25,6 +27,21 @@ STORE_PATH = Path(__file__).parent / "project_store.json"
 def normalize_dict(d: dict) -> dict:
     """Helper to normalize a dictionary via JSON serialization for comparison."""
     return json.loads(json.dumps(d, default=str))
+
+
+def migrate_token_usage(session, path: Path = DEFAULT_JSONL_PATH) -> int:
+    """Add the usage records of the JSON provider that the table does not have
+    yet, so Token Utilization keeps its history. Safe to run again. The caller
+    commits. Returns the number of records added."""
+    records = {record.id: record for record in JSONTokenUsageStore(path).query(TokenUsageFilters())}
+    if not records:
+        return 0
+    known = set(session.scalars(select(TokenUsageDB.id)))
+    new = [record for record_id, record in records.items() if record_id not in known]
+    session.add_all(
+        TokenUsageDB(**{field: getattr(record, field) for field in TokenUsageRecord.model_fields}) for record in new
+    )
+    return len(new)
 
 
 def run_migration() -> int:
@@ -375,6 +392,9 @@ def run_migration() -> int:
                     created_at=datetime.fromisoformat(tc["created_at"].replace("Z", "+00:00")) if tc.get("created_at") else None
                 )
                 session.add(db_tc)
+
+        logger.info("Migrating token usage history...")
+        logger.info("Added %s token usage record(s)", migrate_token_usage(session))
 
         session.commit()
         logger.info("Database migration committed successfully!")

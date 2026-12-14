@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Delete a project**: Master Settings, **Project Settings** has a **Delete project** section for roles with `Projects.delete`. It asks for the project's name first. Deleting now also removes the project's saved login from the vault and writes an audit entry.
+- **Token Utilization, cost by period**: the page shows the cost, tokens and calls of today, yesterday, this and last week, and this and last month, whatever date range is chosen (`GET /api/v1/token-usage/periods`).
 - **Video per test case**: runs no longer record video by default. Turn on **Record video** in a test case's details to save a video of each of its runs, passed or failed, on the backend, in batches, and in the workspace.
   - Alembic migration `c5d8f2a1b746` adds `record_video` to test cases, off for existing ones too.
 - **Compliance documents** (spec 0018): `docs/compliance/` says what the system is, its proposed EU AI Act risk class (limited risk, awaiting sign off), where data goes, which outside services receive it, and how long data is kept, with the stores that have no deletion yet.
@@ -74,10 +76,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Alembic migration `b7e2c4f91a30`.
 
 ### Changed
+- Token Utilization: "Usage over time" has a **Monthly** interval, which replaces **Automatic**.
 - `sync_execution_finished` no longer creates a Jira bug for every failed run, including flaky and environment failures. Bugs are filed only from reviewed bug reports.
 - The `sync_bug` operation goes through `BugReportService`.
 
 ### Fixed
+- Token Utilization no longer hides earlier usage: **Today** is not remembered for the next visit, hourly bars over several days show their date, and days, weeks, months and the budget month start at midnight in the user's time zone instead of UTC.
+- `migrate_to_postgres` copies the token usage history of the JSON provider.
 - PostgreSQL now stores `trace_analysis` and `screenshot_findings`, and the execution list returns `timeline` and `screenshots`.
 - The execution detail endpoint returns triage fields, so the report's "AI Execution Triaging Findings" panel is no longer always empty.
 - The analysis LLM response no longer drops `frontend_error_detected` / `frontend_error_details`.

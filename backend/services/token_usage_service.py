@@ -22,6 +22,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
+from zoneinfo import ZoneInfo
 
 from backend.config.settings import get_settings
 from backend.models.token_usage import TokenUsageFilters, TokenUsageRecord
@@ -61,7 +62,8 @@ AGENT_STAGES: dict[str, str] = {
 }
 
 GROUP_FIELDS = ("agent", "model", "role", "provider", "project_id", "operation", "status")
-BUCKETS = {"hour": timedelta(hours=1), "day": timedelta(days=1), "week": timedelta(weeks=1)}
+# The shortest each bucket can be. Only used to estimate how many fit in a range.
+BUCKETS = {"hour": timedelta(hours=1), "day": timedelta(days=1), "week": timedelta(weeks=1), "month": timedelta(days=28)}
 MAX_BUCKETS = 400
 MAX_SERIES = 8
 
@@ -74,14 +76,40 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _floor(moment: datetime, bucket: str) -> datetime:
-    moment = moment.astimezone(timezone.utc)
+def _zone(tz: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(tz)
+    except (KeyError, ValueError, OSError) as exc:
+        raise ValueError("tz must be an IANA time zone name, such as Asia/Kolkata") from exc
+
+
+_UTC = ZoneInfo("UTC")
+
+
+def _floor(moment: datetime, bucket: str, zone: ZoneInfo = _UTC) -> datetime:
+    """Start of the hour, day, week (Monday) or month holding `moment` on the
+    clock of `zone`, as a UTC time."""
+    local = moment.astimezone(zone)
     if bucket == "hour":
-        return moment.replace(minute=0, second=0, microsecond=0)
-    day = moment.replace(hour=0, minute=0, second=0, microsecond=0)
+        return local.replace(minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    day = local.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
     if bucket == "week":
-        return day - timedelta(days=day.weekday())
-    return day
+        day -= timedelta(days=day.weekday())
+    elif bucket == "month":
+        day = day.replace(day=1)
+    return day.astimezone(timezone.utc)
+
+
+def _next(start: datetime, bucket: str, zone: ZoneInfo = _UTC) -> datetime:
+    """Start of the bucket after the one starting at `start`. Days, weeks and
+    months follow the calendar of `zone`, so they survive clock changes."""
+    if bucket == "hour":
+        return start + timedelta(hours=1)
+    if bucket == "month":
+        return _floor(start + timedelta(days=32), "month", zone)
+    # A few hours past the boundary, so a 23 or 25 hour day still lands in the next one.
+    days = 7 if bucket == "week" else 1
+    return _floor(start + timedelta(days=days, hours=3), "day", zone)
 
 
 class _Totals:
@@ -306,7 +334,7 @@ class TokenUsageService:
         self.flush()
         return self.store.query(filters)
 
-    def summary(self, filters: TokenUsageFilters) -> dict[str, Any]:
+    def summary(self, filters: TokenUsageFilters, tz: str = "UTC") -> dict[str, Any]:
         records = self.records(filters)
         current = _totals(records)
 
@@ -331,17 +359,46 @@ class TokenUsageService:
             "unpriced_models": unpriced_models,
             "first_call_at": records[0].created_at if records else None,
             "last_call_at": records[-1].created_at if records else None,
-            "budget": self.budget_status(filters.project_id, scope=filters),
+            "budget": self.budget_status(filters.project_id, scope=filters, tz=tz),
         }
 
-    def budget_status(self, project_id=None, scope: TokenUsageFilters | None = None) -> dict[str, Any]:
+    def periods(self, filters: TokenUsageFilters, tz: str = "UTC") -> dict[str, Any]:
+        """Totals of the current and previous day, week and month on the clock
+        of `tz`. Every filter applies except the date range."""
+        zone = _zone(tz)
+        now = _utcnow()
+        spans: list[tuple[str, datetime, datetime]] = []
+        for bucket, current, previous in (
+            ("day", "today", "yesterday"),
+            ("week", "this_week", "last_week"),
+            ("month", "this_month", "last_month"),
+        ):
+            start = _floor(now, bucket, zone)
+            spans.append((current, start, _next(start, bucket, zone)))
+            spans.append((previous, _floor(start - timedelta(hours=1), bucket, zone), start))
+        records = self.records(filters.model_copy(update={
+            "start": min(start for _, start, _ in spans), "end": max(end for _, _, end in spans),
+        }))
+        return {
+            "tz": tz,
+            "periods": [
+                {"key": key, "start": start, "end": end,
+                 **_totals(r for r in records if start <= r.created_at < end).as_dict()}
+                for key, start, end in spans
+            ],
+        }
+
+    def budget_status(
+        self, project_id=None, scope: TokenUsageFilters | None = None, tz: str = "UTC"
+    ) -> dict[str, Any]:
         """Month to date spend against the budget. `scope` carries the
         caller's project limits (spec 0020, AC-6), so a non admin's spend
         counts only the projects they can access."""
         settings = self.get_settings()
+        zone = _zone(tz)
         now = _utcnow()
-        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        next_month = (month_start + timedelta(days=32)).replace(day=1)
+        month_start = _floor(now, "month", zone)
+        next_month = _next(month_start, "month", zone)
         spend = _totals(
             self.store.query(TokenUsageFilters(
                 start=month_start, end=next_month, project_id=project_id,
@@ -408,25 +465,28 @@ class TokenUsageService:
         return {"group_by": group_by, "rows": rows}
 
     def timeseries(
-        self, filters: TokenUsageFilters, bucket: str = "day", split_by: str | None = None
+        self, filters: TokenUsageFilters, bucket: str = "day", split_by: str | None = None, tz: str = "UTC"
     ) -> dict[str, Any]:
         if bucket not in BUCKETS:
             raise ValueError(f"bucket must be one of {tuple(BUCKETS)}")
         if split_by and split_by not in GROUP_FIELDS:
             raise ValueError(f"split_by must be one of {GROUP_FIELDS}")
+        zone = _zone(tz)
         records = self.records(filters)
         step = BUCKETS[bucket]
 
         start = filters.start or (records[0].created_at if records else _utcnow() - step * 6)
         end = filters.end or _utcnow()
-        first = _floor(start, bucket)
-        if (end - first) / step > MAX_BUCKETS:
-            first = _floor(end - step * MAX_BUCKETS, bucket)
+        first = _floor(start, bucket, zone)
+        truncated = (end - first) / step > MAX_BUCKETS
+        if truncated:
+            # One less than the limit, so the newest bucket is kept.
+            first = _floor(end - step * (MAX_BUCKETS - 1), bucket, zone)
         labels: list[datetime] = []
         cursor = first
         while cursor < end and len(labels) < MAX_BUCKETS:
             labels.append(cursor)
-            cursor += step
+            cursor = _next(cursor, bucket, zone)
         if not labels:
             labels.append(first)
         index = {label: i for i, label in enumerate(labels)}
@@ -453,7 +513,7 @@ class TokenUsageService:
             return series[key]
 
         for record in records:
-            i = index.get(_floor(record.created_at, bucket))
+            i = index.get(_floor(record.created_at, bucket, zone))
             if i is None:
                 continue
             key = key_of(record)
@@ -468,6 +528,8 @@ class TokenUsageService:
         return {
             "bucket": bucket,
             "split_by": split_by,
+            "tz": tz,
+            "truncated": truncated,
             "labels": labels,
             "series": [
                 {"key": key, **{k: ([round(v, 6) for v in vals] if k == "cost_usd" else vals)

@@ -375,6 +375,14 @@ class ProjectService:
                 visual.delete_project_files(project_id)
             except Exception:
                 logger.exception("Visual regression data was not removed: project_id=%s", project_id)
+
+            # The target application login goes with the project (docs/compliance/retention.md).
+            from backend.services.vault_service import VaultService
+
+            try:
+                VaultService().delete_credentials(str(project_id))
+            except Exception:
+                logger.exception("Project credentials were not removed: project_id=%s", project_id)
         return deleted
 
     def get_documents(self, project_id: UUID) -> list[Document]:

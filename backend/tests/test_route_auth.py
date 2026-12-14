@@ -103,6 +103,28 @@ def test_a_project_manager_can_still_edit_and_delete_in_their_project(api, roles
     assert api.client.delete(f"{base}/testcases/{case.id}").status_code == 200
 
 
+def test_deleting_a_project_removes_its_login_and_is_audited(api, roles_db, signed_in, monkeypatch, tmp_path):
+    from backend.services import vault_service
+
+    vault = vault_service.VaultService(tmp_path / "vault.json")
+    monkeypatch.setattr(vault_service, "VaultService", lambda: vault)
+    entries = []
+    monkeypatch.setattr(main_module, "log_audit", lambda db, *entry: entries.append(entry))
+    gone, _, _ = _seed(api.repo, "Alpha")
+    kept, _, _ = _seed(api.repo, "Beta")
+    for project in (gone, kept):
+        vault.set_credentials(str(project.id), "ada", "secret")
+    admin = _user(roles_db, "Admin")
+    signed_in(admin)
+
+    assert api.client.delete(f"/api/v1/projects/{gone.id}").status_code == 200
+
+    assert [p["name"] for p in api.client.get("/api/v1/projects").json()] == ["Beta"]
+    assert vault.get_credentials(str(gone.id)) == (None, None)
+    assert vault.get_credentials(str(kept.id)) == ("ada", "secret")
+    assert entries == [(admin.id, gone.id, "DELETE", "PROJECT", {"name": "Alpha"})]
+
+
 def test_only_a_superadmin_can_save_settings(api, roles_db, signed_in, monkeypatch):
     writes = []
     monkeypatch.setattr(main_module.yaml, "safe_dump", lambda data, f: writes.append(data))

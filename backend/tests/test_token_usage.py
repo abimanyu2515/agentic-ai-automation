@@ -341,6 +341,80 @@ def test_timeseries_buckets_and_split(token_usage_service):
     assert series["test_data_agent"]["tokens"][-1] == 20
 
 
+def _at(text: str) -> datetime:
+    return datetime.fromisoformat(text).replace(tzinfo=timezone.utc)
+
+
+def test_monthly_timeseries_follows_the_calendar(token_usage_service):
+    token_usage_service.store.add_many([
+        _record(created_at=_at("2026-10-31T23:59:00"), cost_usd=1),
+        _record(created_at=_at("2026-11-01T00:00:00"), cost_usd=2),
+        _record(created_at=_at("2026-11-30T12:00:00"), cost_usd=3),
+        _record(created_at=_at("2027-01-05T12:00:00"), cost_usd=4),
+    ])
+    result = token_usage_service.timeseries(TokenUsageFilters(end=_at("2027-01-06T00:00:00")), bucket="month")
+    assert result["labels"] == [_at(f"{month}-01T00:00:00") for month in ("2026-10", "2026-11", "2026-12", "2027-01")]
+    assert result["series"][0]["cost_usd"] == [1, 5, 0, 4]
+    assert result["truncated"] is False
+
+
+def test_days_start_at_midnight_in_the_callers_time_zone(token_usage_service):
+    # 19:00 UTC on 13 December is 00:30 on 14 December in India.
+    token_usage_service.store.add_many([_record(created_at=_at("2026-12-13T19:00:00"))])
+    span = TokenUsageFilters(start=_at("2026-12-12T18:30:00"), end=_at("2026-12-14T18:30:00"))
+
+    local = token_usage_service.timeseries(span, bucket="day", tz="Asia/Kolkata")
+    assert local["labels"] == [_at("2026-12-12T18:30:00"), _at("2026-12-13T18:30:00")]
+    assert local["series"][0]["calls"] == [0, 1]
+    with pytest.raises(ValueError):
+        token_usage_service.timeseries(span, tz="Not/AZone")
+
+
+def test_days_survive_a_clock_change(token_usage_service):
+    # New York turns its clocks back on 1 November 2026, so that day has 25 hours.
+    token_usage_service.store.add_many([_record(created_at=_at("2026-11-02T04:30:00"))])
+    result = token_usage_service.timeseries(
+        TokenUsageFilters(start=_at("2026-10-31T04:00:00"), end=_at("2026-11-03T05:00:00")), tz="America/New_York",
+    )
+    assert result["labels"] == [
+        _at("2026-10-31T04:00:00"), _at("2026-11-01T04:00:00"), _at("2026-11-02T05:00:00"),
+    ]
+    assert result["series"][0]["calls"] == [0, 1, 0]
+
+
+def test_a_long_hourly_range_keeps_the_newest_hour_and_says_it_was_cut(token_usage_service):
+    end = _at("2026-12-14T10:30:00")
+    token_usage_service.store.add_many([_record(created_at=end - timedelta(minutes=5))])
+    result = token_usage_service.timeseries(TokenUsageFilters(start=end - timedelta(days=30), end=end), bucket="hour")
+    assert result["truncated"] is True
+    assert result["labels"][-1] == _at("2026-12-14T10:00:00")
+    assert result["series"][0]["calls"][-1] == 1
+
+
+def test_periods_total_days_weeks_and_months(token_usage_service, monkeypatch):
+    import backend.services.token_usage_service as module
+
+    monkeypatch.setattr(module, "_utcnow", lambda: _at("2026-12-16T12:00:00"))  # a Wednesday
+    for day, cost in (("2026-12-16", 1), ("2026-12-15", 2), ("2026-12-10", 4), ("2026-11-20", 8), ("2026-10-31", 16)):
+        token_usage_service.store.add_many([_record(created_at=_at(f"{day}T08:00:00"), cost_usd=cost)])
+    token_usage_service.store.add_many([_record(created_at=_at("2026-12-16T08:00:00"), agent="report_service", cost_usd=100)])
+
+    # The date range is ignored, the other filters are not.
+    result = token_usage_service.periods(TokenUsageFilters(start=_at("2026-12-16T00:00:00"), agent="scenario_agent"))
+    assert {p["key"]: p["cost_usd"] for p in result["periods"]} == {
+        "today": 1, "yesterday": 2, "this_week": 3, "last_week": 4, "this_month": 7, "last_month": 8,
+    }
+
+
+def test_api_periods_and_time_zone(client, token_usage_service):
+    token_usage_service.store.add_many([_record()])
+    body = client.get("/api/v1/token-usage/periods", params={"tz": "Asia/Kolkata"}).json()
+    assert body["tz"] == "Asia/Kolkata" and body["periods"][0]["calls"] == 1
+    assert client.get("/api/v1/token-usage/timeseries", params={"bucket": "month"}).status_code == 200
+    for route in ("summary", "periods", "timeseries"):
+        assert client.get(f"/api/v1/token-usage/{route}", params={"tz": "../etc"}).status_code == 400, route
+
+
 def test_calls_paginate_and_sort(token_usage_service):
     token_usage_service.store.add_many([_record(cost_usd=c) for c in (0.1, 0.3, 0.2)])
     page = token_usage_service.calls(TokenUsageFilters(), page=1, page_size=2, sort="-cost_usd")
@@ -520,9 +594,24 @@ def test_sql_store_recovers_after_a_failed_write(sql_store):
     assert len(sql_store.query(TokenUsageFilters())) == 2
 
 
+def test_migration_copies_json_usage_history_once(sql_store, tmp_path):
+    from backend.database.migrate_to_postgres import migrate_token_usage
+    from backend.database.request_session import data_session
+
+    path = tmp_path / "usage.jsonl"
+    old = _record(created_at=datetime.now(timezone.utc) - timedelta(days=40), project_id=uuid4())
+    JSONTokenUsageStore(path).add_many([old, _record()])
+    for added in (2, 0):
+        with data_session() as session:
+            assert migrate_token_usage(session, path) == added
+            session.commit()
+    assert [r.id for r in sql_store.query(TokenUsageFilters())][0] == old.id
+    assert len(sql_store.query(TokenUsageFilters())) == 2
+
+
 # ── permissions ────────────────────────────────────────────────────────────
 
-_READ_ROUTES = ("summary", "timeseries", "breakdown", "calls", "facets", "export.csv", "pricing", "settings")
+_READ_ROUTES = ("summary", "periods", "timeseries", "breakdown", "calls", "facets", "export.csv", "pricing", "settings")
 _SETTINGS = {"monthly_budget_usd": 5, "alert_threshold_pct": 80, "pricing_overrides": {}}
 
 

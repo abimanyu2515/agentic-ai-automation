@@ -3,6 +3,9 @@ import { api, apiText } from './client';
 // Token utilization (spec 0014, task 11). FastAPI limits every answer to the
 // projects the caller can open (spec 0020, AC-6).
 
+/** The browser's time zone, so days, weeks and months start at the user's own midnight. */
+const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
 /** Sent as query parameters. `from` and `to` are ISO times. */
 export type UsageQuery = Partial<Record<'from' | 'to' | 'project_id' | 'agent' | 'model' | 'role' | 'status', string>>;
 
@@ -42,7 +45,15 @@ export interface Summary extends Totals {
   budget: Budget;
 }
 
-export type Bucket = 'hour' | 'day' | 'week';
+export type PeriodKey = 'today' | 'yesterday' | 'this_week' | 'last_week' | 'this_month' | 'last_month';
+
+export interface Period extends Totals {
+  key: PeriodKey;
+  start: string;
+  end: string;
+}
+
+export type Bucket = 'hour' | 'day' | 'week' | 'month';
 
 export interface Series {
   key: string;
@@ -54,6 +65,8 @@ export interface Series {
 export interface Timeseries {
   bucket: Bucket;
   split_by: string | null;
+  /** True when the range holds more intervals than the chart can show. Only the newest are sent. */
+  truncated?: boolean;
   labels: string[];
   series: Series[];
 }
@@ -136,9 +149,12 @@ function path(view: string, query: Record<string, string | number | null | undef
   return `/api/v1/token-usage/${view}${search ? `?${search}` : ''}`;
 }
 
-export const getSummary = (query: UsageQuery) => api<Summary>(path('summary', query));
+export const getSummary = (query: UsageQuery) => api<Summary>(path('summary', { ...query, tz: timeZone() }));
+/** Today, this week, this month and the ones before. The date range does not change them, the other filters do. */
+export const getPeriods = ({ from: _from, to: _to, ...query }: UsageQuery) =>
+  api<{ tz: string; periods: Period[] }>(path('periods', { ...query, tz: timeZone() }));
 export const getTimeseries = (query: UsageQuery, bucket: Bucket, splitBy: string) =>
-  api<Timeseries>(path('timeseries', { ...query, bucket, split_by: splitBy }));
+  api<Timeseries>(path('timeseries', { ...query, bucket, split_by: splitBy, tz: timeZone() }));
 export const getBreakdown = (query: UsageQuery, groupBy: string) => api<Breakdown>(path('breakdown', { ...query, group_by: groupBy }));
 export const getCalls = (query: UsageQuery, page: number, sort: string) =>
   api<CallsPage>(path('calls', { ...query, page, page_size: 25, sort }));

@@ -394,7 +394,7 @@ _The old views are `frontend-legacy/js/token-utilization.js`, and the LangSmith 
 
 ### UI / manual
 - [ ] `/token-utilization`: the KPI cards (calls, tokens, cost, average latency, error rate) show the same numbers as the old page for the same range and filters, with the change against the previous period under each → AC-11
-- [ ] Change the range, the bucket, and the split. Reload → the choices are kept. Choose a project → `?project=` is in the address, and a copied link opens the same view → AC-11
+- [ ] Change the range, the bucket, and the split. Reload → the choices are kept, except **Today**, which goes back to the range before it. Choose a project → `?project=` is in the address, and a copied link opens the same view → AC-11
 - [ ] Press an agent or model in the breakdown table → it becomes a filter. Sort a column → the arrow and order change. Open a call row → its detail shows below it. Page through the calls → AC-11
 - [ ] Turn on automatic refresh → the numbers update every 30 seconds without a flash of empty cards → AC-11
 - [ ] **Export CSV** → a CSV file downloads, with the filters you chose → AC-11
@@ -414,7 +414,7 @@ _The old views are `frontend-legacy/js/token-utilization.js`, and the LangSmith 
 
 ### Intended changes from the old views
 - Roles and permissions rows come from the list FastAPI sends, not a fixed list in the page
-- The automatic bucket is labeled **Automatic** and picks hour or day from the range
+- The bucket list is Hourly, Daily, Weekly and Monthly. Until one is chosen, the bucket fits the range (changed 2026-12-14: **Automatic** is no longer an option)
 - Settings tabs a role cannot use are hidden, not shown and then refused
 - Browser `prompt` and `alert` calls are replaced by dialogs and toasts (new user, password reset, project mapping, deletes, reset demo data)
 - Mapping a user to a project uses a project picker, not a typed project ID
@@ -425,11 +425,11 @@ _The old views are `frontend-legacy/js/token-utilization.js`, and the LangSmith 
 - After a demo data reset you land on the start page, with cached data cleared
 
 ### Value sourcing
-- [ ] KPIs, deltas, budget: `GET /token-usage/summary` with the range and filters. Timeline: `GET /token-usage/timeseries`. Tables: `GET /token-usage/breakdown?group_by=` and `GET /token-usage/calls`. Filter options and color order: `GET /token-usage/facets`
+- [ ] KPIs, deltas, budget: `GET /token-usage/summary` with the range and filters. Cost by period: `GET /token-usage/periods`. Timeline: `GET /token-usage/timeseries`. Tables: `GET /token-usage/breakdown?group_by=` and `GET /token-usage/calls`. Filter options and color order: `GET /token-usage/facets`
 - [ ] Prices: `GET /token-usage/pricing`. Budget and overrides saved with `PUT /token-usage/settings`. Export: `GET /token-usage/export.csv`
 - [x] Saved choices: `token_utilization_prefs` in `localStorage`. Project filter: `?project=`
 - [x] LangSmith: `GET /projects/{id}/traces`
-- [ ] General: `GET` and `PUT /settings`. External tools: `/external-tools`. Project tab: `GET` and `PUT /projects/{id}`
+- [ ] General: `GET` and `PUT /settings`. External tools: `/external-tools`. Project tab: `GET`, `PUT`, and `DELETE /projects/{id}`
 - [ ] Roles and permissions: `GET /admin/roles` and `/admin/permissions`. Users: `/admin/users`. Audit: `GET /admin/audit-logs`. Reset: `POST /admin/reset-demo-data`
 - [ ] Which tabs and buttons show: the `permissions` of `/auth/me`. FastAPI still decides
 

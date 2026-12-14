@@ -28,6 +28,7 @@ interface Fake {
 async function fakeBackend(page: Page, { role = 'Superadmin', permissions = EVERYTHING }: Fake = {}) {
   const writes: { method: string; path: string; body: unknown }[] = [];
   const reads: string[] = [];
+  let isDeleted = false;
   let tools = [{ id: 't1', tool_type: 'adio', tool_name: 'Adio Integration', api_url: 'https://api.adio.com', description: 'Old one' }];
   let usageSettings = { monthly_budget_usd: 0, alert_threshold_pct: 80, pricing_overrides: { kept: { input_per_1m: 1, output_per_1m: 2 } } };
 
@@ -50,7 +51,12 @@ async function fakeBackend(page: Page, { role = 'Superadmin', permissions = EVER
       a11y_enabled: true, a11y_gate_mode: 'warn', a11y_block_severity: 'serious', visual_enabled: false, visual_gate_mode: 'warn',
       visual_threshold_percent: 0.1, visual_mask_selectors: [],
     };
-    if (path === '/projects') return route.fulfill({ json: [project] });
+    if (path === '/projects') return route.fulfill({ json: isDeleted ? [] : [project] });
+    if (path === `/projects/${PROJECT}` && isDeleted) return route.fulfill({ status: 404, json: { detail: 'Project not found' } });
+    if (path === `/projects/${PROJECT}` && method === 'DELETE') {
+      isDeleted = true;
+      return route.fulfill({ json: { detail: 'Project deleted successfully' } });
+    }
     if (path === `/projects/${PROJECT}` && method === 'GET') return route.fulfill({ json: project });
     if (path === `/projects/${PROJECT}` && method === 'PUT') return route.fulfill({ json: { ...project, target_url: (body as any).target_url } });
     if (path.endsWith('/releases')) return route.fulfill({ json: [] });
@@ -75,6 +81,15 @@ async function fakeBackend(page: Page, { role = 'Superadmin', permissions = EVER
             projected_month_end_usd: 40, used_pct: usageSettings.monthly_budget_usd ? 12.5 : 0, projected_pct: 40,
             state: usageSettings.monthly_budget_usd ? 'ok' : 'none',
           },
+        },
+      });
+    }
+    if (path === '/token-usage/periods') {
+      const costs = { today: 1.11, yesterday: 2.22, this_week: 3.33, last_week: 4.44, this_month: 5.55, last_month: 6.66 };
+      return route.fulfill({
+        json: {
+          tz: 'UTC',
+          periods: Object.entries(costs).map(([key, cost]) => ({ ...totals, key, cost_usd: cost, start: '2026-12-07T00:00:00Z', end: '2026-12-08T00:00:00Z' })),
         },
       });
     }
@@ -200,10 +215,25 @@ test.describe('token utilization', () => {
     await expect(page.getByRole('button', { name: 'Remove the filter Project: Shop' })).toBeVisible();
     await expect.poll(() => reads.some((read) => read.startsWith('/token-usage/calls') && read.includes(`project_id=${PROJECT}`))).toBe(true);
 
-    // The range is remembered after a reload.
-    await page.getByRole('group', { name: 'Date range' }).getByRole('button', { name: 'Today' }).click();
+    // The cost of the week and the month shows whatever the range is.
+    await expect(page.getByText('This week')).toBeVisible();
+    await expect(page.getByText('$3.33')).toBeVisible();
+    await expect(page.getByText('$6.66')).toBeVisible();
+
+    // The interval can be monthly, and "Automatic" is gone.
+    await page.getByRole('combobox', { name: 'Interval' }).click();
+    await expect(page.getByRole('option')).toHaveText(['Hourly', 'Daily', 'Weekly', 'Monthly']);
+    await page.getByRole('option', { name: 'Monthly' }).click();
+    await expect.poll(() => reads.some((read) => read.startsWith('/token-usage/timeseries') && read.includes('bucket=month'))).toBe(true);
+
+    // The range is remembered after a reload, but "Today" is not, because it hides the earlier days.
+    const range = (name: string) => page.getByRole('group', { name: 'Date range' }).getByRole('button', { name });
+    await range('90 days').click();
+    await range('Today').click();
+    await expect(range('Today')).toHaveAttribute('aria-pressed', 'true');
     await page.reload();
-    await expect(page.getByRole('group', { name: 'Date range' }).getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(range('90 days')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('combobox', { name: 'Interval' })).toContainText('Monthly');
 
     // A call opens its details.
     await page.getByRole('button', { name: /details/ }).last().click();
@@ -391,6 +421,41 @@ test.describe('master settings', () => {
       target_url: 'https://staging.shop.test', target_username: 'ada', target_password: '', self_healing_enabled: false,
       bug_auto_submit_min_confidence: 0.85, visual_mask_selectors: ['.clock'],
     });
+  });
+
+  test('a project is deleted only after its name is typed, and is then gone from the list', async ({ page }) => {
+    const { writes, reads } = await fakeBackend(page);
+    await page.goto(`/settings/project?project=${PROJECT}`);
+    await page.getByRole('button', { name: 'Delete project' }).click();
+    const dialog = page.getByRole('alertdialog', { name: 'Delete Shop?' });
+    const confirm = dialog.getByRole('button', { name: 'Delete project' });
+    await expect(confirm).toBeDisabled();
+    const { violations } = await new AxeBuilder({ page }).include('[role="alertdialog"]').analyze();
+    expect(violations.map(({ id }) => id)).toEqual([]);
+    await dialog.getByLabel('Type the project name to confirm').fill('Shop');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    expect(writes).toEqual([]);
+
+    // The name has to be typed again after a cancel.
+    await page.getByRole('button', { name: 'Delete project' }).click();
+    await expect(confirm).toBeDisabled();
+    await dialog.getByLabel('Type the project name to confirm').fill('Shop');
+    const readsBefore = reads.length;
+    await confirm.click();
+    await expect(page.getByText('Shop deleted')).toBeVisible();
+    await expect(page).toHaveURL(/\/settings\/project$/);
+    await expect(page.getByRole('heading', { name: 'Choose a project first' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Delete project' })).toBeHidden();
+    expect(writes).toEqual([{ method: 'DELETE', path: `/projects/${PROJECT}`, body: null }]);
+    expect(reads.slice(readsBefore).filter((read) => read.startsWith(`/projects/${PROJECT}`))).toEqual([]);
+  });
+
+  test('without Projects.delete there is no delete section', async ({ page }) => {
+    await fakeBackend(page, { role: 'Project Manager', permissions: ['Settings.view', 'Projects.edit'] });
+    await page.goto(`/settings/project?project=${PROJECT}`);
+    await expect(page.getByRole('button', { name: 'Save project settings' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Delete project' })).toBeHidden();
   });
 
   test('audit logs list the latest changes, and the demo reset asks first', async ({ page }) => {

@@ -137,7 +137,7 @@ Spec 0020. Every `GET` route checks its caller too: `401` without a login (a Bea
 | `/projects/{id}/traces` | `Executions.view` | access |
 | `/projects/{id}/testcases/{tid}/execution-stream`, `/batches/{bid}/stream` | `Executions.view` | access, owns the test case; checked before streaming |
 | Object repository `GET` routes | `ObjectRepository.view` | access, owns the page or scan |
-| `/token-usage/summary`, `/timeseries`, `/breakdown`, `/calls`, `/facets`, `/export.csv` | `TokenUsage.view` | a `project_id` filter needs access (`403`); without one, a non admin sees only accessible projects and never rows with no project |
+| `/token-usage/summary`, `/periods`, `/timeseries`, `/breakdown`, `/calls`, `/facets`, `/export.csv` | `TokenUsage.view` | a `project_id` filter needs access (`403`); without one, a non admin sees only accessible projects and never rows with no project |
 | `/token-usage/pricing`, `/token-usage/settings` | `TokenUsage.view` | none |
 | `/settings`, `/object-repository/harvest-settings` | `Settings.view` | or the secret |
 | `/external-tools` | `Settings.view` | none |
@@ -291,7 +291,9 @@ DELETE /api/v1/projects/{project_id}
 
 **Access**: a signed in user (`401`) with access to the project (`403`) and the `Projects` `delete` permission (`403`).
 
-Deleting a project also removes its uploaded knowledge files (`<RAG_STORAGE_ROOT>/<project_id>/`) right away, and deletes its RAGFlow dataset in the background. A failed dataset delete is logged and never blocks the project delete.
+Deleting a project also removes its uploaded knowledge files (`<RAG_STORAGE_ROOT>/<project_id>/`) right away, and deletes its RAGFlow dataset in the background. A failed dataset delete is logged and never blocks the project delete. The project's saved login is removed from the vault, and a `DELETE` `PROJECT` audit entry keeps the project's name.
+
+**UI**: Master Settings, **Project Settings**, **Delete project**. It shows only with `Projects.delete` and asks for the project's name first.
 
 ---
 
@@ -1273,10 +1275,12 @@ Real LLM token usage and cost recorded for every agent call. See [Token Utilizat
 
 **Common filters** (query string, all optional): `from`, `to` (ISO 8601; a value without a timezone is read as UTC; `to` is exclusive), `project_id`, `agent`, `model`, `role`, `provider`, `status` (`success` | `error` | `rate_limited`), `operation`.
 
+`/summary`, `/periods` and `/timeseries` also take `tz`, an IANA time zone name such as `Asia/Kolkata` (default `UTC`). Days, weeks, months and the budget month start at midnight there. `400` for an unknown name.
+
 ### Summary
 
 ```
-GET /api/v1/token-usage/summary
+GET /api/v1/token-usage/summary?tz=UTC
 ```
 
 ```json
@@ -1297,13 +1301,21 @@ GET /api/v1/token-usage/summary
 
 `previous` and `deltas` are only filled when both `from` and `to` are given. `budget.state` is `none`, `ok`, `warning` (above the threshold, or projected over budget) or `exceeded`.
 
+### Periods
+
+```
+GET /api/v1/token-usage/periods?tz=UTC
+```
+
+Returns `{tz, periods: [...]}` with one item each for `today`, `yesterday`, `this_week`, `last_week`, `this_month` and `last_month`. An item is `{key, start, end, ...}` plus the same totals as the summary (`calls`, `cost_usd`, `total_tokens` and so on). Weeks start on Monday. `from` and `to` are ignored; the other filters apply.
+
 ### Time series
 
 ```
-GET /api/v1/token-usage/timeseries?bucket=hour|day|week&split_by=agent|model|role|provider|project_id|operation|status
+GET /api/v1/token-usage/timeseries?bucket=hour|day|week|month&tz=UTC&split_by=agent|model|role|provider|project_id|operation|status
 ```
 
-Returns `labels` (bucket starts, UTC) and `series`. Each series item is `{key, tokens[], prompt_tokens[], completion_tokens[], cost_usd[], calls[]}`. With no `split_by` there is one series, `All`. A split keeps the 8 largest series by cost and folds the rest into `Other`.
+Returns `labels` (bucket starts, as UTC times), `series`, and `truncated`. At most 400 buckets are returned; when the range holds more, `truncated` is `true` and only the newest are sent. `400` for an unknown `bucket`. Each series item is `{key, tokens[], prompt_tokens[], completion_tokens[], cost_usd[], calls[]}`. With no `split_by` there is one series, `All`. A split keeps the 8 largest series by cost and folds the rest into `Other`.
 
 ### Breakdown
 

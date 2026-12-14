@@ -2565,6 +2565,7 @@ def delete_project(
         logger.exception("Project memberships were not removed: project_id=%s", project_id)
     if project is not None:
         knowledge_service.project_deleted(project)
+    log_audit(db, user.id, project_id, "DELETE", "PROJECT", {"name": project.name if project is not None else None})
     return {"detail": "Project deleted successfully"}
 
 
@@ -3363,20 +3364,32 @@ def _token_usage_call(func, *args, **kwargs):
 
 @app.get("/api/v1/token-usage/summary")
 def get_token_usage_summary(
+    tz: str = "UTC",
     filters: TokenUsageFilters = Depends(token_usage_filters),
     authorized: bool = Depends(has_permission("TokenUsage", "view")),
 ):
-    return get_token_usage_service().summary(filters)
+    return _token_usage_call(get_token_usage_service().summary, filters, tz=tz)
+
+
+@app.get("/api/v1/token-usage/periods")
+def get_token_usage_periods(
+    tz: str = "UTC",
+    filters: TokenUsageFilters = Depends(token_usage_filters),
+    authorized: bool = Depends(has_permission("TokenUsage", "view")),
+):
+    """Totals of today, yesterday, and this and last week and month."""
+    return _token_usage_call(get_token_usage_service().periods, filters, tz=tz)
 
 
 @app.get("/api/v1/token-usage/timeseries")
 def get_token_usage_timeseries(
     bucket: str = "day",
     split_by: str | None = None,
+    tz: str = "UTC",
     filters: TokenUsageFilters = Depends(token_usage_filters),
     authorized: bool = Depends(has_permission("TokenUsage", "view")),
 ):
-    return _token_usage_call(get_token_usage_service().timeseries, filters, bucket=bucket, split_by=split_by)
+    return _token_usage_call(get_token_usage_service().timeseries, filters, bucket=bucket, split_by=split_by, tz=tz)
 
 
 @app.get("/api/v1/token-usage/breakdown")

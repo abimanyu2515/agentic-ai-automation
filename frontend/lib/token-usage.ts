@@ -1,5 +1,5 @@
 import type { Project } from '@/lib/api/projects';
-import type { BreakdownRow, Bucket, Facets, Price, PriceRow, Timeseries, UsageQuery } from '@/lib/api/token-usage';
+import type { BreakdownRow, Bucket, Facets, PeriodKey, Price, PriceRow, Timeseries, UsageQuery } from '@/lib/api/token-usage';
 
 // Token utilization (spec 0014, task 11): the rules of the old view in
 // the old UI's `js/token-utilization.js` (deleted at cutover), without the DOM.
@@ -23,6 +23,12 @@ export type FilterKey = (typeof FILTER_KEYS)[number];
 export type Filters = Record<FilterKey, string>;
 export const NO_FILTERS: Filters = { project_id: '', agent: '', model: '', role: '', status: '' };
 
+export const BUCKETS = [['hour', 'Hourly'], ['day', 'Daily'], ['week', 'Weekly'], ['month', 'Monthly']] as const satisfies readonly (readonly [Bucket, string])[];
+
+export const PERIOD_LABELS: Record<PeriodKey, string> = {
+  today: 'Today', yesterday: 'Yesterday', this_week: 'This week', last_week: 'Last week', this_month: 'This month', last_month: 'Last month',
+};
+
 export type Metric = 'cost' | 'calls';
 
 /** Remembered by the browser (spec 0014, *Browser storage*). */
@@ -30,7 +36,7 @@ export interface Prefs {
   range: Range;
   customFrom: string;
   customTo: string;
-  /** Empty picks the interval from the range. */
+  /** Empty until the user picks one. The interval then fits the range. */
   bucket: '' | Bucket;
   metric: Metric;
   split: Split;
@@ -49,7 +55,10 @@ const oneOf = <T extends string>(value: unknown, allowed: readonly (readonly [T,
 };
 const isDay = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 
-/** Stored preferences, each one checked, so an old or broken value falls back to its default. */
+/**
+ * Stored preferences, each one checked, so an old or broken value falls back to its default.
+ * "Today" is never restored: a remembered one hid all earlier usage on every later visit.
+ */
 export function parsePrefs(text: string | null): Prefs {
   let stored: Record<string, unknown> = {};
   try {
@@ -59,10 +68,10 @@ export function parsePrefs(text: string | null): Prefs {
     // a broken hint is ignored
   }
   return {
-    range: oneOf(stored.range, RANGES, DEFAULT_PREFS.range),
+    range: stored.range === 'today' ? DEFAULT_PREFS.range : oneOf(stored.range, RANGES, DEFAULT_PREFS.range),
     customFrom: isDay(stored.customFrom) ? stored.customFrom : '',
     customTo: isDay(stored.customTo) ? stored.customTo : '',
-    bucket: oneOf(stored.bucket, ['', 'hour', 'day', 'week'] as const, ''),
+    bucket: oneOf(stored.bucket, ['', 'hour', 'day', 'week', 'month'] as const, ''),
     metric: oneOf(stored.metric, ['cost', 'calls'] as const, DEFAULT_PREFS.metric),
     split: oneOf(stored.split, SPLITS, DEFAULT_PREFS.split),
     groupBy: oneOf(stored.groupBy, GROUPS, DEFAULT_PREFS.groupBy),
@@ -90,7 +99,8 @@ export function rangeBounds(range: Range, customFrom: string, customTo: string, 
 
 export function defaultBucket(range: Range): Bucket {
   if (range === 'today') return 'hour';
-  if (range === '90d' || range === 'all') return 'week';
+  if (range === '90d') return 'week';
+  if (range === 'all') return 'month';
   return 'day';
 }
 
@@ -165,6 +175,15 @@ export interface TimelineSeries {
   color: string;
 }
 
+/** The name of an interval. Hours carry their day once the chart covers more than one. */
+function intervalName(moment: Date, bucket: Bucket, isOneDay: boolean): string {
+  if (bucket === 'month') return moment.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+  const day = moment.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  if (bucket !== 'hour') return day;
+  const time = moment.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  return isOneDay ? time : `${day}, ${time}`;
+}
+
 /** One row per interval for Recharts, and the series that fill it. */
 export function timelineRows(
   data: Timeseries, metric: Metric, facets: Facets, projects: Pick<Project, 'id' | 'name'>[],
@@ -176,12 +195,10 @@ export function timelineRows(
     label: split ? labelFor(split, entry.key, projects) : 'All',
     color: colorOf(split, entry.key, facets),
   }));
-  const rows = data.labels.map((label, at) => {
-    const moment = new Date(label);
-    const name = data.bucket === 'hour'
-      ? moment.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
-      : moment.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-    const row: Record<string, string | number> = { label: name };
+  const moments = data.labels.map((label) => new Date(label));
+  const isOneDay = new Set(moments.map((moment) => moment.toDateString())).size === 1;
+  const rows = moments.map((moment, at) => {
+    const row: Record<string, string | number> = { label: intervalName(moment, data.bucket, isOneDay) };
     data.series.forEach((entry, index) => {
       row[`s${index}`] = (metric === 'calls' ? entry.calls : entry.cost_usd)[at] ?? 0;
     });
