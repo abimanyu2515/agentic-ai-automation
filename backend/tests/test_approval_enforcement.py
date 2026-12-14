@@ -517,7 +517,7 @@ def test_the_workspace_runs_the_stored_script(client, world, webhook_headers):
     response = _run_check(client, world, case, SCRIPT.replace("\n", "\r\n") + "\n\n", webhook_headers())
 
     assert response.status_code == 200
-    assert response.json() == {"script": SCRIPT}
+    assert response.json() == {"script": SCRIPT, "record_video": False}
 
 
 # covers: AC-4
@@ -529,7 +529,7 @@ def test_code_hidden_in_the_injected_block_never_runs(client, world, webhook_hea
 
     response = _run_check(client, world, case, hidden, webhook_headers())
 
-    assert response.json() == {"script": SCRIPT}
+    assert response.json() == {"script": SCRIPT, "record_video": False}
 
 
 # covers: AC-4

@@ -19,7 +19,7 @@ export function workspaceSecretHeaders(): Record<string, string> {
   return secret ? { [WORKSPACE_SECRET_HEADER]: secret } : {};
 }
 
-export type RunCheck = { allowed: true; script: string } | { allowed: false; status: number; error: string };
+export type RunCheck = { allowed: true; script: string; recordVideo: boolean } | { allowed: false; status: number; error: string };
 
 /**
  * Ask FastAPI whether this script may run for this test case (spec 0015, AC-4).
@@ -39,7 +39,7 @@ export async function checkRun(projectId: unknown, testCaseId: string, script: s
   }
   const data = await response.json().catch(() => null);
   if (response.ok && typeof data?.script === 'string') {
-    return { allowed: true, script: data.script };
+    return { allowed: true, script: data.script, recordVideo: data.record_video === true };
   }
   const detail = typeof data?.detail === 'string' ? data.detail : `Approval could not be checked (status ${response.status})`;
   return { allowed: false, status: response.ok ? 502 : response.status, error: detail };

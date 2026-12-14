@@ -351,7 +351,7 @@ SupervisorAgent → ExecutionAgent → ExecutionAnalysisAgent → BugReportingAg
 
 #### ExecutionAgent
 - Runs Playwright tests in isolated environment
-- Captures screenshots, videos, traces
+- Captures screenshots and traces, and video for test cases that turn it on
 - Streams real-time execution logs
 - Handles retries for flaky tests
 

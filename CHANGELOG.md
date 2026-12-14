@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Video per test case**: runs no longer record video by default. Turn on **Record video** in a test case's details to save a video of each of its runs, passed or failed, on the backend, in batches, and in the workspace.
+  - Alembic migration `c5d8f2a1b746` adds `record_video` to test cases, off for existing ones too.
 - **Compliance documents** (spec 0018): `docs/compliance/` says what the system is, its proposed EU AI Act risk class (limited risk, awaiting sign off), where data goes, which outside services receive it, and how long data is kept, with the stores that have no deletion yet.
   - `backend/tests/test_compliance_docs.py` fails when a new outbound client, LLM provider, retention limit or workflow node is not reflected in those documents.
   - Removed the stray `backend/_debug_test_case.py` script.

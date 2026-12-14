@@ -250,6 +250,7 @@ export function RunDetails({ projectId, executionId }: { projectId: string; exec
               isPaused={isPaused}
               liveScreenshot={liveScreenshot}
               savedScreenshot={latestSaved ? screenshotUrl(executionId, latestSaved) : null}
+              hasVideo={Boolean(execution.artifacts?.video)}
               onPause={canRun ? () => void handleStatusChange('pause') : undefined}
               onResume={canRun ? () => void handleStatusChange('resume') : undefined}
             />

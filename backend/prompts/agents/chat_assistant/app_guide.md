@@ -12,7 +12,7 @@ The platform turns requirements into automated tests. The usual flow for a proje
 4. **Review scenarios** when human review is on. Approved scenarios move on; rejected ones are skipped.
 5. **Generate test cases** from approved scenarios. Each test case has steps, expected results, and test data. An evaluation step scores each one; low relevance cases are rejected, others can go to review.
 6. **Generate a Playwright script** for an approved test case on the Playwright screen. Script generation runs in the background; the screen shows when it finishes.
-7. **Run** a test case or a batch of test cases. Executions stream their progress live, and each run saves its result, screenshots, video, and an analysis of failures.
+7. **Run** a test case or a batch of test cases. Executions stream their progress live, and each run saves its result, screenshots, and an analysis of failures. Video is off by default; turn on **Record video** in a test case's details to save one for its runs.
 8. **Review results** on the Executions and Reports screens, and sync stories or bugs to Jira when Jira is set up.
 
 ## Screens

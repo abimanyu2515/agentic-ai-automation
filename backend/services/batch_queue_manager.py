@@ -104,6 +104,7 @@ class BatchQueueManager:
                 try:
                     # Run execution script through the Playwright runner, handling various mock/fake signatures
                     target_url = (context.project_config or {}).get("target_url")
+                    video = {"record_video": True} if item.record_video else {}
                     try:
                         try:
                             raw_result = self.runner.run(
@@ -113,6 +114,7 @@ class BatchQueueManager:
                                 storage_state_path=storage_state_path,
                                 project_id=str(context.project_id),
                                 **({"target_url": target_url} if target_url else {}),
+                                **video,
                             )
                         except TypeError as url_err:
                             # A test double without target_url still gets project_id.
@@ -124,6 +126,7 @@ class BatchQueueManager:
                                 on_log=self.on_log,
                                 storage_state_path=storage_state_path,
                                 project_id=str(context.project_id),
+                                **video,
                             )
                     except TypeError as t_err:
                         if "unexpected keyword argument" in str(t_err) or "got an unexpected" in str(t_err):

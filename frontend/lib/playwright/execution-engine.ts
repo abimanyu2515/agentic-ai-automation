@@ -340,7 +340,7 @@ export class ExecutionEngine {
   }
 
   async run(options: ExecutionRunnerOptions): Promise<void> {
-    const { executionId, script, artifactDir, recordVideo = true, recordTrace = true } = options;
+    const { executionId, script, artifactDir, recordVideo = false, recordTrace = true } = options;
 
     // Get browser and metadata from execution
     const execution = executionQueue.getExecution(executionId);
@@ -417,8 +417,9 @@ export class ExecutionEngine {
           // Spec 0012, AC-4: the context is shared only within one batch.
           const batchId = execution.metadata.batchId || null;
 
-          if (ExecutionEngine.currentBatchId !== batchId) {
-            // Close previous context and page if starting a different batch or switching back to single runs
+          if (ExecutionEngine.currentBatchId !== batchId || (recordVideo && ExecutionEngine.sharedContext)) {
+            // Close previous context and page if starting a different batch or switching back to single runs.
+            // A recorded run never shares one either: Playwright turns video on per context.
             if (ExecutionEngine.sharedPage) {
               await ExecutionEngine.sharedPage.close().catch(() => {});
             }
@@ -521,7 +522,8 @@ export class ExecutionEngine {
             executionQueue.addTimelineEvent(executionId, 'Session restored from storage state', 'success');
           }
 
-          if (!ExecutionEngine.sharedContext) {
+          const isPageReused = Boolean(ExecutionEngine.sharedContext);
+          if (!isPageReused) {
             context = await browser.newContext(contextOptions);
             ExecutionEngine.sharedContext = context;
             if (recordTrace) {
@@ -681,7 +683,8 @@ export class ExecutionEngine {
 
           // Execute user script with context
           let cleanScript = script.replace(/import\s+[\s\S]*?from\s+['"].*?['"];?/g, '');
-          if (isBrowserHealthy) {
+          // Only a page kept from the last test can still be logged in. A new one is blank.
+          if (isPageReused) {
             const pattern = /(await\s+page\.goto\([^)]+\);?\s*await\s+page\.fill\(\s*['"]#username['\"][\s\S]*?await\s+page\.click\(\s*['"]#login['\"]\);?)/;
             if (pattern.test(cleanScript)) {
               cleanScript = cleanScript.replace(pattern, `
@@ -1001,9 +1004,10 @@ export class ExecutionEngine {
         executionQueue.setArtifact(executionId, 'trace', 'trace.zip');
       }
 
-      // Close page and context only if NOT running in a batch
+      // Close page and context only if NOT running in a batch. A recorded run always
+      // closes them: that finishes its video, and keeps the next test out of it.
       const batchId = execution.metadata.batchId || null;
-      if (!batchId) {
+      if (!batchId || recordVideo) {
         if (page) {
           await page.close().catch(() => {});
         }
@@ -1017,7 +1021,7 @@ export class ExecutionEngine {
       }
 
       // Scan and register the WebM video artifact
-      try {
+      if (recordVideo) try {
         const files = await fs.readdir(videoDir);
         const videoFile = files.find(f => f.endsWith('.webm'));
         if (videoFile) {
@@ -1106,7 +1110,7 @@ export class ExecutionEngine {
       ExecutionEngine.sharedContext = null;
 
       // Scan and register the WebM video artifact on error
-      try {
+      if (recordVideo) try {
         const files = await fs.readdir(videoDir);
         const videoFile = files.find(f => f.endsWith('.webm'));
         if (videoFile) {

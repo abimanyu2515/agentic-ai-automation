@@ -17,13 +17,15 @@ interface BrowserViewerProps {
    * a page opened mid run may have missed the frames sent before it.
    */
   savedScreenshot: string | null;
+  /** The run saved a video. It does only when its test case has Record video on. */
+  hasVideo: boolean;
   /** Left out for a role that may not control runs. */
   onPause?: () => void;
   onResume?: () => void;
 }
 
 /** The live browser while a run goes on, then its video. */
-export function BrowserViewer({ executionId, isRunning, isPaused, liveScreenshot, savedScreenshot, onPause, onResume }: BrowserViewerProps) {
+export function BrowserViewer({ executionId, isRunning, isPaused, liveScreenshot, savedScreenshot, hasVideo, onPause, onResume }: BrowserViewerProps) {
   const shown = liveScreenshot ?? savedScreenshot;
   const control = isRunning && (isPaused ? onResume : onPause);
 
@@ -49,6 +51,10 @@ export function BrowserViewer({ executionId, isRunning, isPaused, liveScreenshot
           ) : (
             <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner />Waiting for the browser</p>
           )
+        ) : !hasVideo ? (
+          <p className="text-center text-sm text-muted-foreground">
+            No video was recorded. To get one, turn on Record video in the test case.
+          </p>
         ) : (
           <EvidenceVideo
             src={`/api/artifacts/${encodeURIComponent(executionId)}/video`}

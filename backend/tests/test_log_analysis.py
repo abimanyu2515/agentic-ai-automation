@@ -625,7 +625,7 @@ def test_batch_run_saves_failed_items_pending_and_queues_them(monkeypatch, analy
     project_id = uuid4()
     project = SimpleNamespace(id=project_id, target_url="https://shop.example.com/", framework="playwright")
     cases = [
-        SimpleNamespace(id=uuid4(), title=title, playwright_script="script", scenario_id=uuid4(), status=None,
+        SimpleNamespace(id=uuid4(), title=title, playwright_script="script", record_video=False, scenario_id=uuid4(), status=None,
                         evaluation_status="approved")
         for title in ("Checkout", "Login", "Search")
     ]

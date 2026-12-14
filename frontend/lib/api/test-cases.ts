@@ -49,6 +49,8 @@ export interface TestCase {
   jira_sync_status: string | null;
   test_data_sets: Record<string, string>[];
   latest_script_heal: ScriptHeal | null;
+  /** Runs of this test case save a video. Off by default. */
+  record_video: boolean;
   /** Who approved it and when (spec 0015). Approvals from before then may have no name. */
   reviewer?: string | null;
   approved_at?: string | null;
@@ -56,7 +58,7 @@ export interface TestCase {
   ai_provenance?: ProvenanceMap;
 }
 
-export type TestCaseChange = Partial<Pick<TestCase, 'title' | 'steps' | 'expected_result' | 'evaluation_status' | 'confidence'>>;
+export type TestCaseChange = Partial<Pick<TestCase, 'title' | 'steps' | 'expected_result' | 'evaluation_status' | 'confidence' | 'record_video'>>;
 
 const inProject = (projectId: string) => `/api/v1/projects/${encodeURIComponent(projectId)}`;
 const at = (projectId: string) => `${inProject(projectId)}/testcases`;

@@ -564,6 +564,7 @@ def _test_case_response(tc, renderer: ScriptRenderer | None = None, latest_heals
         jira_sync_status=getattr(tc, "jira_sync_status", None),
         jira_last_synced_at=getattr(tc, "jira_last_synced_at", None),
         test_data_sets=tc.test_data_sets or [],
+        record_video=tc.record_video,
     )
 
 
@@ -2337,6 +2338,7 @@ def update_test_case(
         confidence=data.confidence,
         evaluation_status=data.evaluation_status,
         evaluation_reason=data.evaluation_reason,
+        record_video=data.record_video,
         reviewer=reviewer_name(user),
         editor=reviewer_name(user),
         audit=_approval_audit(db, user.id, project_id, "TESTCASE"),
@@ -3624,7 +3626,7 @@ def check_workspace_run(payload: RunCheckBody, caller: str = Depends(require_wor
             status_code=409,
             detail="This script is not the approved one. Reload the test case, or save the change and have it approved",
         )
-    return {"script": object_repository_service.render_for_test_case(tc)}
+    return {"script": object_repository_service.render_for_test_case(tc), "record_video": tc.record_video}
 
 
 @app.put("/api/v1/playwright/freeze")

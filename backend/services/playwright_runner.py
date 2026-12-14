@@ -82,7 +82,7 @@ export default defineConfig({{
       args: ['--disable-blink-features=AutomationControlled']
     }},
     screenshot: 'only-on-failure',
-    video: 'retain-on-failure',
+    video: '{video}',
     {storage_state_config}
   }},
   reporter: [
@@ -187,6 +187,7 @@ class PlaywrightRunner:
         project_id: str | None = None,
         headless: bool | None = None,
         target_url: str | None = None,
+        record_video: bool = False,
     ) -> PlaywrightRunResult:
         npx = shutil.which("npx")
         if npx is None:
@@ -533,7 +534,9 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
                 output_dir=str(run_dir / "test-results").replace("\\", "/"),
                 timeout_ms=self.timeout_seconds * 1000,
                 storage_state_config=storage_state_config,
-                headless_js="true" if headless else "false"
+                headless_js="true" if headless else "false",
+                # Set per test case; validation runs and scans never record.
+                video="on" if record_video else "off",
             ),
             encoding="utf-8",
         )

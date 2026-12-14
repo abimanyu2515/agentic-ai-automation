@@ -250,6 +250,7 @@ def run_migration() -> int:
                     evaluation_status=tc.get("evaluation_status", "pending"),
                     evaluation_reason=tc.get("evaluation_reason"),
                     playwright_script=tc.get("playwright_script"),
+                    record_video=tc.get("record_video", False),
                     reviewer=tc.get("reviewer"),
                     approved_at=datetime.fromisoformat(tc["approved_at"].replace("Z", "+00:00")) if tc.get("approved_at") else None,
                     generated_at=datetime.fromisoformat(tc["generated_at"].replace("Z", "+00:00")) if tc.get("generated_at") else datetime.now(timezone.utc),

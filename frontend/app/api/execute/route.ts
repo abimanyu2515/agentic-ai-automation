@@ -32,12 +32,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'testCaseIds must be a list of IDs' }, { status: 400 });
     }
     let script: string = requestedScript;
+    // Each test case turns its own video on. A draft never records.
+    let recordVideo = false;
     for (const id of ids) {
       const check = await checkRun(projectId, id, requestedScript);
       if (!check.allowed) {
         return NextResponse.json({ error: check.error }, { status: check.status });
       }
       script = check.script;
+      recordVideo ||= check.recordVideo;
     }
 
     // Create execution in queue with metadata
@@ -64,7 +67,7 @@ export async function POST(request: NextRequest) {
       executionId,
       script,
       artifactDir: artifactPath(executionId),
-      recordVideo: true,
+      recordVideo,
       recordTrace: true,
     })).catch((error) => {
       console.error('[API] Execution error:', error);

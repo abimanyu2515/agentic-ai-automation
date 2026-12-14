@@ -113,13 +113,15 @@ def clear_approval(item) -> None:
 
 def keep_current_approval(repo, test_case) -> None:
     """Call before saving a copy that was loaded before long work, such as script
-    generation. An approval given or withdrawn meanwhile stays as it is now."""
+    generation. An approval given or withdrawn meanwhile stays as it is now, and
+    so does the video setting."""
     current = repo.get_test_case(test_case.id)
     if current is None or current is test_case:
         return
     test_case.evaluation_status = current.evaluation_status
     test_case.reviewer = current.reviewer
     test_case.approved_at = current.approved_at
+    test_case.record_video = current.record_video
 
 
 def normalized_script(script: str | None) -> str:

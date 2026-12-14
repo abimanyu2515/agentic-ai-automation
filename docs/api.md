@@ -93,7 +93,7 @@ The approval is read again when a single run starts and before each case of a ba
 
 A batch skips cases with no script and answers `400` `No runnable test cases selected` when none is left.
 
-**Workspace runs**: `POST /api/v1/playwright/run-check` takes `{"project_id", "test_case_id", "script"}`. It returns `{"script": "..."}`, the stored script, and the workspace runs that one. It answers `404` when the test case is not in the project, the `409` above when it is not approved, `409` `This test case has no script to run` when it has none, and `409` when the script differs from the stored one. The workspace asks for every test case before it queues a run, and does not run the script when it gets no answer. A script with no test case attached runs as a draft.
+**Workspace runs**: `POST /api/v1/playwright/run-check` takes `{"project_id", "test_case_id", "script"}`. It returns `{"script": "...", "record_video": false}`: the stored script, which the workspace runs, and whether the run records a video. It answers `404` when the test case is not in the project, the `409` above when it is not approved, `409` `This test case has no script to run` when it has none, and `409` when the script differs from the stored one. The workspace asks for every test case before it queues a run, and does not run the script when it gets no answer. A script with no test case attached runs as a draft.
 
 **Machine routes** prove the caller with a shared secret in the `X-Webhook-Secret` header, compared in constant time:
 
@@ -685,13 +685,16 @@ PUT /api/v1/projects/{project_id}/testcases/{test_case_id}
   "status": "active",
   "confidence": 0.98,
   "evaluation_status": "approved",
-  "evaluation_reason": "string"
+  "evaluation_reason": "string",
+  "record_video": true
 }
 ```
 
+**Video**: `record_video` is `false` for every test case until it is turned on here. While it is on, each run of that test case saves a video, passed or failed. It applies to backend, batch, and workspace runs. Script validation runs and workspace drafts never record.
+
 **Access**: a signed in user (`401`) with access to the project (`403`) and the `TestCases` `edit` permission (`403`). A test case from another project returns `404`. Changing `evaluation_status` to `approved` or `rejected` also needs `TestCases.approve` (`403`). Sending the current value back is not a change.
 
-**Approval (spec 0015)**: an approval stores the signed in user's name in `reviewer` and the time in `approved_at`. A change of an approved test case's `preconditions`, `steps`, or `expected_result` sets it to `needs_review` and clears both, unless the same request approves it. So does a change of its script or, in chat, its test data. `title`, `priority`, and `confidence` don't. Each decision or reset writes one audit entry (module `TESTCASE`, action `APPROVE`, `REJECT`, or `APPROVAL_RESET`, with the old and new status).
+**Approval (spec 0015)**: an approval stores the signed in user's name in `reviewer` and the time in `approved_at`. A change of an approved test case's `preconditions`, `steps`, or `expected_result` sets it to `needs_review` and clears both, unless the same request approves it. So does a change of its script or, in chat, its test data. `title`, `priority`, `confidence`, and `record_video` don't. Each decision or reset writes one audit entry (module `TESTCASE`, action `APPROVE`, `REJECT`, or `APPROVAL_RESET`, with the old and new status).
 
 **Response**: `200` — `TestCaseResponse`, `404` if not found.
 

@@ -56,7 +56,7 @@ The platform is built on a **LangGraph state machine** where each agent owns a s
 - **Quality Evaluation** — Duplicate detection (Jaccard similarity), relevance scoring, confidence ranking
 - **Human Review Gates** — Approve/reject scenarios and test cases before automation. No test case runs until a person approved it
 - **Playwright Script Generation** — Auto-generate TypeScript Playwright scripts for approved test cases
-- **Test Execution** — Run Playwright tests with real-time streaming logs, screenshots, video, traces
+- **Test Execution** — Run Playwright tests with real-time streaming logs, screenshots, traces, and optional video per test case
 - **Execution Analysis** — Root cause analysis, flakiness detection, failure categorization
 - **JIRA Integration** — Sync scenarios as Stories, raise Bugs from failures, bi-directional status sync
 - **Dashboard Analytics** — Pass rates, coverage, trends, defect tracking, priority distribution
