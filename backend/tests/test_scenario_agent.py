@@ -15,9 +15,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.agents.scenario_agent import ScenarioAgent, _GeneratedScenarioBatch
+from backend.agents.scenario_agent import MIN_OUTPUT_TOKENS, ScenarioAgent, _GeneratedScenarioBatch
 from backend.config.settings import LLMConfig
 from backend.models.requirement import Requirement
+from backend.models.scenario import Scenario
 from backend.models.state import WorkflowState
 from backend.services.llm import LLMService, LLMServiceError
 
@@ -177,7 +178,7 @@ def test_scenario_agent_uses_bounded_timeout_without_nested_provider_retries(
         "timeout": 300,
         "max_retries": 1,
         "num_retries": 0,
-        "max_tokens": 4096,
+        "max_tokens": MIN_OUTPUT_TOKENS,
     }
 
 
@@ -187,3 +188,97 @@ def test_scenario_agent_requires_requirement():
 
     with pytest.raises(ValueError):
         agent.run(state)
+
+
+# ---------------------------------------------- the requirement decides the number
+
+
+class _BatchLLM:
+    """Answers with scenarios given as the list of points each one covers."""
+
+    def __init__(self, points, covers):
+        self.prompt = None
+        self.batch = _GeneratedScenarioBatch.model_validate({
+            "coverage_points": [{"id": point, "text": f"condition {point}"} for point in points],
+            "scenarios": [
+                {"scenario_name": f"S{n}", "description": "d", "path_type": "happy_path", "covers": ids}
+                for n, ids in enumerate(covers, 1)
+            ],
+        })
+
+    def structured_generate(self, *, user, response_model, **kwargs):
+        self.prompt = user
+        return self.batch
+
+
+def _login_state(**requirement):
+    return WorkflowState(requirement=Requirement(title="Login", description="Users log in", **requirement))
+
+
+def _names(state):
+    return [s.scenario_name for s in state.generated_scenarios]
+
+
+def test_redundant_scenarios_are_dropped():
+    covers = [["C1", "C2"], ["C3"], ["C4", "C5"], ["C6"]] + [[f"C{n % 6 + 1}"] for n in range(11)]
+    llm = _BatchLLM([f"C{n}" for n in range(1, 7)], covers)
+
+    result = ScenarioAgent(llm_service=llm).run(_login_state())
+
+    assert _names(result) == ["S1", "S2", "S3", "S4"]
+    assert any("kept 4 of 15" in line for line in result.logs)
+
+
+def test_an_early_pick_made_redundant_by_later_ones_is_dropped():
+    covers = [["1", "2", "3", "4"], ["1", "2", "5"], ["3", "4", "6"]]
+    result = ScenarioAgent(llm_service=_BatchLLM(list("123456"), covers)).run(_login_state())
+    assert _names(result) == ["S2", "S3"]
+
+
+def test_a_maximum_keeps_the_widest_coverage_and_reports_the_gap():
+    llm = _BatchLLM(["C1", "C2", "C3", "C4", "C5", "C6"], [["C1"], ["C2", "C3"], ["C4", "C5", "C6"]])
+
+    result = ScenarioAgent(llm_service=llm, scenario_count=2).run(_login_state())
+
+    assert _names(result) == ["S2", "S3"]
+    assert any("not covered: condition C1" in line for line in result.logs)
+    assert "at most 2 scenario(s)" in llm.prompt
+
+
+def test_point_ids_match_whatever_their_spelling():
+    result = ScenarioAgent(llm_service=_BatchLLM(["c1", 2], [["C1 "], [2]])).run(_login_state())
+    assert _names(result) == ["S1", "S2"]
+
+
+def test_an_unusable_coverage_map_drops_nothing():
+    result = ScenarioAgent(llm_service=_BatchLLM(["C1"], [["X9"], []])).run(_login_state())
+    assert _names(result) == ["S1", "S2"]
+    assert any("redundancy was not checked" in line for line in result.logs)
+
+
+def test_existing_scenarios_are_in_the_prompt_and_none_may_be_added():
+    state = _login_state(acceptance_criteria=["Lock after 5 failures"])
+    old = Scenario(requirement_id=state.requirement.id, scenario_name="Old one", description="d", rejected=True)
+    llm = _BatchLLM([], [])
+
+    result = ScenarioAgent(llm_service=llm, existing_scenarios=[old]).run(state)
+
+    assert result.generated_scenarios == []
+    assert "Old one: d (rejected by the reviewer)" in llm.prompt
+    assert "Acceptance criteria:\n- Lock after 5 failures" in llm.prompt
+
+
+def test_no_scenarios_for_a_requirement_without_any_is_an_error():
+    with pytest.raises(LLMServiceError, match="returned no scenarios"):
+        ScenarioAgent(llm_service=_BatchLLM([], [])).run(_login_state())
+
+
+def test_a_happy_path_does_not_make_the_broken_rules_redundant():
+    # Regression: a valid password "covers" every rule, which dropped all but one negative test.
+    llm = _BatchLLM(["C1", "C2", "C3"], [["C1", "C2", "C3"], ["C1"], ["C2"], ["C3"], ["C3"]])
+    for scenario in llm.batch.scenarios[1:]:
+        scenario.path_type = "negative"
+
+    result = ScenarioAgent(llm_service=llm).run(_login_state())
+
+    assert _names(result) == ["S1", "S2", "S3", "S4"]

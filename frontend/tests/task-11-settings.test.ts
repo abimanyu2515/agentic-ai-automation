@@ -37,7 +37,6 @@ const settings: Settings = {
   workflow: { mode: 'langgraph', human_review_enabled: false, evaluation_threshold: 0.8 },
   browser: { type: 'firefox', headless: true },
   rag: { enabled: true, vector_db_provider: 'ragflow', ragflow_api_base: '', ragflow_api_key_set: true },
-  generation: { scenario_count: 5 },
   evaluation: { duplicate_similarity_threshold: 0.7, relevance_rejection_threshold: 0.2 },
   jira: null,
 };
@@ -68,8 +67,6 @@ describe('general settings', () => {
   test('numbers out of range are refused', () => {
     const values = generalValues(settings);
     expect(generalSchema.safeParse({ ...values, llmTemperature: 1.5 }).success).toBe(false);
-    expect(generalSchema.safeParse({ ...values, scenarioCount: 0 }).success).toBe(false);
-    expect(generalSchema.safeParse({ ...values, scenarioCount: Number.NaN }).success).toBe(false);
     expect(generalSchema.safeParse(values).success).toBe(true);
   });
 });

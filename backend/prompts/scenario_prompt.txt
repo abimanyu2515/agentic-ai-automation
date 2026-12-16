@@ -2,35 +2,45 @@ You are a senior QA engineer generating test scenarios for a software requiremen
 
 Requirement title: $title
 Requirement description: $description
-
-Application context: the requirement below targets the project's own application
+$details
+Application context: the requirement above targets the project's own application
 (its base URL and credentials are configured per project via target_url and the
-credential vault). Derive every scenario ONLY from the requirement title and
-description. Do not assume any specific demo site, page names, selectors, or
-test data.
+credential vault). Derive every scenario ONLY from the requirement. Do not assume
+any specific demo site, page names, selectors, or test data.
+$existing
+First list the coverage points: the distinct conditions to test, such as rules, outcomes,
+error conditions, and boundaries that the requirement states or directly implies. Do not
+invent features or rules it does not mention. Give each way to fail its own point: when the
+requirement has several rules that can be broken, add one point for each broken rule.
 
+Then write the scenarios that cover those points, and say which points each one covers. List a point only when the scenario really checks it.
+- The requirement decides how many scenarios there are. A simple one may need only one or two. Never add a scenario to reach a number.
+- One scenario may cover several points when a single test flow naturally checks them. Keep successful and failing flows separate, and break one rule at a time, so a failure shows which rule is wrong.
+- Use negative and edge_case scenarios only where a coverage point calls for them.
+- $limit_rule
 
-Generate exactly $count distinct test scenarios that together cover this requirement well. You MUST generate a mix of scenario types:
-- At least 1 happy_path scenario (normal successful flow)
-- At least 1 negative scenario (invalid inputs, error conditions, failure cases)
-- At least 1 edge_case scenario (boundary conditions, unusual but valid inputs)
-
-Do not repeat the same scenario in different words.
+A first sensible answer is enough. Do not search for the best possible grouping: redundant
+scenarios are removed automatically afterwards.
 
 Respond with ONLY a JSON object in exactly this shape, with no extra text before or after it:
 
 {
+  "coverage_points": [
+    {"id": "C1", "text": "one testable condition, at most 20 words"}
+  ],
   "scenarios": [
     {
       "scenario_name": "short name, 3-6 words",
       "description": "one concise sentence of at most 25 words describing what this scenario tests",
       "priority": "low",
       "confidence": 0.95,
-      "path_type": "happy_path"
+      "path_type": "happy_path",
+      "covers": ["C1"]
     }
   ]
 }
 
+The "covers" field must list the ids of the coverage points the scenario tests.
 The "priority" field must be exactly one of: "low", "medium", "high".
 The "confidence" field must be a float between 0.0 and 1.0 representing your confidence in how well this scenario covers a testable requirement aspect.
 The "path_type" field must be exactly one of: "happy_path", "negative", or "edge_case".

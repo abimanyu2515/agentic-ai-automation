@@ -89,7 +89,7 @@ If the URL is wrong, fix it here. Generated Playwright scripts will navigate to 
 
 Optional but recommended:
 
-- **Master Settings → General Settings**: confirm LLM provider/model/key, browser = `chromium`, headless setting, default scenario count.
+- **Master Settings → General Settings**: confirm LLM provider/model/key, browser = `chromium`, headless setting.
 - Note the **Workflow Progress** timeline on the dashboard (`#workflow-timeline-vertical`):
   `Requirement Analysis → Scenario Drafting → Human Scenario Approval → TestCase Generation → Playwright Scripting → Automated Execution → Execution Reporting`.
   Use it to see where CricScore currently stands.

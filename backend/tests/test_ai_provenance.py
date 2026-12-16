@@ -97,8 +97,8 @@ def test_a_failed_call_records_nothing_and_no_collector_records_nothing():
 def test_prompt_versions_are_hashes_of_the_prompt_files():
     with collect_provenance() as record:
         note_llm_call("generation", "m")
-        text = load_prompt("scenario_prompt.txt", title="t", description="d", count="1")
-        load_prompt("scenario_prompt.txt", title="t2", description="d2", count="2")  # same file, one entry
+        text = load_prompt("scenario_prompt.txt", title="t", description="d", details="", existing="", limit_rule="")
+        load_prompt("scenario_prompt.txt", title="t2", description="d2", details="", existing="", limit_rule="")  # same file, one entry
     prompts = record.result().prompts
     assert len(prompts) == 1 and prompts[0].startswith("scenario_prompt@")
     assert len(prompts[0].split("@")[1]) == 8

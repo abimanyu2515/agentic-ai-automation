@@ -62,8 +62,6 @@ export const generalSchema = z.object({
   workflowMode: z.string().min(1),
   humanReview: yesNo,
   evaluationThreshold: fraction('The evaluation threshold'),
-  scenarioCount: z.number({ error: 'The scenario count must be a number.' }).int('Use a whole number.')
-    .min(1, 'Use 1 to 100 scenarios.').max(100, 'Use 1 to 100 scenarios.'),
   duplicateThreshold: fraction('The duplicate threshold'),
   rejectionFloor: fraction('The rejection floor'),
   browserType: z.string().min(1),
@@ -94,7 +92,6 @@ export function generalValues(settings: Settings): GeneralValues {
     workflowMode: settings.workflow.mode || 'sequential',
     humanReview: settings.workflow.human_review_enabled ? 'true' : 'false',
     evaluationThreshold: settings.workflow.evaluation_threshold ?? 0.75,
-    scenarioCount: settings.generation.scenario_count || 3,
     duplicateThreshold: settings.evaluation.duplicate_similarity_threshold ?? 0.75,
     rejectionFloor: settings.evaluation.relevance_rejection_threshold ?? 0.3,
     browserType: settings.browser.type || 'chromium',
@@ -129,7 +126,6 @@ export function settingsUpdate(values: GeneralValues): SettingsUpdate {
       evaluation_threshold: values.evaluationThreshold,
     },
     browser: { type: values.browserType, headless: values.headless === 'true' },
-    generation: { scenario_count: values.scenarioCount },
     evaluation: {
       duplicate_similarity_threshold: values.duplicateThreshold,
       relevance_rejection_threshold: values.rejectionFloor,

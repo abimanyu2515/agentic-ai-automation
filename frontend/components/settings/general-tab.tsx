@@ -140,8 +140,7 @@ function GeneralForm({ settings }: { settings: Settings }) {
           </Section>
         </div>
         <div className="flex flex-col gap-6">
-          <Section title="Generation">
-            <TextField {...field} name="scenarioCount" id="settings-gen-count" label="Default scenario count" type="number" step="1" />
+          <Section title="Evaluation">
             <TextField {...field} name="duplicateThreshold" id="settings-eval-dup" label="Duplicate word overlap (Jaccard) threshold" type="number" step="0.05" />
             <TextField {...field} name="rejectionFloor" id="settings-eval-rej" label="Relevance rejection floor" type="number" step="0.05" />
           </Section>

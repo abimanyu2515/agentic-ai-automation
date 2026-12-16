@@ -154,7 +154,8 @@ export function describeAction(action: ChatAction): ActionDescription {
     case 'generate_scenarios': {
       const requirement = targets.find(({ type }) => type === 'requirement');
       const replaced = targets.filter(({ type }) => type === 'scenario');
-      const title = `Generate ${plural(Number(params.count) || 3, 'scenario')} for requirement '${requirement?.name ?? ''}'`;
+      const limit = Number(params.count);
+      const title = `Generate ${limit ? `up to ${plural(limit, 'scenario')}` : 'scenarios'} for requirement '${requirement?.name ?? ''}'`;
       return params.mode === 'replace' && replaced.length
         ? { title, listLabel: `Then delete the ${plural(replaced.length, 'current scenario')} it replaces:`, list: replaced }
         : { title, listLabel: 'Keeps the existing scenarios.', list: [] };

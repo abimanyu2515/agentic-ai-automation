@@ -108,10 +108,6 @@ class RAGConfig(BaseModel):
     retrieval_llm_max_wait_seconds: float = Field(default=20, gt=0)
 
 
-class GenerationConfig(BaseModel):
-    scenario_count: int = 3
-
-
 class EvaluationConfig(BaseModel):
     # Word-overlap (Jaccard) on title+expected_result combined, not title
     # alone - title-only similarity can't distinguish "correct password"
@@ -375,7 +371,6 @@ class Settings(BaseSettings):
     agents: AgentsConfig = AgentsConfig()
     browser: BrowserConfig = BrowserConfig()
     rag: RAGConfig = RAGConfig()
-    generation: GenerationConfig = GenerationConfig()
     evaluation: EvaluationConfig = EvaluationConfig()
     playwright: PlaywrightConfig = PlaywrightConfig()
     langsmith: LangSmithConfig = LangSmithConfig()

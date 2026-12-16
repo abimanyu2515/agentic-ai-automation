@@ -75,7 +75,7 @@ function answer(path: string, search: URLSearchParams): unknown {
       workflow: { mode: 'langgraph', human_review_enabled: true, evaluation_threshold: 0.75 },
       browser: { type: 'chromium', headless: true },
       rag: { enabled: false, vector_db_provider: 'chroma', ragflow_api_base: '', ragflow_api_key_set: false },
-      generation: { scenario_count: 3 }, evaluation: { duplicate_similarity_threshold: 0.75, relevance_rejection_threshold: 0.3 },
+      evaluation: { duplicate_similarity_threshold: 0.75, relevance_rejection_threshold: 0.3 },
       jira: { base_url: '', email: '', api_token: '', project_key: '', default_issue_type: 'Story', verify_ssl: true, resolved_statuses: [] },
     };
   }
