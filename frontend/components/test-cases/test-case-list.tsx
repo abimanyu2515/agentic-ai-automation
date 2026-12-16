@@ -25,7 +25,7 @@ import type { Edge } from '@/lib/edge';
 import { keys } from '@/lib/query';
 import { goldenMatchOf } from '@/lib/golden';
 import { requirementLabel } from '@/lib/requirements';
-import { EVALUATION, VALIDATION, healBadge, runBadge } from '@/lib/test-cases';
+import { EVALUATION, healBadge, runBadge } from '@/lib/test-cases';
 import { useDecisions } from '@/lib/use-decisions';
 import { EditTestCaseDialog } from './edit-test-case-dialog';
 import { useChatListView, useChatRow, useChatRowEditing } from '@/lib/chat-context';
@@ -124,7 +124,6 @@ export function TestCaseList(props: ListProps) {
                 <TableHead>Evaluation</TableHead>
                 {/* Waiting test cases have no script yet: scripts are written for approved ones. */}
                 {!isQueue && <TableHead>Last run</TableHead>}
-                {!isQueue && <TableHead>Script</TableHead>}
                 {golden && <TableHead>Golden match</TableHead>}
                 {isQueue && <TableHead>Decision</TableHead>}
               </TableRow>
@@ -182,7 +181,6 @@ function TestCaseRows(props: RowProps) {
   const { id, title, evaluation_status: evaluation } = testCase;
   useChatRow(useChatListView(), id, title, isOpen);
   const detailsId = `test-case-${id}`;
-  const validation = VALIDATION[testCase.script_validation_status] ?? VALIDATION.unverified;
   const heal = healBadge(testCase.latest_script_heal);
   const run = runBadge(testCase.status);
 
@@ -237,13 +235,10 @@ function TestCaseRows(props: RowProps) {
             )}
           </div>
         </TableCell>
-        {!isQueue && <TableCell><Badge variant={run.variant} className="capitalize">{run.label}</Badge></TableCell>}
         {!isQueue && (
           <TableCell>
             <div className="flex flex-col items-start gap-1">
-              <Badge variant={validation.variant} title={testCase.script_validation_diagnostic ?? undefined}>
-                {testCase.playwright_script ? validation.label : 'No script'}
-              </Badge>
+              <Badge variant={run.variant} className="capitalize">{run.label}</Badge>
               {heal && <Badge variant={heal.variant}>{heal.label}</Badge>}
             </div>
           </TableCell>
@@ -253,7 +248,7 @@ function TestCaseRows(props: RowProps) {
       </TableRow>
       {isOpen && (
         <TableRow id={detailsId} className="hover:bg-transparent">
-          <TableCell colSpan={(isQueue ? 4 : 5) + Number(canSelect) + Number(Boolean(golden))} className="whitespace-normal">
+          <TableCell colSpan={4 + Number(canSelect) + Number(Boolean(golden))} className="whitespace-normal">
             <TestCaseDetails
               projectId={projectId} testCase={testCase} requirement={requirement} isQueue={isQueue} decisionButtons={decisionButtons}
             />
