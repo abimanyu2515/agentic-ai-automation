@@ -153,9 +153,10 @@ test('rejecting an approved scenario and replacing scenarios both ask first', as
   await page.getByRole('button', { name: 'Cancel' }).click();
   expect(writes).toEqual([]);
 
-  await page.getByLabel('Count', { exact: true }).fill('51');
+  await page.getByLabel('Maximum', { exact: true }).fill('51');
   await expect(page.getByRole('button', { name: 'Generate Scenarios' })).toBeDisabled();
-  await page.getByLabel('Count', { exact: true }).fill('1');
+  // Empty means the requirement decides.
+  await page.getByLabel('Maximum', { exact: true }).fill('');
   await page.getByRole('button', { name: 'Generate Scenarios' }).click();
   await expect(page.getByRole('alertdialog')).toContainText('has 3 scenarios');
   await page.getByRole('button', { name: 'Add', exact: true }).click();
@@ -168,7 +169,7 @@ test('rejecting an approved scenario and replacing scenarios both ask first', as
   await expect(page.getByRole('button', { name: 'Generating' })).toBeDisabled();
   finishGenerating();
   await expect(row(page, 'A new scenario')).toBeVisible();
-  expect(writes).toEqual([{ method: 'POST', path: expect.stringContaining('req-1/generate-scenarios'), body: { count: 1, mode: 'append' } }]);
+  expect(writes).toEqual([{ method: 'POST', path: expect.stringContaining('req-1/generate-scenarios'), body: { mode: 'append' } }]);
 });
 
 test('a row opens to its steps, comments, and actions', async ({ page }) => {

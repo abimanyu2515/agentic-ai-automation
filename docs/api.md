@@ -447,11 +447,11 @@ Triggers ScenarioAgent via LangGraph.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `count` | int | 3 | Number of scenarios to generate (1-50) |
-| `mode` | string | "append" | `"append"` keeps existing; `"replace"` clears first |
+| `count` | int | none | The most scenarios to keep (1-50). Without it the requirement decides how many are needed |
+| `mode` | string | "append" | `"append"` keeps the existing scenarios and only fills the gaps they leave; `"replace"` deletes them once the new ones are ready |
 
-**Response**: `200` — Array of `ScenarioResponse`
-**Error**: `404` if requirement not found, `500` on generation failure.
+**Response**: `200` — Array of `ScenarioResponse`. It is empty when `append` finds nothing left to cover.
+**Error**: `404` if requirement not found, `422` for a `count` outside 1-50 or an unknown `mode`, `500` on generation failure.
 
 ---
 

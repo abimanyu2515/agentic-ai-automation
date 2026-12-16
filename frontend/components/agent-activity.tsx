@@ -26,8 +26,10 @@ export function AgentActivity({ projectId, area }: { projectId: string; area: st
 
 /** The steps of one activity, also from a run stream that sends them itself. */
 export function ActivityPanel({ activity: { state, tasks, steps } }: { activity: Activity }) {
-  const [chosen, setChosen] = useState<boolean | null>(null);
-  const isOpen = chosen ?? true;
+  const [chosen, setChosen] = useState<{ state: Activity['state']; isOpen: boolean } | null>(null);
+  // A choice holds for the state it was made in, so a panel always folds when the work finishes.
+  // One that stopped with an error stays open to show where.
+  const isOpen = chosen?.state === state ? chosen.isOpen : state !== 'done';
   const rail = useContext(AgentRail);
   // Opening and closing moves the panel, so the new header takes the focus back.
   const shouldFocus = useRef(false);
@@ -45,7 +47,7 @@ export function ActivityPanel({ activity: { state, tasks, steps } }: { activity:
           onClick={(event) => {
             event.preventDefault();
             shouldFocus.current = true;
-            setChosen(!isOpen);
+            setChosen({ state, isOpen: !isOpen });
           }}
           className="flex cursor-pointer list-none flex-wrap items-center gap-2 rounded-xl px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
         >

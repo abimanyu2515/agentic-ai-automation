@@ -98,13 +98,14 @@ class FakeWorkflow:
         self.fail = fail
         self.calls = []
 
-    def generate_scenarios(self, project_id, requirement_id, count, mode="append"):
+    def generate_scenarios(self, project_id, requirement_id, count=None, mode="append", ignore_ids=frozenset()):
         self.calls.append((project_id, requirement_id, count, mode))
+        self.ignored = ignore_ids
         if self.fail:
             raise RuntimeError("LLM provider down")
         created = [
             SimpleNamespace(id=uuid4(), requirement_id=requirement_id, scenario_name=f"New {i}", is_deleted=False)
-            for i in range(count)
+            for i in range(3 if count is None else count)
         ]
         for scenario in created:
             self.repo.scenarios[scenario.id] = scenario
@@ -227,7 +228,7 @@ def test_propose_schema_hides_server_filled_params():
     (tool,) = propose_tool_definitions(ALL_ACTIONS)
     properties = tool["function"]["parameters"]["properties"]
     assert set(properties) == {"requirement_id", "count", "mode", "summary"}
-    assert properties["count"]["maximum"] == 10
+    assert properties["count"]["anyOf"][0]["maximum"] == 10
 
 
 def test_propose_schemas_are_self_contained_so_nested_objects_arrive_as_objects():
@@ -290,7 +291,7 @@ def test_only_the_first_propose_call_of_a_step_becomes_a_card(world):
     assert results["p1"] == PROPOSED_RESULT
     assert results["p2"] == ONE_ACTION_RESULT
     card = next(data["action"] for name, data in events if name == "action")
-    assert card["params"]["count"] == 3
+    assert card["params"]["count"] is None
 
 
 def test_an_invalid_proposal_is_an_error_the_model_can_correct(world):
@@ -431,6 +432,18 @@ def test_replace_is_a_delete_that_needs_typed_confirmation(world):
     assert done["status"] == "succeeded"
     assert done["result"]["summary"] == "Created 1 scenario, replaced 2"
     assert world.repo.deleted == [(s.id, world.user_id) for s in world.old]
+    # The new set must not skip what the scenarios about to be deleted cover.
+    assert world.workflow.ignored == {s.id for s in world.old}
+
+
+def test_replace_that_creates_nothing_deletes_nothing(world, monkeypatch):
+    monkeypatch.setattr(world.workflow, "generate_scenarios", lambda *args, **kwargs: [])
+    svc, message, _ = world.propose_card(mode="replace")
+
+    done = svc.confirm_action(world.project, world.user_id, message.id, "DELETE", allow_all)
+
+    assert done["result"]["summary"].startswith("No scenarios added")
+    assert world.repo.deleted == []
 
 
 def test_replace_cannot_smuggle_its_own_delete_list(world):
@@ -528,7 +541,7 @@ def test_routes_confirm_cancel_and_status(client, world, monkeypatch):
     confirmed = http.post(f"{base}/confirm", json={"params": {"count": 9}})
     assert confirmed.status_code == 200
     assert confirmed.json()["status"] == "succeeded"
-    assert world.workflow.calls[0][2] == 3, "browser params are ignored"
+    assert world.workflow.calls[0][2] is None, "browser params are ignored"
     assert http.post(f"{base}/confirm", json={}).status_code == 409
     assert http.post(f"{base}/cancel").status_code == 409
     assert http.get(f"/api/v1/projects/{world.project.id}/chat/messages/{uuid4()}/action").status_code == 404

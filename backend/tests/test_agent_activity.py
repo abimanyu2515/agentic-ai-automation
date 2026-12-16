@@ -156,7 +156,7 @@ def test_scenario_agent_reports_the_mix_it_kept(steps, stub_llm_service):
 
     (agent, start, start_ai), (_, result, result_ai) = steps
     assert agent == "Scenario Designer"
-    assert start.startswith('Generating 2 scenario(s) from "Login"') and not start_ai
+    assert start.startswith('Generating up to 2 scenario(s) from "Login"') and not start_ai
     assert result.startswith("Generated 2 scenario(s):") and "avg confidence" in result and result_ai
 
 

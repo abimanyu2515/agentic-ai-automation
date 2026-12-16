@@ -59,7 +59,13 @@ class GenerateScenariosParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     requirement_id: UUID = Field(description="The requirement to generate scenarios for.")
-    count: int = Field(default=3, ge=1, le=10, description="How many scenarios to generate (1 to 10).")
+    count: int | None = Field(
+        default=None, ge=1, le=10,
+        description=(
+            "The most scenarios to keep (1 to 10). Set it only when the user asks for a number; "
+            "without it the requirement decides how many are needed."
+        ),
+    )
     mode: Literal["append", "replace"] = Field(
         default="append",
         description="append keeps the existing scenarios; replace deletes them after the new ones are generated.",
@@ -675,9 +681,18 @@ class ChatActionExecutor:
         requirement_id = UUID(params["requirement_id"])
         # Generate first; the old scenarios go only once the new ones exist,
         # so a failed generation leaves them in place.
-        created = self.workflow.generate_scenarios(project.id, requirement_id, int(params.get("count", 3)), mode="append")
+        replace_ids = params.get("replace_ids") or []
+        created = self.workflow.generate_scenarios(
+            project.id, requirement_id, params.get("count"), mode="append",
+            ignore_ids=frozenset(UUID(scenario_id) for scenario_id in replace_ids),
+        )
+        if not created:
+            return {
+                "summary": "No scenarios added: the existing ones already cover this requirement",
+                "link_view": "scenarios", "link_id": str(requirement_id),
+            }
         replaced = 0
-        for scenario_id in params.get("replace_ids") or []:
+        for scenario_id in replace_ids:
             test_cases = self.repo.get_test_cases(UUID(scenario_id))
             if self.repo.delete_scenario(UUID(scenario_id), deleted_by=user_id):
                 replaced += 1

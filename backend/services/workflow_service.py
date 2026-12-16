@@ -120,7 +120,19 @@ class WorkflowService:
         return final_state.requirement
 
     @llm_operation("generate_scenarios")
-    def generate_scenarios(self, project_id: UUID, requirement_id: UUID, count: int, mode: str = "append") -> list[Scenario]:
+    def generate_scenarios(
+        self,
+        project_id: UUID,
+        requirement_id: UUID,
+        count: int | None = None,
+        mode: str = "append",
+        ignore_ids: frozenset[UUID] = frozenset(),
+    ) -> list[Scenario]:
+        """Write the scenarios the requirement needs. `count` is only a maximum.
+
+        `append` fills the gaps the existing scenarios leave, and may add none.
+        `ignore_ids` are existing scenarios the caller is about to delete, so they count as gone.
+        """
         project = self.repo.get_project(project_id)
         if not project:
             raise ValueError(f"Project {project_id} not found")
@@ -134,7 +146,10 @@ class WorkflowService:
         from backend.graph.workflow import build_graph
         from backend.models.operation import WorkflowOperation
         
-        scenario_agent = ScenarioAgent(scenario_count=count)
+        existing = [] if mode == "replace" else [
+            s for s in self.repo.get_scenarios(requirement_id) if s.id not in ignore_ids
+        ]
+        scenario_agent = ScenarioAgent(scenario_count=count, existing_scenarios=existing)
         local_graph = build_graph(scenario_agent=scenario_agent)
         
         state = WorkflowState(project_id=project_id, requirement=requirement)

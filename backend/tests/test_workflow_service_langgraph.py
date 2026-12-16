@@ -68,6 +68,47 @@ def test_replace_scenarios_preserves_existing_data_when_generation_fails(monkeyp
     assert ws.repo.get_scenarios(req.id) == [existing]
 
 
+def test_append_sends_the_existing_scenarios_and_replace_does_not(mock_llm_service, monkeypatch):
+    from backend.agents.scenario_agent import ScenarioAgent
+
+    seen = []
+
+    def spy(**kwargs):
+        seen.append({s.scenario_name for s in kwargs["existing_scenarios"]})
+        return ScenarioAgent(**kwargs)
+
+    monkeypatch.setattr("backend.services.workflow_service.ScenarioAgent", spy)
+    ws = WorkflowService()
+    project = ws.repo.create_project("Gap Project", "Testing gaps")
+    req = ws.repo.create_requirement(project.id, "Req Title", "Req Description", "high", "finance")
+    first, second = (Scenario(requirement_id=req.id, scenario_name=name, description="d") for name in ("First", "Second"))
+    ws.repo.save_scenarios([first, second])
+
+    ws.generate_scenarios(project.id, req.id, ignore_ids=frozenset({second.id}))
+    ws.generate_scenarios(project.id, req.id, mode="replace")
+
+    assert seen == [{"First"}, set()]
+    assert len(ws.repo.get_scenarios(req.id)) == 3
+
+
+def test_an_empty_answer_never_replaces_the_scenarios(monkeypatch):
+    from backend.agents.scenario_agent import _GeneratedScenarioBatch
+    from backend.services.llm import LLMServiceError
+
+    monkeypatch.setattr(LLMService, "structured_generate", lambda *args, **kwargs: _GeneratedScenarioBatch(scenarios=[]))
+    ws = WorkflowService()
+    project = ws.repo.create_project("Empty Project", "Testing an empty answer")
+    req = ws.repo.create_requirement(project.id, "Req Title", "Req Description", "high", "finance")
+    existing = Scenario(requirement_id=req.id, scenario_name="Existing", description="d")
+    ws.repo.save_scenarios([existing])
+
+    assert ws.generate_scenarios(project.id, req.id) == []
+    with pytest.raises(LLMServiceError):
+        ws.generate_scenarios(project.id, req.id, mode="replace")
+
+    assert ws.repo.get_scenarios(req.id) == [existing]
+
+
 def test_generate_test_cases_via_langgraph(mock_llm_service):
     ws = WorkflowService()
     project = ws.repo.create_project("LangGraph Project", "Testing LangGraph integration")

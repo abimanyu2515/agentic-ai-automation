@@ -82,6 +82,16 @@ def test_assigned_role_with_scenarios_create_can_generate(client, world, sign_in
     assert world.generated == [(world.a_project, world.a_requirement)]
 
 
+@pytest.mark.parametrize("body, status", [
+    ({}, 200), ({"count": None}, 200), ({"count": 50}, 200),
+    ({"count": 0}, 422), ({"count": 51}, 422), ({"mode": "merge"}, 422),
+])
+def test_the_maximum_is_optional_and_checked(client, world, sign_in, body, status):
+    admin = sign_in("Admin")
+    response = client.post(_generate_url(world.a_project, world.a_requirement), json=body, headers=admin.headers)
+    assert response.status_code == status
+
+
 # covers: AC-3
 def test_admin_reaches_any_project_without_an_assignment(client, world, sign_in):
     admin = sign_in("Admin")

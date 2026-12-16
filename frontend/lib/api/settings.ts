@@ -20,7 +20,6 @@ export interface Settings {
   workflow: { mode: string; human_review_enabled: boolean; evaluation_threshold: number };
   browser: { type: string; headless: boolean };
   rag: { enabled: boolean; vector_db_provider: string; ragflow_api_base: string; ragflow_api_key_set: boolean };
-  generation: { scenario_count: number };
   evaluation: { duplicate_similarity_threshold: number; relevance_rejection_threshold: number };
   jira: {
     base_url: string; email: string; api_token: string; project_key: string; default_issue_type: string;
@@ -33,7 +32,6 @@ export interface SettingsUpdate {
   llm: { provider: string; model: string; temperature: number; api_key: string | null; api_base: string | null };
   workflow: Settings['workflow'];
   browser: Settings['browser'];
-  generation: Settings['generation'];
   evaluation: Settings['evaluation'];
   /** `ragflow_api_key` only when a new one was typed (spec 0006). */
   rag: { enabled: boolean; vector_db_provider: string; ragflow_api_base: string; ragflow_api_key?: string };

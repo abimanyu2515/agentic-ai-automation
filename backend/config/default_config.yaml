@@ -47,9 +47,6 @@ rag:
   retrieval_llm_cooldown_seconds: 30
   retrieval_llm_max_wait_seconds: 20
 
-generation:
-  scenario_count: 3
-
 evaluation:
   duplicate_similarity_threshold: 0.75
   relevance_rejection_threshold: 0.3

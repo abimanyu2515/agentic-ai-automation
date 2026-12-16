@@ -38,7 +38,7 @@ Agents never mask anything themselves. Every LLM call goes through `LLMService`,
 
 ## Live Agent Activity
 
-The "What the agents are doing" panel shows what each agent is working on: its name, the time, one sentence with real numbers, and a ✦ when the step came from an LLM. The logic is in `backend/services/agent_activity.py`.
+The "What the agents are doing" panel shows what each agent is working on: its name, the time, one sentence with real numbers, and a ✦ when the step came from an LLM. It is open while agents run and folds when they finish; click its header to see the steps again. It stays open when the work stopped with an error. The logic is in `backend/services/agent_activity.py`.
 
 - `self.report(state, message, ai=False)` logs a step and shows it in the panel. `record_activity(agent, message, ai)` only shows it, for code without a `WorkflowState` or when the log line holds an id.
 - Both do nothing when no panel is listening, and a failing panel never fails the agent.
@@ -193,7 +193,11 @@ Generates test scenarios from a requirement. Uses LLM to produce scenarios with:
 - Priority
 - Confidence score
 
-**Configurable**: Number of scenarios via `scenario_count` parameter (default: 3)
+The requirement decides how many scenarios there are. The LLM lists the coverage points (the distinct conditions to test) and says which points each scenario covers; `select_scenarios()` then drops every scenario that adds no coverage. A negative or edge case scenario is never redundant to a happy path one, even for the same point. The agent activity shows how many points were found, left uncovered, and how many extra scenarios were dropped. Coverage is measured against the points the LLM listed, so review stays the final check.
+
+When the requirement already has scenarios, the agent only fills the gaps they leave, and may add none.
+
+**Configurable**: `scenario_count` sets a maximum, never a target (default: none, with a safety ceiling of 25)
 
 **State writes**: `state.generated_scenarios` (appended)
 

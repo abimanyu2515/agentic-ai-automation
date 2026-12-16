@@ -113,8 +113,15 @@ describe('action cards (spec 0005, *Card rendering*)', () => {
       params: { count: 2, mode: 'replace' },
       targets: [{ type: 'requirement', id: 'r1', name: 'Login' }, { type: 'scenario', id: 's1', name: 'Old one' }],
     }));
-    expect(card.title).toBe("Generate 2 scenarios for requirement 'Login'");
+    expect(card.title).toBe("Generate up to 2 scenarios for requirement 'Login'");
     expect(card.list.map(({ name }) => name)).toEqual(['Old one']);
+  });
+
+  test('without a maximum the card names no number', () => {
+    const card = describeAction(action({
+      type: 'generate_scenarios', params: { count: null, mode: 'append' }, targets: [{ type: 'requirement', id: 'r1', name: 'Login' }],
+    }));
+    expect(card.title).toBe("Generate scenarios for requirement 'Login'");
   });
 });
 

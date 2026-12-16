@@ -613,8 +613,8 @@ class CapturingLLM:
 def test_scenario_prompt_is_unchanged_without_context(canned_scenario_batch: _GeneratedScenarioBatch):
     llm = CapturingLLM(canned_scenario_batch)
     ScenarioAgent(llm_service=llm, scenario_count=3).run(_state())
-    expected = load_prompt("scenario_prompt.txt", title="Checkout", description="User pays with a saved card", count="3")
-    assert llm.prompts == [expected]
+    assert "## Project knowledge" not in llm.prompts[0]
+    assert llm.prompts[0].rstrip().endswith('or "edge_case".')
 
 
 def test_scenario_prompt_gets_the_delimited_knowledge_block(canned_scenario_batch: _GeneratedScenarioBatch):

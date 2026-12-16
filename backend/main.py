@@ -1723,18 +1723,22 @@ def import_jira_story(
     )
 
 
+class GenerateScenariosRequest(BaseModel):
+    # The most scenarios to keep. Without it the requirement decides the number.
+    count: int | None = Field(default=None, ge=1, le=50)
+    mode: Literal["append", "replace"] = "append"
+
+
 @app.post("/api/v1/projects/{project_id}/requirements/{requirement_id}/generate-scenarios", response_model=list[ScenarioResponse])
 def generate_scenarios(
     project_id: UUID,
     requirement_id: UUID,
-    payload: dict = Body(...),
+    payload: GenerateScenariosRequest,
     user: UserDB = Depends(require_project_permission("Scenarios", "create")),
 ):
     _require_requirement_in_project(project_id, requirement_id)
-    count = payload.get("count", 3)
-    mode = payload.get("mode", "append")
     try:
-        scenarios = workflow_service.generate_scenarios(project_id, requirement_id, count, mode)
+        scenarios = workflow_service.generate_scenarios(project_id, requirement_id, payload.count, payload.mode)
         return [resolve_scenario_response(s) for s in scenarios]
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
@@ -2472,9 +2476,6 @@ def read_settings(user: UserDB | None = Depends(workspace_or_permission("Setting
             # Spec 0006: the key is write only and never returned.
             "ragflow_api_key_set": bool(settings.rag.ragflow_api_key),
         },
-        "generation": {
-            "scenario_count": settings.generation.scenario_count,
-        },
         "evaluation": {
             "duplicate_similarity_threshold": settings.evaluation.duplicate_similarity_threshold,
             "relevance_rejection_threshold": settings.evaluation.relevance_rejection_threshold,
@@ -2528,7 +2529,7 @@ def save_settings(
         if "provider" in llm_payload and not (llm_payload.get("provider") or "").strip():
             raise HTTPException(status_code=422, detail="LLM provider cannot be blank. Pick OpenAI, Groq, Nvidia, Gemini, Ollama, or Anthropic.")
         overrides = {}
-        for section in ["llm", "workflow", "browser", "rag", "generation", "evaluation", "playwright", "jira"]:
+        for section in ["llm", "workflow", "browser", "rag", "evaluation", "playwright", "jira"]:
             if section in payload:
                 overrides[section] = payload[section]
         if isinstance(overrides.get("rag"), dict):

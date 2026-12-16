@@ -31,9 +31,9 @@ const one = (projectId: string, scenarioId: string) => `${at(projectId)}/${encod
 
 export const listScenarios = (projectId: string) => api<Scenario[]>(at(projectId));
 
-/** `replace` deletes the scenarios the requirement has, and their test cases, once the new ones are ready. */
+/** `count` is a maximum: without it the requirement decides. `append` only fills gaps, so it can add none. `replace` deletes the scenarios the requirement has, and their test cases, once the new ones are ready. */
 export const generateScenarios = (
-  projectId: string, requirementId: string, request: { count: number; mode: 'append' | 'replace' }, activityId: string,
+  projectId: string, requirementId: string, request: { count?: number; mode: 'append' | 'replace' }, activityId: string,
 ) =>
   api<Scenario[]>(`${inProject(projectId)}/requirements/${encodeURIComponent(requirementId)}/generate-scenarios`, {
     method: 'POST', json: request, headers: { 'X-Activity-Id': activityId },

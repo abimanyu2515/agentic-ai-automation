@@ -139,7 +139,6 @@ async function fakeBackend(page: Page, { role = 'Superadmin', permissions = EVER
       workflow: { mode: 'langgraph', human_review_enabled: true, evaluation_threshold: 0.75 },
       browser: { type: 'chromium', headless: true },
       rag: { enabled: false, vector_db_provider: 'chroma', ragflow_api_base: 'http://localhost:9380', ragflow_api_key_set: true },
-      generation: { scenario_count: 3 },
       evaluation: { duplicate_similarity_threshold: 0.75, relevance_rejection_threshold: 0.3 },
       jira: { base_url: 'https://jira.test', email: 'qa@shop.test', api_token: 'tok', project_key: 'SHOP', default_issue_type: 'Story', verify_ssl: true, resolved_statuses: ['Done'] },
     };
