@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils';
 import { GenerateTestCases, testCaseArea } from './generate-test-cases';
 import { PromoteSelected } from './golden-cases';
 import { GoldenDatasetPanel, GoldenProblem, useGolden } from './golden-dataset';
-import { RunSelected, ScriptCheck } from './script-tools';
+import { RunSelected } from './script-tools';
 import { TestCaseList } from './test-case-list';
 
 export function TestCasesPage({ projectId }: { projectId: string }) {
@@ -35,7 +35,6 @@ export function TestCasesPage({ projectId }: { projectId: string }) {
   const all = testCases.data ?? [];
   const ofRequirement = scenarios.data?.filter(({ requirement_id }) => requirement_id === requirement?.id) ?? [];
   const shown = ofApprovedScenarios(all, ofRequirement);
-  const approved = shown.filter(({ evaluation_status: status }) => status === 'approved');
   const waiting = scenarios.data ? ofApprovedScenarios(all, scenarios.data).filter(isAwaitingReview).length : 0;
   const failed = [scenarios, testCases].find(({ data, error: failure }) => !data && failure);
   const golden = useGolden(projectId);
@@ -118,9 +117,6 @@ export function TestCasesPage({ projectId }: { projectId: string }) {
                   </Empty>
                 )}
               />
-              {approved.length > 0 && (
-                <ScriptCheck projectId={projectId} requirementId={requirement.id} approved={approved} testCases={all} />
-              )}
             </>
           )}
         </>

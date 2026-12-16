@@ -122,12 +122,14 @@ test('the page shows the test cases of approved scenarios of one requirement', a
   await fakeBackend(page);
   await page.goto(at('test-cases'));
   await expect(row(page, 'Case t1')).toContainText('Pending');
-  await expect(row(page, 'Case t3')).toContainText('Validated');
   await expect(row(page, 'Case t3')).toContainText('Script suggestion');
   await expect(row(page, 'Case t3')).toContainText('Failed');
   // Another requirement, and a scenario that is not approved.
   for (const name of ['Case t4', 'Case t5']) await expect(row(page, name)).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Review queue (3)' })).toBeVisible();
+  // The page no longer shows script validation.
+  await expect(page.getByRole('columnheader', { name: 'Script', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Write and check/ })).toHaveCount(0);
 });
 
 test('the queue lists what waits in every requirement, and keeps what could not be saved', async ({ page }) => {
@@ -258,13 +260,6 @@ test('the agents panel folds when the work finishes and opens again on a click',
   await expect(body).toBeHidden();
   await header.click();
   await expect(body).toBeVisible();
-});
-
-test('the script check stays off until the project is a safe test environment', async ({ page }) => {
-  await fakeBackend(page);
-  await page.goto(at('test-cases'));
-  await expect(page.getByText('safe test environment in its settings')).toBeVisible();
-  await expect(page.getByRole('button', { name: /Write and check/ })).toBeDisabled();
 });
 
 test('a role that may only look sees no action', async ({ page }) => {
