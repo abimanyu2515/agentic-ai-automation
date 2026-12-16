@@ -227,6 +227,26 @@ test('generation goes on when you leave', async ({ page }) => {
   await expect(row(page, 'A new case')).toBeVisible();
 });
 
+test('the agents panel folds when the work finishes and opens again on a click', async ({ page }) => {
+  const { finishGenerating } = await fakeBackend(page);
+  await page.goto(at('test-cases'));
+  await page.getByRole('button', { name: 'Generate & Evaluate Test Cases' }).click();
+  const header = page.locator('summary').filter({ hasText: 'Agents Activity' });
+  const body = page.getByText('marks a step reasoned by AI');
+  await expect(body).toBeVisible();
+  // Closing and opening it while it runs does not keep it open at the end.
+  await header.click();
+  await expect(body).toBeHidden();
+  await header.click();
+  await expect(body).toBeVisible();
+
+  finishGenerating();
+  await expect(header).toContainText('Finished');
+  await expect(body).toBeHidden();
+  await header.click();
+  await expect(body).toBeVisible();
+});
+
 test('the script check stays off until the project is a safe test environment', async ({ page }) => {
   await fakeBackend(page);
   await page.goto(at('test-cases'));
