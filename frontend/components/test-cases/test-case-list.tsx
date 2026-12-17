@@ -2,7 +2,7 @@
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CheckIcon, ChevronRightIcon, XIcon } from 'lucide-react';
+import { CheckIcon, ChevronRightIcon, DownloadIcon, XIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { AiLabel } from '@/components/ai-label';
 import { ReviewNotes } from '@/components/review-notes';
@@ -21,10 +21,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import type { Requirement } from '@/lib/api/requirements';
 import type { Scenario } from '@/lib/api/scenarios';
 import { type GoldenMatch, type TestCase, addTestCaseNote, deleteTestCase, listTestCaseNotes, updateTestCase } from '@/lib/api/test-cases';
+import { downloadText } from '@/lib/download';
 import type { Edge } from '@/lib/edge';
 import { keys } from '@/lib/query';
 import { goldenMatchOf } from '@/lib/golden';
 import { requirementLabel } from '@/lib/requirements';
+import { exportFileName, testCasesCsv } from '@/lib/test-case-export';
 import { EVALUATION, healBadge, runBadge } from '@/lib/test-cases';
 import { useDecisions } from '@/lib/use-decisions';
 import { EditTestCaseDialog } from './edit-test-case-dialog';
@@ -57,10 +59,6 @@ export function TestCaseList(props: ListProps) {
   const client = useQueryClient();
   // Deciding needs the approve permission as well as the edit one (spec 0015, AC-6).
   const canDecide = useCanDecide();
-  const canRun = useCan('Executions.create');
-  // Promote to golden works on the selection too (spec 0023, AC-14).
-  const canPromote = useCan('GoldenDataset.create');
-  const canSelect = canDecide || (!isQueue && (canRun || canPromote));
   const section = useRef<HTMLElement>(null);
 
   const { selected, select, reasons, isSaving, decide } = useDecisions({
@@ -85,11 +83,19 @@ export function TestCaseList(props: ListProps) {
   const toReject = chosen.filter(({ evaluation_status: status }) => status !== 'rejected').map(({ id }) => id);
   const scenarioOf = (testCase: TestCase) => scenarios.find(({ id }) => id === testCase.scenario_id) ?? null;
   const requirementOf = (scenario: Scenario | null) => requirements.find(({ id }) => id === scenario?.requirement_id) ?? null;
+  // Everyone who can read the test cases can export them, so everyone can select.
+  const exportCsv = (items: TestCase[]) => {
+    const rows = items.map((testCase) => {
+      const scenario = scenarioOf(testCase);
+      return { testCase, scenario, requirement: requirementOf(scenario) };
+    });
+    downloadText(testCasesCsv(rows), exportFileName(rows), 'text/csv;charset=utf-8');
+  };
 
   return (
     <section ref={section} tabIndex={-1} aria-label="Test cases" className="flex flex-col gap-3 outline-none">
       {!length && empty}
-      {length > 0 && canSelect && (
+      {length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <p role="status" className="mr-auto text-muted-foreground">{chosen.length} of {length} selected</p>
           {isSaving && <Spinner />}
@@ -103,6 +109,9 @@ export function TestCaseList(props: ListProps) {
               </Button>
             </>
           )}
+          <Button variant="outline" size="sm" disabled={!chosen.length} onClick={() => exportCsv(chosen)}>
+            <DownloadIcon data-icon="inline-start" />Export selected
+          </Button>
           {actions?.(chosen.map(({ id }) => id))}
         </div>
       )}
@@ -111,14 +120,12 @@ export function TestCaseList(props: ListProps) {
           <Table>
             <TableHeader>
               <TableRow>
-                {canSelect && (
-                  <TableHead className="w-10">
-                    <Checkbox
-                      aria-label="Select all test cases" checked={chosen.length === length} disabled={isSaving}
-                      onCheckedChange={(isChecked) => select(testCases.map(({ id }) => id), isChecked)}
-                    />
-                  </TableHead>
-                )}
+                <TableHead className="w-10">
+                  <Checkbox
+                    aria-label="Select all test cases" checked={chosen.length === length} disabled={isSaving}
+                    onCheckedChange={(isChecked) => select(testCases.map(({ id }) => id), isChecked)}
+                  />
+                </TableHead>
                 <TableHead>ID</TableHead>
                 <TableHead>Test case</TableHead>
                 <TableHead>Evaluation</TableHead>
@@ -126,6 +133,7 @@ export function TestCaseList(props: ListProps) {
                 {!isQueue && <TableHead>Last run</TableHead>}
                 {golden && <TableHead>Golden match</TableHead>}
                 {isQueue && <TableHead>Decision</TableHead>}
+                <TableHead className="w-10">Export</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -139,9 +147,9 @@ export function TestCaseList(props: ListProps) {
                     scenario={scenario}
                     requirement={requirementOf(scenario)}
                     isQueue={isQueue}
-                    canSelect={canSelect}
                     isSelected={selected.has(testCase.id)}
                     onSelect={(isSelected) => select([testCase.id], isSelected)}
+                    onExport={() => exportCsv([testCase])}
                     reason={reasons.get(testCase.id) ?? null}
                     isSaving={isSaving}
                     onDecide={(decision) => decide([testCase.id], decision)}
@@ -163,9 +171,9 @@ interface RowProps {
   scenario: Scenario | null;
   requirement: Requirement | null;
   isQueue: boolean;
-  canSelect: boolean;
   isSelected: boolean;
   onSelect: (isSelected: boolean) => void;
+  onExport: () => void;
   /** Why the last decision was not saved. */
   reason: string | null;
   isSaving: boolean;
@@ -175,7 +183,7 @@ interface RowProps {
 }
 
 function TestCaseRows(props: RowProps) {
-  const { projectId, testCase, scenario, requirement, isQueue, canSelect, isSelected, onSelect, reason, isSaving, onDecide, golden } = props;
+  const { projectId, testCase, scenario, requirement, isQueue, isSelected, onSelect, onExport, reason, isSaving, onDecide, golden } = props;
   const canDecide = useCanDecide();
   const [isOpen, setIsOpen] = useState(false);
   const { id, title, evaluation_status: evaluation } = testCase;
@@ -202,11 +210,9 @@ function TestCaseRows(props: RowProps) {
   return (
     <>
       <TableRow edge={EDGE[evaluation]} data-state={isSelected ? 'selected' : undefined}>
-        {canSelect && (
-          <TableCell>
-            <Checkbox aria-label={`Select ${title}`} checked={isSelected} disabled={isSaving} onCheckedChange={onSelect} />
-          </TableCell>
-        )}
+        <TableCell>
+          <Checkbox aria-label={`Select ${title}`} checked={isSelected} disabled={isSaving} onCheckedChange={onSelect} />
+        </TableCell>
         <TableCell className="font-mono">{testCase.test_case_ref_id ?? 'N/A'}</TableCell>
         <TableCell className="min-w-36 whitespace-normal">
           <button
@@ -245,10 +251,13 @@ function TestCaseRows(props: RowProps) {
         )}
         {golden && <TableCell><GoldenMatchCell match={golden} title={title} /></TableCell>}
         {isQueue && <TableCell><div className="flex gap-2">{decisionButtons}</div></TableCell>}
+        <TableCell>
+          <Button variant="outline" size="icon-sm" aria-label={`Export ${title}`} title="Export as CSV" onClick={onExport}><DownloadIcon /></Button>
+        </TableCell>
       </TableRow>
       {isOpen && (
         <TableRow id={detailsId} className="hover:bg-transparent">
-          <TableCell colSpan={4 + Number(canSelect) + Number(Boolean(golden))} className="whitespace-normal">
+          <TableCell colSpan={6 + Number(Boolean(golden))} className="whitespace-normal">
             <TestCaseDetails
               projectId={projectId} testCase={testCase} requirement={requirement} isQueue={isQueue} decisionButtons={decisionButtons}
             />
