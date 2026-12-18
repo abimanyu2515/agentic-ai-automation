@@ -13,7 +13,7 @@ import { GET as getVideo } from '../app/api/artifacts/[executionId]/video/route'
 // The artifact routes must only serve files from the execution's own folder.
 // The caller check has its own tests, in run-guard.test.ts.
 vi.mock('@/lib/server/run-guard', () => ({ guardExecution: async () => ({ ok: true, projectId: 'p' }) }));
-// Screenshots come from the folder only until the run has reported to FastAPI (spec 0026).
+// Files come from the folder only until the run has reported to FastAPI (spec 0026).
 const run = vi.hoisted(() => ({ reported: false as boolean | undefined, isKnown: true }));
 vi.mock('@/lib/playwright/execution-queue', () => ({ executionQueue: { getExecution: () => (run.isKnown ? { metadata: run } : undefined) } }));
 
@@ -120,6 +120,28 @@ for (const reported of [true, undefined]) {
     expect(init.headers).toEqual({ cookie: 'agentic_access=me', range: 'bytes=0-3' });
   });
 }
+
+test('the video, trace, and report of a saved run come from FastAPI, with their own headers', async () => {
+  run.reported = true;
+  const fetched = vi.fn(async (_url: string, _init: RequestInit) => new Response('part', {
+    status: 206,
+    headers: { 'content-range': 'bytes 0-3/9', 'content-security-policy': "script-src 'none'", 'content-disposition': 'attachment' },
+  }));
+  vi.stubGlobal('fetch', fetched);
+  for (const [handler, address] of [[getVideo, 'video'], [getTrace, 'trace'], [getReport, 'html']] as const) {
+    const response = await handler(
+      new Request('http://localhost/', { headers: { cookie: 'agentic_access=me', range: 'bytes=0-3' } }) as any,
+      { params: Promise.resolve({ executionId: ID }) },
+    );
+    expect(response.status).toBe(206);
+    expect(await response.text()).toBe('part');
+    expect(response.headers.get('content-security-policy')).toBe("script-src 'none'");
+    expect(response.headers.get('content-disposition')).toBe('attachment');
+    const [url, init] = fetched.mock.lastCall!;
+    expect(url).toMatch(new RegExp(`/api/v1/projects/p/executions/${ID}/${address}$`));
+    expect(init.headers).toEqual({ cookie: 'agentic_access=me', range: 'bytes=0-3' });
+  }
+});
 
 test('a removed screenshot keeps its 410, and a stopped FastAPI answers 503', async () => {
   run.reported = true;

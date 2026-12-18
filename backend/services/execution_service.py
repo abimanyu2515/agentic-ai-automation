@@ -13,8 +13,8 @@ from backend.models.execution_result import (
 from backend.models.test_case import TestCase, TestCaseStatus
 from backend.repository.project_repository import get_project_repository
 from backend.services.approval_service import has_script, is_approved, require_approved, require_script
-from backend.services.artifact_manager import workspace_screenshot_sources
-from backend.services.run_file_service import RunFileService, run_screenshot_sources
+from backend.services.artifact_manager import workspace_run_sources
+from backend.services.run_file_service import RunFileService, backend_run_sources
 
 logger = logging.getLogger(__name__)
 
@@ -484,14 +484,12 @@ class ExecutionService:
                 result_ids = {item.task_id: uuid4() for item in context.queue}
                 screenshots: dict[str, list[str]] = {}
 
-                def keep_screenshots(item, artifacts: dict) -> None:
-                    final = artifacts["screenshots"][0]["path"] if artifacts.get("screenshots") else None
-                    screenshots[item.task_id] = run_files.capture_screenshots(
-                        project_id, result_ids[item.task_id],
-                        run_screenshot_sources(artifacts.get("step_screenshots"), final),
+                def keep_files(item, artifacts: dict) -> None:
+                    screenshots[item.task_id] = run_files.capture(
+                        project_id, result_ids[item.task_id], backend_run_sources(artifacts),
                     )
 
-                manager.on_item_done = keep_screenshots
+                manager.on_item_done = keep_files
                 manager.run_batch(context)
 
                 from backend.agents.execution_agent import _STATUS_MAP
@@ -837,11 +835,9 @@ class ExecutionService:
 
         # 1. Persist result
         self.repo.save_execution_result(project_id, result)
-        # Spec 0026: keep the run's screenshots, then upload them in the background.
+        # Spec 0026: keep the run's files, then upload them in the background.
         run_files = RunFileService()
-        run_files.capture_screenshots(
-            project_id, exec_id, workspace_screenshot_sources(exec_id, payload.get("screenshots")),
-        )
+        run_files.capture(project_id, exec_id, workspace_run_sources(exec_id, payload))
         run_files.queue_uploads(exec_id)
         self._queue_failure_knowledge(project_id, result)
 

@@ -1,8 +1,8 @@
-import os
 import time
 import logging
 import asyncio
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import UUID
 
 from backend.config.settings import get_settings
@@ -11,6 +11,8 @@ from backend.repository.project_repository import get_project_repository
 from backend.models.scenario import Scenario
 from backend.services.ai_provenance import UNRECORDED_MODEL
 from backend.models.execution_result import ExecutionResult, ExecutionStatus
+from backend.models.run_file import KIND_REPORT_PDF, RunFileState
+from backend.services.run_file_service import RunFileService
 
 logger = logging.getLogger("backend.services.jira_sync_service")
 
@@ -462,18 +464,22 @@ async def sync_execution_finished(scenario_id: UUID, execution_result_id: UUID):
         jira_client.add_comment(issue_key, audit_comment)
 
         # 4. Resilient PDF Report Upload
-        report = None
+        report = pdf = old_pdf = None
+        run_files = RunFileService()
         try:
             report = repo.get_report_by_execution(execution_result_id)
+            pdf = run_files.find_file(execution_result_id, KIND_REPORT_PDF)
+            # A run from before reports were run files has a saved path instead.
+            saved_path = (report or {}).get("pdf_path")
+            if pdf is None and saved_path and Path(saved_path).is_file():
+                old_pdf = Path(saved_path)
         except Exception:
             pass
-        if report and report.get("pdf_path") and os.path.exists(report.get("pdf_path")):
+        if report and (old_pdf or (pdf and run_files.state(pdf) == RunFileState.AVAILABLE)):
             # Check if already uploaded
             if not report.get("jira_attachment_id"):
                 try:
-                    pdf_file_path = report.get("pdf_path")
-                    with open(pdf_file_path, "rb") as pdf_file:
-                        pdf_data = pdf_file.read()
+                    pdf_data = old_pdf.read_bytes() if old_pdf else run_files.read(pdf)
                     filename = f"Execution_Report_{execution_result_id}.pdf"
                     
                     upload_ok = jira_client.upload_attachment(

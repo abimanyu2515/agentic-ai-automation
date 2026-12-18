@@ -22,7 +22,7 @@ import { runWithHealing } from '@/lib/api/test-cases';
 import { type HealCard, type LiveEvent, HEAL_STAGES, applyHealEvent, liveHealCard, runStages } from '@/lib/executions';
 import { useChatItem } from '@/lib/chat-context';
 import { keys } from '@/lib/query';
-import { removedNote, savedScreenshot } from '@/lib/run-files';
+import { fileOfKind, removedNote, savedScreenshot } from '@/lib/run-files';
 import { routes } from '@/lib/routes';
 import { formatDuration, formatStarted, runStatusLook } from '@/lib/run-status';
 import { cn } from '@/lib/utils';
@@ -196,8 +196,8 @@ function EvidenceItem({ title, href, kind, removed }: { title: string; href: str
   return (
     <div className="flex flex-col gap-2">
       <h3 className="font-medium">{title}</h3>
-      {!href && <p className="text-sm text-muted-foreground">Nothing was recorded.</p>}
-      {href && removed && <p className="text-sm text-muted-foreground">{removed}</p>}
+      {!href && !removed && <p className="text-sm text-muted-foreground">Nothing was recorded.</p>}
+      {removed && <p className="text-sm text-muted-foreground">{removed}</p>}
       {href && isMissing && !removed && <p className="text-sm text-muted-foreground">Evidence is not available for this run.</p>}
       {href && !isMissing && !removed && kind === 'image' && (
         <a href={href} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-lg border">
@@ -282,10 +282,15 @@ function FinishedRun({ projectId, executionId, detail, healing, isAnalysisTimedO
               <EvidenceItem
                 title="Last screenshot"
                 kind="image"
-                href={run.screenshot_path ? files.runScreenshot(projectId, executionId) : null}
+                href={run.screenshot_path ? files.runScreenshot(projectId, executionId) : lastScreenshot?.url ?? null}
                 removed={removedNote(runFiles.data, lastScreenshot)}
               />
-              <EvidenceItem title="Video" kind="video" href={run.video_path ? files.runVideo(projectId, executionId) : null} />
+              <EvidenceItem
+                title="Video"
+                kind="video"
+                href={run.video_path ? files.runVideo(projectId, executionId) : null}
+                removed={removedNote(runFiles.data, fileOfKind(runFiles.data, 'video'))}
+              />
             </CardContent>
           </Card>
           <RunScans projectId={projectId} executionId={executionId} />

@@ -177,6 +177,32 @@ test('a finished backend run shows its steps and triage, and Rerun starts a new 
   expect(writes).toContainEqual({ method: 'POST', path: `/projects/${PROJECT}/testcases/t2/execute`, body: null });
 });
 
+test('a passed run shows its last screenshot, or why it is gone (spec 0026, AC-16)', async ({ page }) => {
+  await fakeBackend(page);
+  const run = `/api/v1/projects/${PROJECT}/executions/run-passed`;
+  let state = 'available';
+  // A passed backend run saves no screenshot_path.
+  await page.route(`**${run}`, (route) => route.fulfill({ json: { execution: saved('run-passed'), logs: [], timeline: [], artifacts: {}, report: {} } }));
+  await page.route(`**${run}/files`, (route) => route.fulfill({
+    json: {
+      retention_days: 7,
+      items: ['step-01.png', 'step-02.png'].map((name) => ({
+        kind: 'screenshot', file_name: name, state, url: state === 'available' ? `${run}/screenshots/${name}` : null, size_bytes: 1, expires_at: null,
+      })),
+    },
+  }));
+  await page.route(`**${run}/screenshots/*`, (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }));
+
+  await page.goto(at('executions/run-passed'));
+  await expect(page.getByAltText('The last screenshot of the run')).toHaveAttribute('src', `${run}/screenshots/step-02.png`);
+  await expect(page.getByText('Nothing was recorded.')).toHaveCount(1); // the video
+
+  state = 'removed_age';
+  await page.reload();
+  await expect(page.getByText('Removed after 7 days')).toBeVisible();
+  await expect(page.getByText('Nothing was recorded.')).toHaveCount(1);
+});
+
 test('a run with self healing is followed live, and the stream ends cleanly (AC-16)', async ({ page }) => {
   const running = {
     id: 'run-heal', test_case_id: 't1', test_case_title: 'Sign in', status: 'running', stage: 'heal_locators', outcome: 'running',
