@@ -84,6 +84,7 @@ Dependencies:
 import yaml
 import re
 from pathlib import Path
+from urllib.parse import quote
 from typing import Literal, Optional, Union, List
 from uuid import UUID
 import json
@@ -204,7 +205,11 @@ from backend.dependencies.auth_dependencies import (
     ACCESS_COOKIE, REFRESH_COOKIE, clear_login_cookies, refuse_cross_origin_write, set_login_cookie,
 )
 from backend.services.auth_service import REFRESH, hash_password, verify_password, create_access_token, create_refresh_token, decode_token, signing_key
-from backend.services.artifact_manager import find_published_screenshot, find_run_artifact, remove_orphaned_run_folders
+from backend.models.run_file import KIND_SCREENSHOT, RunFile, RunFileState
+from backend.services.artifact_manager import find_run_artifact, find_untracked_screenshot, remove_orphaned_run_folders
+from backend.services.file_storage import StorageObjectMissing, StorageUnavailable
+from backend.services.run_file_service import RunFileService
+from backend.services.run_file_worker import get_run_file_worker, run_file_cleanup_worker
 from backend.services.audit_service import log_audit
 from backend.services.project_membership import assign_user, release_deleted_project
 from backend.services.role_permissions import replace_role_permissions
@@ -425,6 +430,8 @@ def on_startup():
     else:
         # Spec 0026, AC-5: stop with a message that names the problem.
         check_database_connection(engine)
+    # Spec 0026: stops startup when Supabase Storage is chosen without its settings.
+    get_run_file_worker().start()
     # Spec 0009: mask `?secret=` in access lines and warn about empty secrets.
     install_access_log_filter()
     warn_missing_webhook_secrets()
@@ -497,6 +504,15 @@ def on_startup():
     # healed run, Friday evening by default (notifications.heal_report_schedule).
     from backend.services.healing_report_service import healing_digest_worker
     asyncio.create_task(healing_digest_worker())
+
+    # Run files (spec 0026, AC-13): delete the expired ones, now and every hour.
+    asyncio.create_task(run_file_cleanup_worker())
+
+@app.on_event("shutdown")
+def on_shutdown_run_files():
+    """Spec 0026: cancel queued uploads. Their files stay `pending`."""
+    get_run_file_worker().shutdown()
+
 
 @app.on_event("shutdown")
 def on_shutdown_failure_analysis():
@@ -3111,18 +3127,91 @@ def get_execution_detail(
 _ARTIFACT_HEADERS = {"X-Frame-Options": "DENY"}
 
 
-@app.get("/api/v1/projects/{project_id}/executions/{execution_id}/screenshot")
-def get_execution_screenshot(
+def _send_run_file(file: RunFile | None, untracked: Path | None, request: Request, missing: str) -> Response:
+    """Answer with a run file (spec 0026): the local copy, else a stream from
+    storage. `untracked` is the file of a run from before run files had rows."""
+    if file is None:
+        if untracked is None:
+            raise HTTPException(status_code=404, detail=missing)
+        return FileResponse(untracked, headers=_ARTIFACT_HEADERS)
+    run_files = RunFileService()
+    state = run_files.state(file)
+    if state != RunFileState.AVAILABLE:
+        return JSONResponse(status_code=410, headers=_ARTIFACT_HEADERS, content={
+            "code": "FILE_EXPIRED",
+            "reason": "space" if state == RunFileState.REMOVED_SPACE else "age",
+            "removed_at": file.removed_at.isoformat() if file.removed_at else None,
+        })
+    # Short, so a removed file does not live on in the browser.
+    headers = {**_ARTIFACT_HEADERS, "Cache-Control": "private, max-age=300"}
+    end_request_session()  # the file may take long to send (spec 0022)
+    local = run_files.local_copy(file)
+    if local:
+        return FileResponse(local, media_type=file.content_type, headers=headers)
+    try:
+        stored = run_files.storage.open(file.object_path, request.headers.get("range"))
+    except StorageObjectMissing:
+        raise HTTPException(status_code=404, detail=missing)
+    except StorageUnavailable:
+        return JSONResponse(status_code=503, headers=_ARTIFACT_HEADERS, content={"code": "STORAGE_UNAVAILABLE"})
+    return StreamingResponse(
+        stored.chunks, status_code=stored.status_code, media_type=file.content_type, headers={**headers, **stored.headers},
+    )
+
+
+def _send_screenshot(execution_id: UUID, filename: str, request: Request) -> Response:
+    run_files = RunFileService()
+    file = run_files.find_screenshot(execution_id, filename)
+    untracked = None
+    if file is None and not run_files.list_for_run(execution_id):
+        untracked = find_untracked_screenshot(execution_id, filename)
+    return _send_run_file(file, untracked, request, "Screenshot does not exist")
+
+
+@app.get("/api/v1/projects/{project_id}/executions/{execution_id}/files")
+def list_execution_files(
     project_id: UUID,
     execution_id: UUID,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
 ):
+    """The files the run captured, and what became of them (spec 0026, AC-16)."""
+    _require_execution_in_project(project_id, execution_id)
+    run_files = RunFileService()
+    base = f"/api/v1/projects/{project_id}/executions/{execution_id}"
+    items = []
+    for file in run_files.list_for_run(execution_id):
+        state = run_files.state(file)
+        url = None
+        if state == RunFileState.AVAILABLE and file.kind == KIND_SCREENSHOT:
+            url = f"{base}/screenshots/{quote(file.file_name, safe='')}"
+        items.append({
+            "kind": file.kind,
+            "file_name": file.file_name,
+            "state": state.value,
+            "url": url,
+            "size_bytes": file.size_bytes,
+            "expires_at": file.expires_at.isoformat() if file.expires_at else None,
+        })
+    return {"items": items, "retention_days": run_files.retention_days}
+
+
+@app.get("/api/v1/projects/{project_id}/executions/{execution_id}/screenshot")
+def get_execution_screenshot(
+    project_id: UUID,
+    execution_id: UUID,
+    request: Request,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+):
     # The file always comes from the saved execution, never from the caller.
     result = project_service.get_execution_result(project_id, execution_id)
-    file_path = find_run_artifact(result.screenshot_path) if result else None
-    if not file_path:
+    if not result:
         raise HTTPException(status_code=404, detail="Screenshot not found")
-    return FileResponse(file_path, headers=_ARTIFACT_HEADERS)
+    run_files = RunFileService()
+    file = run_files.find_saved_screenshot(execution_id, result.screenshot_path)
+    untracked = None
+    if file is None and not run_files.list_for_run(execution_id):
+        untracked = find_run_artifact(result.screenshot_path)
+    return _send_run_file(file, untracked, request, "Screenshot not found")
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/screenshot/{filename}")
@@ -3131,13 +3220,11 @@ def get_execution_screenshot_by_filename(
     project_id: UUID,
     execution_id: UUID,
     filename: str,
+    request: Request,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
 ):
     _require_execution_in_project(project_id, execution_id)
-    file_path = find_published_screenshot(execution_id, filename)
-    if not file_path:
-        raise HTTPException(status_code=404, detail="Screenshot does not exist")
-    return FileResponse(file_path, headers=_ARTIFACT_HEADERS)
+    return _send_screenshot(execution_id, filename, request)
 
 
 @app.get("/api/artifacts/{execution_id}/screenshot/{filename}")
@@ -3154,10 +3241,7 @@ def get_execution_screenshot_alias(
     if project_id is None:
         raise HTTPException(status_code=404, detail="Execution not found")
     authorize_project(user, db, project_id, "Executions", "view", request)
-    file_path = find_published_screenshot(execution_id, filename)
-    if not file_path:
-        raise HTTPException(status_code=404, detail="Screenshot does not exist")
-    return FileResponse(file_path, headers=_ARTIFACT_HEADERS)
+    return _send_screenshot(execution_id, filename, request)
 
 
 

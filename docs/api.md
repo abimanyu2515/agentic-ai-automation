@@ -133,7 +133,7 @@ Spec 0020. Every `GET` route checks its caller too: `401` without a login (a Bea
 | `/projects/{id}/script-generation-jobs/{jid}` | `Playwright.view` | access, owns the job |
 | `/projects/{id}/releases`, `/cycles`, `/releases/{rid}/cycles` | `Executions.view` | access; release cycles resolve the project from the release |
 | `/projects/{id}/executions` | `Executions.view` | access; or the secret |
-| `/projects/{id}/executions/{eid}` and its `/screenshot`, `/screenshot(s)/{name}`, `/video`, `/trace`, `/pdf`, `/html`, `/junit` | `Executions.view` | access, owns the execution |
+| `/projects/{id}/executions/{eid}` and its `/files`, `/screenshot`, `/screenshot(s)/{name}`, `/video`, `/trace`, `/pdf`, `/html`, `/junit` | `Executions.view` | access, owns the execution |
 | `/executions/{eid}` | `Executions.view` | project from the execution; or the secret. Returns the saved run plus `project_id` |
 | `/api/artifacts/{eid}/screenshot(s)/{name}` (no `/v1`) | `Executions.view` | project from the execution |
 | `/projects/{id}/traces` | `Executions.view` | access |
@@ -1655,6 +1655,39 @@ Returns all configuration sections (LLM, Workflow, Browser, RAG, Generation, Eva
 ```
 
 `llm_roles` is read only and comes from the `GENERATION_LLM_*`, `ANALYSIS_LLM_*`, `CHAT_LLM_*`, and `RETRIEVAL_LLM_*` variables in `.env` (specs 0003, 0005, and 0006). Any unset `CHAT_LLM_*` value falls back to the resolved analysis role; the chat pool has its own limits (`CHAT_LLM_MAX_CONCURRENT` 4, `CHAT_LLM_COOLDOWN_SECONDS` 60, `CHAT_LLM_MAX_WAIT_SECONDS` 30). The `retrieval` role (spec 0006) works the same way from `RETRIEVAL_LLM_*`, with its own limits (2, 30, 20); it grades and rewrites inside the workflow retrieval stage, and its usage is recorded under agent `knowledge_retrieval_agent`. `chat_enabled` mirrors `CHAT_ENABLED`; the frontend shows the chat button only when it is true. API keys and base URLs are never returned. `GET /api/v1/projects/{project_id}/traces` also returns `llm_roles` with each role's provider and models; its `model` and `provider` fields show the analysis role. Its `total_calls`, token, cost and per agent `traces` figures are the project's real recorded usage (see [Token Usage](#token-usage)).
+
+### List Run Files
+
+```
+GET /api/v1/projects/{project_id}/executions/{execution_id}/files
+```
+
+The files a run captured, and whether they still exist (spec 0026). Screenshots only for now. A file that is not listed was never captured, or the run is from before this route.
+
+**Access**: `Executions.view` and project access. `404` when the run is not in the project.
+
+**Response**: `200`
+
+```json
+{
+  "items": [
+    {
+      "kind": "screenshot",
+      "file_name": "step-01-goto.png",
+      "state": "available | removed_age | removed_space",
+      "url": "string, or null for a removed file",
+      "size_bytes": 48213,
+      "expires_at": "2026-12-25T10:00:00+00:00"
+    }
+  ],
+  "retention_days": 7
+}
+```
+
+The screenshot addresses (`/screenshot`, `/screenshot(s)/{name}`, and `/api/artifacts/{eid}/screenshot(s)/{name}`) accept a `Range` header and have two more answers:
+
+* `410` `{"code": "FILE_EXPIRED", "reason": "age" | "space", "removed_at": "..."}` for a file that was deleted.
+* `503` `{"code": "STORAGE_UNAVAILABLE"}` when file storage can't be reached.
 
 ### Read Storage Status
 

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ChevronLeftIcon, CircleAlertIcon, FileTextIcon, RotateCwIcon } from 'lucide-react';
 import { ArtifactPreview } from '@/components/artifact-preview';
-import { screenshotUrl } from '@/components/evidence';
+import { RunFilesProvider, screenshotUrl } from '@/components/evidence';
 import { BrowserViewer } from '@/components/browser-viewer';
 import { ExecutionTimeline } from '@/components/execution-timeline';
 import { PageLoading } from '@/components/page';
@@ -232,6 +232,8 @@ export function RunDetails({ projectId, executionId }: { projectId: string; exec
         })}
       </div>
 
+      {/* A run that has not reported to FastAPI has no file list there yet. */}
+      <RunFilesProvider projectId={metadata.reported === false ? undefined : metadata.projectId} executionId={executionId}>
       <div role="tabpanel" id={`run-panel-${activeTab}`} aria-labelledby={`run-tab-${activeTab}`}>
         {activeTab === 'results' && (
           <ResultsSummary
@@ -259,6 +261,7 @@ export function RunDetails({ projectId, executionId }: { projectId: string; exec
         {activeTab === 'timeline' && <ExecutionTimeline events={execution.timeline} isLoading={isRunning} />}
         {activeTab === 'artifacts' && <ArtifactPreview executionId={executionId} artifacts={execution.artifacts} />}
       </div>
+      </RunFilesProvider>
 
       {execution.error && (
         <Alert variant="destructive">

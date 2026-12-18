@@ -230,7 +230,7 @@ Ordered as a Tracer Bullet: first the app on Supabase, then one file kind throug
 2. [x] Connection helper for the app and Alembic, encryption for both drivers, masked log lines, 503 on lost connections, and the startup message, satisfies **AC-1**, **AC-4**, **AC-5**
 3. [x] `compare_schemas.py`, the migration test for row level security, and the `run_files` migration, which also switches row level security on for `alembic_version`, satisfies **AC-2**, **AC-6**
 4. The backup command and the cutover in the *Migration plan*, satisfies **AC-1**, **AC-2**, **AC-3**, **AC-6**, **AC-21**
-5. Thin thread with screenshots only: settings, both storage versions, the bucket, the repository, capture, background upload, reading through FastAPI and Next.js, the files route, and expiry with its message on the run page, satisfies **AC-7**, **AC-8**, **AC-9**, **AC-10**, **AC-13**, **AC-16**, **AC-22**
+5. [x] Thin thread with screenshots only: settings, both storage versions, the bucket, the repository, capture, background upload, reading through FastAPI and Next.js, the files route, and expiry with its message on the run page, satisfies **AC-7**, **AC-8**, **AC-9**, **AC-10**, **AC-13**, **AC-16**, **AC-22**
 6. Videos and traces with range reads, then reports with rebuild after expiry, satisfies **AC-7**, **AC-10**, **AC-17**
 7. Visual images, baselines, and accessibility shots, including approve, revert, and the baseline download error, satisfies **AC-7**, **AC-14**
 8. Retries and the startup sweep, local copy removal, the space limit, the daily bucket check, deletion of runs and projects, bug draft references, and Jira uploads, satisfies **AC-11**, **AC-12**, **AC-15**, **AC-16**, **AC-18**

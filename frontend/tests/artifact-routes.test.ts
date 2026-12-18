@@ -11,6 +11,9 @@ import { GET as getVideo } from '../app/api/artifacts/[executionId]/video/route'
 // The artifact routes must only serve files from the execution's own folder.
 // The caller check has its own tests, in run-guard.test.ts.
 vi.mock('@/lib/server/run-guard', () => ({ guardExecution: async () => ({ ok: true, projectId: 'p' }) }));
+// Screenshots come from the folder only until the run has reported to FastAPI (spec 0026).
+const run = vi.hoisted(() => ({ reported: false as boolean | undefined }));
+vi.mock('@/lib/playwright/execution-queue', () => ({ executionQueue: { getExecution: () => ({ metadata: run }) } }));
 
 const ID = '11111111-1111-4111-8111-111111111111';
 const SECRET = 'API_KEY=secret';
@@ -28,6 +31,7 @@ const call = (handler: any, params: Record<string, string>): Promise<Response> =
   handler(new Request('http://localhost/'), { params: Promise.resolve(params) });
 
 beforeEach(() => {
+  run.reported = false;
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-routes-'));
   write('secret.env', SECRET);
   write('outside/report.html', SECRET);
@@ -41,6 +45,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   process.chdir(originalCwd);
   fs.rmSync(root, { recursive: true, force: true });
 });
@@ -87,3 +92,40 @@ for (const [name, handler] of [['report', getReport], ['video', getVideo], ['tra
     }
   });
 }
+
+for (const reported of [true, undefined]) {
+  test(`a saved run is read from FastAPI, never from the folder (reported: ${reported})`, async () => {
+    run.reported = reported;
+    const fetched = vi.fn(async (_url: string, _init: RequestInit) => new Response('part', {
+      status: 206,
+      headers: { 'content-type': 'image/png', 'content-range': 'bytes 0-3/9', 'x-frame-options': 'DENY', 'x-internal': 'no' },
+    }));
+    vi.stubGlobal('fetch', fetched);
+    for (const handler of [getScreenshot, getScreenshots]) {
+      const response = await handler(
+        new Request('http://localhost/', { headers: { cookie: 'agentic_access=me', range: 'bytes=0-3' } }) as any,
+        { params: Promise.resolve({ executionId: ID, filename: 'step 1.png' }) },
+      );
+      expect(response.status).toBe(206);
+      expect(await response.text()).toBe('part');
+      expect(response.headers.get('content-range')).toBe('bytes 0-3/9');
+      expect(response.headers.get('x-frame-options')).toBe('DENY');
+      expect(response.headers.get('x-internal')).toBeNull();
+    }
+    const [url, init] = fetched.mock.calls[0];
+    expect(url).toMatch(new RegExp(`/api/v1/projects/p/executions/${ID}/screenshots/step%201\\.png$`));
+    expect(init.headers).toEqual({ cookie: 'agentic_access=me', range: 'bytes=0-3' });
+  });
+}
+
+test('a removed screenshot keeps its 410, and a stopped FastAPI answers 503', async () => {
+  run.reported = true;
+  vi.stubGlobal('fetch', async () => Response.json({ code: 'FILE_EXPIRED', reason: 'age' }, { status: 410 }));
+  const removed = await call(getScreenshot, { executionId: ID, filename: 'step 1.png' });
+  expect(removed.status).toBe(410);
+  expect(await removed.json()).toEqual({ code: 'FILE_EXPIRED', reason: 'age' });
+
+  vi.stubGlobal('fetch', async () => { throw new Error('refused'); });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  expect((await call(getScreenshot, { executionId: ID, filename: 'step 1.png' })).status).toBe(503);
+});
