@@ -61,7 +61,9 @@ def test_append_assigns_seq_and_bumps_activity(store):
     first = repo.append_message(thread.id, "user", "hi", view_context={"view": "dashboard"})
     second = repo.append_message(thread.id, "assistant", "")
     assert (first.seq, second.seq) == (1, 2)
-    assert repo.get_thread(thread.id).last_activity_at >= second.created_at - timedelta(seconds=1)
+    # Both are UTC; SQLite gives them back without a time zone.
+    last_activity = repo.get_thread(thread.id).last_activity_at.replace(tzinfo=None)
+    assert last_activity >= second.created_at.replace(tzinfo=None) - timedelta(seconds=1)
     assert repo.get_message(first.id).view_context == {"view": "dashboard"}
 
 

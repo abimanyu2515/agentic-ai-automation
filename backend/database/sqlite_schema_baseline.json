@@ -372,6 +372,23 @@
     "id",
     "name"
   ],
+  "run_files": [
+    "attempts",
+    "content_type",
+    "created_at",
+    "deleted_at",
+    "expires_at",
+    "file_name",
+    "id",
+    "kind",
+    "last_error",
+    "object_path",
+    "owner_id",
+    "owner_type",
+    "project_id",
+    "size_bytes",
+    "status"
+  ],
   "scenario_notes": [
     "created_at",
     "id",

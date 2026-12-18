@@ -5,11 +5,73 @@ belongs here, not copy-pasted into each one.
 """
 
 import os
+import tempfile
+from pathlib import Path
 
 # Set before the app loads its settings, so tests never use the key in .env.
 os.environ["JWT_SECRET_KEY"] = "test-only-signing-key-0123456789abcdef"
 
 import pytest
+from dotenv import load_dotenv
+
+
+def use_local_test_services(env) -> None:
+    """Spec 0026, AC-20: tests never reach Supabase, whatever .env says. They use
+    TEST_DATABASE_URL (a local PostgreSQL) when it is set, else the SQLite
+    fallback. Raises ValueError when TEST_DATABASE_URL is a Supabase address."""
+    from sqlalchemy.engine import make_url
+
+    test_url = (env.get("TEST_DATABASE_URL") or "").strip()
+    if test_url:
+        host = (make_url(test_url).host or "").lower().rstrip(".")
+        if host.endswith(("supabase.co", "supabase.com")):
+            raise ValueError(
+                "TEST_DATABASE_URL points at Supabase. Tests change data, so they only run on a "
+                "local PostgreSQL. Change it, or remove it to use SQLite."
+            )
+        env["REPOSITORY_PROVIDER"] = "postgres"
+        env["DATABASE_URL"] = test_url
+    else:
+        env["REPOSITORY_PROVIDER"] = "json"
+        # Nothing listens here: a test that switches the provider must not find a real server.
+        env["DATABASE_URL"] = "postgresql+psycopg2://tests@127.0.0.1:1/no_test_database"
+    env["STORAGE_PROVIDER"] = "local"
+    # Set but empty, so loading .env later can't fill them in.
+    env["SUPABASE_URL"] = ""
+    env["SUPABASE_SECRET_KEY"] = ""
+
+
+# Only to read TEST_DATABASE_URL. Runs before anything imports the settings.
+load_dotenv()
+try:
+    use_local_test_services(os.environ)
+except ValueError as exc:
+    pytest.exit(str(exc), returncode=4)
+# The fallback file of this run only, never the developer's local_fallback.db.
+_store_folder = tempfile.TemporaryDirectory(prefix="agentic-tests-", ignore_cleanup_errors=True)
+os.environ["SQLITE_FALLBACK_URL"] = f"sqlite:///{Path(_store_folder.name, 'fallback.db').as_posix()}"
+
+from backend.repository import (
+    accessibility_repository, bug_report_repository, chat_repository, golden_repository,
+    healing_digest_repository, healing_run_store, project_repository, script_heal_store, visual_repository,
+)
+from backend.services import vault_service
+
+# The same for the JSON stores and the saved passwords: each store reads its path
+# constant when it is created, so this must run before any test imports the app.
+for _module, _name in (
+    (accessibility_repository, "ACCESSIBILITY_STORE_PATH"),
+    (bug_report_repository, "BUG_REPORT_STORE_PATH"),
+    (chat_repository, "CHAT_STORE_PATH"),
+    (golden_repository, "GOLDEN_STORE_PATH"),
+    (healing_digest_repository, "HEALING_DIGEST_STORE_PATH"),
+    (healing_run_store, "HEALING_RUN_STORE_PATH"),
+    (project_repository, "STORE_PATH"),
+    (script_heal_store, "SCRIPT_HEAL_STORE_PATH"),
+    (visual_repository, "VISUAL_STORE_PATH"),
+    (vault_service, "VAULT_PATH"),
+):
+    setattr(_module, _name, Path(_store_folder.name, getattr(_module, _name).name))
 
 from backend.repository.token_usage_store import InMemoryTokenUsageStore
 from backend.services.token_usage_service import TokenUsageService, set_token_usage_service
@@ -81,6 +143,18 @@ class FakePlaywrightRunner:
     ) -> PlaywrightRunResult:
         self.calls.append({"run_id": run_id, "project_id": project_id, **kwargs})
         return self._result_map.get(run_id, self._default)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def sqlite_fallback_tables():
+    """Startup creates the fallback's tables, and most tests never run startup."""
+    import backend.database.db_models  # noqa: F401  (registers the tables)
+    from backend.database.db import Base, engine
+
+    if engine.dialect.name == "sqlite":
+        Base.metadata.create_all(engine)
+    yield
+    engine.dispose()
 
 
 @pytest.fixture

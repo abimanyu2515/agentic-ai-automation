@@ -199,7 +199,7 @@ from sqlalchemy.orm import Session
 from backend.dependencies.auth_dependencies import (
     authorize_project, check_permission, get_db, own_permissions, get_current_user, has_permission, install_access_log_filter,
     permitted_actions, require_jira_secret, require_project_access, require_project_permission,
-    require_workspace_secret, warn_missing_webhook_secrets, workspace_or_user, workspace_or_project_permission, Caller,
+    require_admin, require_workspace_secret, warn_missing_webhook_secrets, workspace_or_user, workspace_or_project_permission, Caller,
     accessible_project_ids, workspace_or_permission, workspace_or_signed_in,
     ACCESS_COOKIE, REFRESH_COOKIE, clear_login_cookies, refuse_cross_origin_write, set_login_cookie,
 )
@@ -216,6 +216,7 @@ from backend.database.request_session import (
     end_request_session,
     log_pool_exhausted,
 )
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from backend.services.token_usage_service import get_token_usage_service
 from backend.models.token_usage import TokenUsageFilters
@@ -344,6 +345,23 @@ async def pool_exhausted_handler(request: Request, exc: PoolTimeoutError):
     )
 
 
+@app.exception_handler(DBAPIError)
+async def database_unavailable_handler(request: Request, exc: DBAPIError):
+    """Spec 0026, AC-5: a lost or refused connection is an outage, not a bug.
+    Every other database error stays the 500 it was."""
+    from backend.database.db import is_connection_error
+
+    if not is_connection_error(exc):
+        raise exc
+    # The class only: a driver message can name the database user.
+    logger.warning("Database connection lost: %s", type(exc.orig).__name__)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The database can't be reached, try again shortly"},
+        headers={"Retry-After": "5"},
+    )
+
+
 @app.exception_handler(UnsafeScriptError)
 async def unsafe_script_handler(request: Request, exc: UnsafeScriptError):
     """A script save that breaks the safety rules (spec 0014, AC-8)."""
@@ -394,7 +412,7 @@ def on_startup():
         2. Seed default data (users, roles, permissions)
         3. Migrate legacy project credentials to secure vault
     """
-    from backend.database.db import Base, engine, provider
+    from backend.database.db import Base, check_database_connection, engine, provider
     import backend.database.db_models  # Ensure models are loaded and registered with Base metadata
     from backend.database.db_seeder import seed_database
     signing_key()  # stops startup when JWT_SECRET_KEY is missing or unsafe
@@ -404,6 +422,9 @@ def on_startup():
         # stops startup on purpose.
         from backend.database.sqlite_schema_sync import prepare_sqlite_fallback
         prepare_sqlite_fallback(engine, Base.metadata)
+    else:
+        # Spec 0026, AC-5: stop with a message that names the problem.
+        check_database_connection(engine)
     # Spec 0009: mask `?secret=` in access lines and warn about empty secrets.
     install_access_log_filter()
     warn_missing_webhook_secrets()
@@ -2497,6 +2518,17 @@ def read_settings(user: UserDB | None = Depends(workspace_or_permission("Setting
             "verify_ssl": settings.jira.verify_ssl,
             "resolved_statuses": settings.jira.resolved_statuses
         }
+    }
+
+
+@app.get("/api/v1/settings/storage")
+def read_storage_status(user: UserDB = Depends(require_admin)):
+    """Where the app keeps its data (spec 0026). Never an address or a key."""
+    from backend.database.db import engine, is_supabase_url
+
+    return {
+        "provider": get_settings().storage.provider,
+        "database": "supabase" if is_supabase_url(engine.url) else "local",
     }
 
 
