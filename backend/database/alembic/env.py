@@ -5,15 +5,14 @@ from alembic import context
 
 # Import our settings and base metadata
 from backend.config.settings import get_settings
+from backend.database.db import SQLITE_FALLBACK_URL, database_connection
 from backend.database.db_models import Base
 
 settings = get_settings()
-db_url = settings.repository.database_url
-if settings.repository.provider == "json" or "sqlite" in db_url:
-    db_url = "sqlite:///./backend/database/local_fallback.db"
-else:
-    from backend.database.db import resolve_postgres_driver
-    db_url = resolve_postgres_driver(db_url)
+configured_url = settings.repository.database_url
+if settings.repository.provider == "json" or "sqlite" in configured_url:
+    configured_url = SQLITE_FALLBACK_URL
+db_url, connect_args = database_connection(configured_url)
 
 config = context.config
 
@@ -40,7 +39,7 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode."""
-    connectable = create_engine(db_url, poolclass=pool.NullPool)
+    connectable = create_engine(db_url, connect_args=connect_args, poolclass=pool.NullPool)
 
     with connectable.connect() as connection:
         context.configure(

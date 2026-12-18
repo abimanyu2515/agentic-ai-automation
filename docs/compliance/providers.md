@@ -28,11 +28,12 @@ Masking is on by default (`guardrails.pii_masking`). A deployment can turn it of
 | RAGFlow | knowledge | Uploaded project knowledge files and requirement text, as uploaded (not masked); search queries built from requirements | `backend/services/retrieval/ragflow.py` |
 | Jira | issue-tracker | Bug reports and stories written by agents (title, description, steps, failure analysis, screenshots as attachments), comments, status changes, the reviewer's name and email when assigning; reads stories and issues back | `backend/services/jira_service.py` |
 | SMTP email | email | Weekly self healing digest: recipient email addresses, project and test case names, healed locators and run summaries | `backend/services/email_service.py` |
+| Supabase database | hosting | When `DATABASE_URL` points at Supabase: everything the app stores in its database, including staff names, email addresses, and password hashes, requirements, test cases, and run results. The connection is encrypted. Project credentials stay in the local vault | `backend/database/db.py` |
 | Project target applications | target-app | Browser traffic of test runs to each project's target URL, including the project's vault credentials typed into login forms and the test data in scripts | `backend/services/playwright_runner.py`<br>`frontend/lib/playwright/execution-engine.ts` |
 | Backend and workspace (loopback) | internal | Calls between this backend and its Next.js app only, or from the app's pages to its own origin: execution status, settings, approval checks, credentials for a run | `backend/services/report_service.py`<br>`frontend/lib/playwright/execution-engine.ts`<br>`frontend/lib/server/backend.ts`<br>`frontend/lib/server/run-guard.ts`<br>`frontend/lib/api/client.ts`<br>`frontend/app/api/status/route.ts`<br>`frontend/app/api/backend-status/route.ts`<br>`frontend/components/executions/report-page.tsx`<br>`frontend/components/shell/backend-banner.tsx` |
 
 ## Not listed
 
 - The user's browser talking to this application's own API.
-- The PostgreSQL database, when configured, which the organisation runs itself. Its contents are covered in [retention.md](retention.md).
+- The PostgreSQL database, when configured and run by the organisation itself. A Supabase database is in the table above. Its contents are covered in [retention.md](retention.md).
 - The model price map `litellm` downloads from GitHub (`raw.githubusercontent.com`) when it is imported. This is a plain GET that sends no project or personal data, only the server's IP address. If the download fails, litellm uses the copy bundled with it. Setting `LITELLM_LOCAL_MODEL_COST_MAP=True` stops the download.

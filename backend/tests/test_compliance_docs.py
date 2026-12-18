@@ -33,7 +33,7 @@ GAPS_COLUMNS = ["Data", "Where it lives", "Suggested limit"]
 AGENTS_COLUMNS = ["Node", "What it does", "Uses an LLM"]
 SIGN_OFF_COLUMNS = ["Name", "Role", "Date", "Decision"]
 
-KINDS = {"llm", "llm-local", "tracing", "knowledge", "issue-tracker", "email", "target-app", "internal"}
+KINDS = {"llm", "llm-local", "tracing", "knowledge", "issue-tracker", "email", "hosting", "target-app", "internal"}
 
 # Adding a new client library means adding it here (spec 0018, AC-7).
 NETWORK_MODULES = (

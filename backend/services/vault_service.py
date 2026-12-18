@@ -6,8 +6,8 @@ from backend.utils.crypto import encrypt_value, decrypt_value
 VAULT_PATH = Path(__file__).parent.parent / "database" / "vault.json"
 
 class VaultService:
-    def __init__(self, vault_path: Path = VAULT_PATH):
-        self.vault_path = vault_path
+    def __init__(self, vault_path: Path | None = None):
+        self.vault_path = vault_path or VAULT_PATH
         self.vault_path.parent.mkdir(parents=True, exist_ok=True)
         if not self.vault_path.exists():
             self._save_vault({})

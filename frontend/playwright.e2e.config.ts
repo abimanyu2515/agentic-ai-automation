@@ -4,6 +4,8 @@ import { defineConfig, devices } from '@playwright/test';
 // The tests with a login need FastAPI and the app running.
 export default defineConfig({
   testDir: './e2e',
+  // Stops when the backend uses Supabase (spec 0026).
+  globalSetup: './e2e/global-setup.ts',
   outputDir: './test-results',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,

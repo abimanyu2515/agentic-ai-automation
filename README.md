@@ -199,7 +199,11 @@ Key environment variables (`.env`):
 | `RETRIEVAL_LLM_PROVIDER` / `_MODEL` / `_API_KEY` / `_API_BASE` | Retrieval role that grades chunks and rewrites weak queries; each unset value falls back to the analysis role | analysis role |
 | `RETRIEVAL_LLM_MAX_CONCURRENT` / `_COOLDOWN_SECONDS` / `_MAX_WAIT_SECONDS` | Retrieval role limits | 2 / 30 / 20 |
 | `REPOSITORY_PROVIDER` | Database provider (json or postgresql) | json |
-| `DATABASE_URL` | PostgreSQL connection string | — |
+| `DATABASE_URL` | PostgreSQL connection string. For Supabase use the session pooler address (port 5432) with `?sslmode=require` | — |
+| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | Most connections of one backend process. Use 5 and 5 with Supabase | 10 / 20 |
+| `STORAGE_PROVIDER` | Where run files are stored. Only `local` works for now | local |
+| `TEST_DATABASE_URL` | Optional local PostgreSQL for pytest. Without it the tests use a temporary SQLite file. A Supabase address is refused | — |
+| `SCHEMA_REFERENCE_URL` | Only for `python -m backend.scripts.compare_schemas`: a fresh local database to compare `DATABASE_URL` with | — |
 | `JIRA_BASE_URL` | JIRA instance URL | — |
 | `JIRA_EMAIL` | JIRA account email | — |
 | `JIRA_API_TOKEN` | JIRA API token | — |

@@ -71,6 +71,9 @@ repository:
   max_overflow: 20
   pool_timeout: 30
 
+storage:
+  provider: local          # local | supabase
+
 object_repository:
   max_prompt_elements: 150
   locator_timeout_ms: 3000

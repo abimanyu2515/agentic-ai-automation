@@ -26,6 +26,7 @@ This area contains pytest coverage for API routes, workflow agents, repositories
 * Include explicit project context in agent and execution fixtures.
 * Test JSON and PostgreSQL behavior separately when persistence or transaction handling is changed.
 * Keep credentials out of snapshots, logs, fixtures, and generated artifacts.
+* Tests never use the local data stores: `conftest.py` points the SQLite fallback, every JSON store, and the vault at a temporary folder. Add a new JSON store's path constant to its list, and read the constant when the store is created, not as a default argument. Report files are not redirected yet: some tests still write to `data/reports` and `data/professional_reports`.
 * Swap the retriever with `set_retriever(InMemoryRetriever())` in knowledge tests.
 
 ## Gotchas

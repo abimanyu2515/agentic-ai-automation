@@ -10,6 +10,8 @@ Authentication: JWT Bearer token in the `Authorization` header, or the login coo
 
 Each request uses one database connection at most. When none frees up within `repository.pool_timeout` (30 seconds by default), any route answers `503` with the header `Retry-After: 5` and the body `{"detail": "The server is busy, try again shortly"}`, and the server logs one warning, `Database pool exhausted: <pool status>`. Wait and retry. A stream that already started cannot answer `503`; it only logs the same warning. A streaming route (the execution and batch streams, the chat replies) finishes its checks and frees its connection before it starts streaming, so an open stream holds none.
 
+When the database itself can't be reached (spec 0026), a route answers `503` with `Retry-After: 5` and `{"detail": "The database can't be reached, try again shortly"}`. At startup the server stops instead, with a message that names the database host.
+
 ## Access control on data changing routes
 
 Spec 0009. Every `POST`, `PUT`, `PATCH`, and `DELETE` route checks its caller. The only open ones are `POST /auth/login` and `POST /auth/refresh`. A pytest route audit (`backend/tests/test_route_audit.py`) fails when a new data changing route has no login or secret check.
@@ -1653,6 +1655,18 @@ Returns all configuration sections (LLM, Workflow, Browser, RAG, Generation, Eva
 ```
 
 `llm_roles` is read only and comes from the `GENERATION_LLM_*`, `ANALYSIS_LLM_*`, `CHAT_LLM_*`, and `RETRIEVAL_LLM_*` variables in `.env` (specs 0003, 0005, and 0006). Any unset `CHAT_LLM_*` value falls back to the resolved analysis role; the chat pool has its own limits (`CHAT_LLM_MAX_CONCURRENT` 4, `CHAT_LLM_COOLDOWN_SECONDS` 60, `CHAT_LLM_MAX_WAIT_SECONDS` 30). The `retrieval` role (spec 0006) works the same way from `RETRIEVAL_LLM_*`, with its own limits (2, 30, 20); it grades and rewrites inside the workflow retrieval stage, and its usage is recorded under agent `knowledge_retrieval_agent`. `chat_enabled` mirrors `CHAT_ENABLED`; the frontend shows the chat button only when it is true. API keys and base URLs are never returned. `GET /api/v1/projects/{project_id}/traces` also returns `llm_roles` with each role's provider and models; its `model` and `provider` fields show the analysis role. Its `total_calls`, token, cost and per agent `traces` figures are the project's real recorded usage (see [Token Usage](#token-usage)).
+
+### Read Storage Status
+
+```
+GET /api/v1/settings/storage
+```
+
+Where the app keeps its data (spec 0026). The browser tests read it and refuse to run when `database` is `supabase`.
+
+**Access**: a signed in Admin or Superadmin (`401` without a login, `403` for every other role).
+
+**Response**: `200` — `{"provider": "local", "database": "local"}`. `provider` is where run files are stored and `database` is where the tables are. Each is `local` or `supabase`.
 
 ### Save Settings
 
