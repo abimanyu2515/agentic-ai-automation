@@ -2,12 +2,31 @@
 
 from datetime import datetime, timezone
 from enum import Enum
+from pathlib import Path
+from typing import NamedTuple
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
 
 OWNER_EXECUTION = "execution"
 KIND_SCREENSHOT = "screenshot"
+KIND_VIDEO = "video"
+KIND_TRACE = "trace"
+KIND_REPORT_HTML = "report_html"
+KIND_REPORT_PDF = "report_pdf"
+KIND_REPORT_JUNIT = "report_junit"
+REPORT_KINDS = frozenset({KIND_REPORT_HTML, KIND_REPORT_PDF, KIND_REPORT_JUNIT})
+
+# A run has one video and one trace, so each has a fixed name.
+VIDEO_FILE = "video.webm"
+TRACE_FILE = "trace.zip"
+
+
+class RunFileSource(NamedTuple):
+    """A file to capture: what it is, where the run left it, and its name in the app."""
+    kind: str
+    path: Path
+    name: str
 
 
 class RunFileStatus(str, Enum):

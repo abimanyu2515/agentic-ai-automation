@@ -7,6 +7,7 @@ import { backendUrl } from './backend';
 
 const PASSED_ON_HEADERS = [
   'content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified', 'cache-control', 'x-frame-options',
+  'content-disposition', 'content-security-policy',
 ];
 
 /** True while the run has not reported to FastAPI, so its files are only in this app's folder. */

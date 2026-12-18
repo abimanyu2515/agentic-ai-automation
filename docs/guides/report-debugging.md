@@ -178,7 +178,6 @@ When the Professional Report Engine is correctly activated, you should see:
 [ReportConfig]   ENABLE_PROFESSIONAL_REPORTS: True
 [ReportConfig]   FALLBACK_TO_LEGACY_ON_ERROR: True
 [ReportConfig]   PROFESSIONAL_TEMPLATE_DIR: backend/templates
-[ReportConfig]   PROFESSIONAL_REPORT_DIR: data/professional_reports
 [ReportConfig] is_professional_enabled() called, returning: True
 [Report Engine] compile_reports_with_engine_selection() called for execution {uuid}
 [Report Engine] REPORT_ENGINE value: ReportEngine.PROFESSIONAL

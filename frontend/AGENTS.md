@@ -20,7 +20,7 @@ This workspace is a Next.js application and a local Playwright test runner used 
 | `frontend/lib/playwright/visual-capture.ts` / `visual-standalone-scan.ts` | Visual regression screenshots after a run, and standalone checks (spec 0013) |
 | `frontend/lib/server/backend.ts` | `backendUrl()` and the webhook secret header for calls to FastAPI. Server side only: never import it from a client component |
 | `frontend/lib/server/run-guard.ts` | The only place that decides who may touch a run. Every route under `app/api/` uses it, and `tests/run-guard.test.ts` fails when one does not |
-| `frontend/lib/server/run-files.ts` | Where a run's files come from (spec 0026): this app's folder until the run has reported to FastAPI, then FastAPI. Screenshots only so far |
+| `frontend/lib/server/run-files.ts` | Where a run's files come from (spec 0026): this app's folder until the run has reported to FastAPI, then FastAPI. Covers screenshots, videos, traces, and reports |
 | `frontend/lib/api/client.ts` | Every request of the browser, with one shared login refresh. Typed functions per area sit beside it |
 | `frontend/lib/api/stream.ts` | The live events of a run, with its own reconnect. A page holds at most one run stream |
 | `frontend/lib/routes.ts` | Every address of the app, and the safe `?next=` check |

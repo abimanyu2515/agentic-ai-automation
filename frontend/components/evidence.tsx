@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ImageOffIcon } from 'lucide-react';
 import { type RunFiles, listRunFiles } from '@/lib/api/executions';
 import { keys } from '@/lib/query';
-import { removedNote, screenshotAt } from '@/lib/run-files';
+import { fileOfKind, removedNote, screenshotAt } from '@/lib/run-files';
 import { cn } from '@/lib/utils';
 
 // Screenshots and videos of a run. Evidence of runs from before the move to
@@ -31,6 +31,12 @@ export function RunFilesProvider({ projectId, executionId, children }: { project
   return <RunFilesContext value={files.data}>{children}</RunFilesContext>;
 }
 
+/** Why the run's video or trace is gone, or null when it is not. */
+export function useRemovedNote(kind: 'video' | 'trace'): string | null {
+  const files = useContext(RunFilesContext);
+  return removedNote(files, fileOfKind(files, kind));
+}
+
 function Missing({ className, note }: { className?: string; note?: string | null }) {
   return (
     <span className={cn('flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center text-xs text-muted-foreground', className)}>
@@ -52,6 +58,7 @@ export function EvidenceImage({ className, alt, ...props }: ComponentProps<'img'
 
 export function EvidenceVideo({ className, ...props }: ComponentProps<'video'>) {
   const [failed, setFailed] = useState(false);
-  if (failed) return <Missing />;
+  const note = useRemovedNote('video');
+  if (failed || note) return <Missing note={note} />;
   return <video {...props} className={className} onError={() => setFailed(true)} />;
 }

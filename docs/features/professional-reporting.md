@@ -68,9 +68,11 @@ You should now see:
 [ProfessionalReportGenerator] Starting initialization...
 [ProfessionalReportGenerator] Started
 [ProfessionalReportGenerator] Generating reports...
-[Professional Report Generated] HTML: data/professional_reports/professional_report_{uuid}.html
-[Professional Report Generated] PDF: data/professional_reports/professional_report_{uuid}.pdf
+[Professional Report Generated] HTML: <temporary folder>/professional_report_{uuid}.html
+[Professional Report Generated] PDF: <temporary folder>/professional_report_{uuid}.pdf
 ```
+
+The temporary folder is removed at once. The reports are kept as run files for 7 days (spec 0026) and open from the run page. After that, the app builds a report again each time you open it.
 
 ### 4. Verify the Generated Report
 

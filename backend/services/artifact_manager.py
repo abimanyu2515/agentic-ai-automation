@@ -1,10 +1,14 @@
 import json
 import logging
+import re
 import shutil
 from pathlib import Path
 from typing import Any, Optional
 from uuid import UUID
 
+from backend.models.run_file import (
+    KIND_SCREENSHOT, KIND_TRACE, KIND_VIDEO, TRACE_FILE, VIDEO_FILE, RunFileSource,
+)
 from backend.services.workspace_paths import PUBLIC_ARTIFACTS_ROOT, SESSIONS_ROOT, VALIDATION_ROOT
 
 logger = logging.getLogger(__name__)
@@ -57,14 +61,21 @@ def list_untracked_screenshots(execution_id: UUID) -> dict[str, Path]:
     return {path.name: path for path in sorted(files, key=lambda path: path.stat().st_mtime)}
 
 
-def workspace_screenshot_sources(execution_id: UUID, names: list[str] | None) -> list[tuple[Path, str]]:
-    """The screenshots a workspace run reported, in its own folder. Live
-    preview frames are never evidence (spec 0026, AC-7)."""
+def workspace_run_sources(execution_id: UUID, payload: dict) -> list[RunFileSource]:
+    """The files a workspace run reported in its webhook. Only names count, and
+    only files in the run's own folder. Live preview frames are never evidence
+    (spec 0026, AC-7)."""
     sources = []
-    for name in names or []:
+    for name in payload.get("screenshots") or []:
         path = find_untracked_screenshot(execution_id, name) if isinstance(name, str) else None
         if path and not path.name.startswith("live-"):
-            sources.append((path, path.name))
+            sources.append(RunFileSource(KIND_SCREENSHOT, path, path.name))
+    for kind, name in ((KIND_VIDEO, VIDEO_FILE), (KIND_TRACE, TRACE_FILE)):
+        saved = payload.get(f"{kind}_path")
+        folder = PUBLIC_ARTIFACTS_ROOT / str(execution_id) / kind
+        path = _file_inside(folder / re.split(r"[\\/]", saved)[-1], folder) if isinstance(saved, str) else None
+        if path:
+            sources.append(RunFileSource(kind, path, name))
     return sources
 
 

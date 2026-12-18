@@ -1662,7 +1662,7 @@ Returns all configuration sections (LLM, Workflow, Browser, RAG, Generation, Eva
 GET /api/v1/projects/{project_id}/executions/{execution_id}/files
 ```
 
-The files a run captured, and whether they still exist (spec 0026). Screenshots only for now. A file that is not listed was never captured. A run from before this route lists the screenshots still on disk, with `expires_at` as `null`, because they never expire.
+The files a run captured, and whether they still exist (spec 0026). `kind` is `screenshot`, `video`, `trace`, `report_html`, `report_pdf`, or `report_junit`. A file that is not listed was never captured. A run from before this route lists the screenshots still on disk, with `expires_at` as `null`, because they never expire. A removed report has no `url` here, but its own address still works, as described below.
 
 **Access**: `Executions.view` and project access. `404` when the run is not in the project.
 
@@ -1684,10 +1684,12 @@ The files a run captured, and whether they still exist (spec 0026). Screenshots 
 }
 ```
 
-The screenshot addresses (`/screenshot`, `/screenshot(s)/{name}`, and `/api/artifacts/{eid}/screenshot(s)/{name}`) accept a `Range` header and have two more answers:
+The screenshot, `/video`, and `/trace` addresses, and their `/api/artifacts/{eid}/...` versions in the Next.js app, accept a `Range` header, so you can move a video forward and back. They have two more answers:
 
 * `410` `{"code": "FILE_EXPIRED", "reason": "age" | "space", "removed_at": "..."}` for a file that was deleted.
 * `503` `{"code": "STORAGE_UNAVAILABLE"}` when file storage can't be reached.
+
+The report addresses (`/html`, `/pdf`, `/junit`) give the same `503`, but never `410`. They answer `500` when a report can't be built. When a report was removed, the backend builds it again from the database on each request, without an LLM call, and doesn't store it. The HTML and PDF reports then say "Screenshots were removed after 7 days" (with the days you set), or "Screenshots were removed early to free space".
 
 ### Read Storage Status
 

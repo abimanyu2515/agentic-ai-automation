@@ -9,6 +9,9 @@
         </div>
     </div>
     
+    {% if context.screenshots_note %}
+    <p style="font-size: 14px; color: #64748b; margin: 0 0 24px 0;">{{ context.screenshots_note }}</p>
+    {% endif %}
     <div class="gallery-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 24px;">
         {% for validation in context.validations %}
             {% set validation_index = loop.index %}

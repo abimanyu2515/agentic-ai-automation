@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { artifactPath } from '@/lib/playwright/artifact-path';
+import { forwardFile, isInProgress, savedRunPath } from '@/lib/server/run-files';
 import { guardExecution } from '@/lib/server/run-guard';
 
 export async function GET(
@@ -13,6 +14,9 @@ export async function GET(
     const guard = await guardExecution(request, 'view', executionId);
     if (!guard.ok) return guard.response;
     const videoDir = artifactPath(executionId, 'video');
+    if (!isInProgress(executionId)) {
+      return await forwardFile(request, savedRunPath(guard.projectId, executionId, 'video'));
+    }
 
     const files = await fs.readdir(videoDir);
     const videoFile = files.find(f => f.endsWith('.webm'));
