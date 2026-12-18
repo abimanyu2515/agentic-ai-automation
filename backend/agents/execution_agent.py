@@ -55,7 +55,7 @@ from backend.models.execution_result import ExecutionResult, ExecutionStatus
 from backend.models.state import WorkflowState
 from backend.models.test_case import TestCase, TestCaseStatus
 from backend.services.agent_activity import record_activity
-from backend.services.run_file_service import RunFileService, run_screenshot_sources
+from backend.services.run_file_service import RunFileService, backend_run_sources
 from backend.services.playwright_runner import PlaywrightRunner, PlaywrightRunnerError
 from backend.models.batch_context import BatchContext, QueueItem
 from backend.services.batch_queue_manager import BatchQueueManager
@@ -260,14 +260,12 @@ class ExecutionAgent(BaseAgent):
         result_ids = {item.task_id: uuid4() for item in queue}
         screenshots: dict[str, list[str]] = {}
 
-        def keep_screenshots(item: QueueItem, artifacts: dict) -> None:
-            final = artifacts["screenshots"][0]["path"] if artifacts.get("screenshots") else None
-            screenshots[item.task_id] = RunFileService().capture_screenshots(
-                context.project_id, result_ids[item.task_id],
-                run_screenshot_sources(artifacts.get("step_screenshots"), final),
+        def keep_files(item: QueueItem, artifacts: dict) -> None:
+            screenshots[item.task_id] = RunFileService().capture(
+                context.project_id, result_ids[item.task_id], backend_run_sources(artifacts),
             )
 
-        qm.on_item_done = keep_screenshots
+        qm.on_item_done = keep_files
         result_context = qm.run_batch(context)
 
         # Adapt result_context back to workflow state

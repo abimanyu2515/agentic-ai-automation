@@ -3,8 +3,8 @@ Run files from capture to removal (spec 0026).
 
 Capture copies a file to `data/run_files/` and adds a `run_files` row, so the
 next run of the same test case can't change it (AC-9). `run_file_worker.py`
-uploads it later and runs `expire_due`. Every reader of a run's screenshots
-goes through this service, never through a saved path.
+uploads it later and runs `expire_due`. Every reader of a run's screenshots,
+video, trace, and reports goes through this service, never through a saved path.
 """
 
 from __future__ import annotations
@@ -21,7 +21,10 @@ from pathlib import Path
 from typing import Callable, Iterable
 from uuid import UUID, uuid4
 
-from backend.models.run_file import KIND_SCREENSHOT, OWNER_EXECUTION, RunFile, RunFileState, RunFileStatus
+from backend.models.run_file import (
+    KIND_SCREENSHOT, KIND_TRACE, KIND_VIDEO, OWNER_EXECUTION, REPORT_KINDS, TRACE_FILE, VIDEO_FILE,
+    RunFile, RunFileSource, RunFileState, RunFileStatus,
+)
 from backend.repository.run_file_repository import RunFileRepository
 from backend.services import workspace_paths
 from backend.services.file_storage import FileStorage, StorageObjectMissing, StorageUnavailable, get_file_storage
@@ -50,11 +53,19 @@ def _lock(file_id: UUID) -> threading.Lock:
         return lock
 
 
-def run_screenshot_sources(step_screenshots: list[str] | None, screenshot_path: str | None) -> list[tuple[Path, str]]:
-    """What a backend run leaves behind: its steps, then the failure screenshot."""
-    sources = [(Path(path), Path(path).name) for path in step_screenshots or []]
-    if screenshot_path:
-        sources.append((Path(screenshot_path), FAILURE_SCREENSHOT))
+def backend_run_sources(artifacts: dict) -> list[RunFileSource]:
+    """What a backend run leaves behind, from `ArtifactManager.package()`: its
+    steps, then the failure screenshot, the video, and the trace."""
+    steps = [Path(path) for path in artifacts.get("step_screenshots") or []]
+    final = artifacts.get("screenshots") or []
+    sources = [RunFileSource(KIND_SCREENSHOT, path, path.name) for path in steps]
+    for kind, path, name in (
+        (KIND_SCREENSHOT, final[0]["path"] if final else None, FAILURE_SCREENSHOT),
+        (KIND_VIDEO, artifacts.get("video"), VIDEO_FILE),
+        (KIND_TRACE, artifacts.get("trace"), TRACE_FILE),
+    ):
+        if path:
+            sources.append(RunFileSource(kind, Path(path), name))
     return sources
 
 
@@ -91,25 +102,24 @@ class RunFileService:
 
     # ------------------------------------------------------------ capture
 
-    def capture_screenshots(
-        self, project_id: UUID, execution_id: UUID, sources: Iterable[tuple[Path, str]],
-    ) -> list[str]:
-        """Copy a run's screenshots and return the names that were kept. Never
-        raises: a copy problem must not change the run's result (AC-8). Nothing
-        is uploaded until `queue_uploads`, which callers use after the run is saved."""
-        names: list[str] = []
-        for source, name in sources:
+    def capture(self, project_id: UUID, execution_id: UUID, sources: Iterable[RunFileSource]) -> list[str]:
+        """Copy a run's files and return the names of the screenshots that were
+        kept, for `ExecutionResult.screenshots`. Never raises: a copy problem must
+        not change the run's result (AC-8). Nothing is uploaded until
+        `queue_uploads`, which callers use after the run is saved."""
+        kept: list[tuple[str, str]] = []
+        for kind, source, name in sources:
             try:
-                if name not in names and source.is_file() and self._capture(
-                    project_id, OWNER_EXECUTION, execution_id, KIND_SCREENSHOT, name, source,
+                if (kind, name) not in kept and source.is_file() and self._capture(
+                    project_id, OWNER_EXECUTION, execution_id, kind, name, source,
                 ):
-                    names.append(name)
+                    kept.append((kind, name))
             except Exception as exc:
                 logger.warning(
-                    "Could not keep a screenshot: execution_id=%s file=%s error=%s",
-                    execution_id, name, type(exc).__name__,
+                    "Could not keep a run file: execution_id=%s kind=%s file=%s error=%s",
+                    execution_id, kind, name, type(exc).__name__,
                 )
-        return names
+        return [name for kind, name in kept if kind == KIND_SCREENSHOT]
 
     def _capture(
         self, project_id: UUID, owner_type: str, owner_id: UUID, kind: str, name: str, source: Path,
@@ -219,6 +229,15 @@ class RunFileService:
     def list_for_run(self, execution_id: UUID) -> list[RunFile]:
         return self.repo.list_for_owner(OWNER_EXECUTION, execution_id)
 
+    def predates_run_files(self, execution_id: UUID) -> bool:
+        """True for a run from before spec 0026, whose evidence is only in its old
+        folder. Reports don't count: an old run may get a new one."""
+        return all(file.kind in REPORT_KINDS for file in self.list_for_run(execution_id))
+
+    def find_file(self, execution_id: UUID, kind: str) -> RunFile | None:
+        """The run's video, trace, or one of its reports. A run has one of each."""
+        return next((file for file in self.list_for_run(execution_id) if file.kind == kind), None)
+
     def find_screenshot(self, execution_id: UUID, name: str) -> RunFile | None:
         return self.repo.find(OWNER_EXECUTION, execution_id, KIND_SCREENSHOT, name)
 
@@ -237,18 +256,46 @@ class RunFileService:
         path = self.root / file.object_path
         return path if path.is_file() else None
 
+    def read(self, file: RunFile) -> bytes:
+        """The whole content of a small file. Raises StorageUnavailable or StorageObjectMissing."""
+        local = self.local_copy(file)
+        return local.read_bytes() if local else b"".join(self.storage.open(file.object_path).chunks)
+
+    def removed_screenshots(self, execution_id: UUID) -> set[str]:
+        """The names of the run's screenshots that were deleted. Never raises."""
+        return {file.file_name for file in self._removed(execution_id, KIND_SCREENSHOT)}
+
+    def removed_note(self, execution_id: UUID, kind: str) -> str | None:
+        """Why files of this kind are gone, to follow "was" or "were" in a report
+        (AC-16, AC-17). None when none was removed. Never raises."""
+        removed = self._removed(execution_id, kind)
+        if not removed:
+            return None
+        if all(self.state(file) == RunFileState.REMOVED_SPACE for file in removed):
+            return "removed early to free space"
+        return f"removed after {self.retention_days} {'day' if self.retention_days == 1 else 'days'}"
+
+    def _removed(self, execution_id: UUID, kind: str) -> list[RunFile]:
+        try:
+            return [
+                file for file in self.list_for_run(execution_id)
+                if file.kind == kind and self.state(file) != RunFileState.AVAILABLE
+            ]
+        except Exception as exc:
+            logger.warning("Could not read run files: execution_id=%s error=%s", execution_id, type(exc).__name__)
+            return []
+
     def screenshot_paths(self, execution_id: UUID) -> dict[str, Path]:
         """The run's screenshots as files on disk, by name, for the reports. A
         screenshot that is only in storage is fetched first. Never raises."""
         paths: dict[str, Path] = {}
         try:
-            files = [file for file in self.list_for_run(execution_id) if file.kind == KIND_SCREENSHOT]
-            if not files:
+            if self.predates_run_files(execution_id):
                 from backend.services.artifact_manager import list_untracked_screenshots
 
                 return list_untracked_screenshots(execution_id)
-            for file in files:
-                if self.state(file) == RunFileState.AVAILABLE:
+            for file in self.list_for_run(execution_id):
+                if file.kind == KIND_SCREENSHOT and self.state(file) == RunFileState.AVAILABLE:
                     path = self.local_copy(file) or self._fetch(file)
                     if path:
                         paths[file.file_name] = path

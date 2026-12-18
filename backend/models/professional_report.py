@@ -106,6 +106,8 @@ class ProfessionalReportContext(BaseModel):
     # Spec 0024, AC-5: the run's failure analysis section
     # (failure_analysis_report_section.failure_analysis_template_context); None hides it.
     failure_analysis: Optional[dict] = None
+    # Spec 0026, AC-17: why the screenshots are gone; None when none was removed.
+    screenshots_note: Optional[str] = None
 
     # Metadata
     generated_at: datetime = Field(default_factory=datetime.utcnow)
