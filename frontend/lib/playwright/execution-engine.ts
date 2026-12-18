@@ -298,6 +298,7 @@ async function sendWebhook(projectId: string | undefined, payload: any) {
     if (!response.ok) {
       console.error(`[Webhook ERROR] Failed to send webhook event ${payload.event}: ${response.statusText} (status: ${response.status})`);
     } else {
+      if (payload.event === 'completed') executionQueue.markReported(payload.execution_id);
       console.log(`[Webhook SUCCESS] Sent event ${payload.event} to FastAPI for project ${projectId}`);
     }
   } catch (err) {

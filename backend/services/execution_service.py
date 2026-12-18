@@ -13,6 +13,8 @@ from backend.models.execution_result import (
 from backend.models.test_case import TestCase, TestCaseStatus
 from backend.repository.project_repository import get_project_repository
 from backend.services.approval_service import has_script, is_approved, require_approved, require_script
+from backend.services.artifact_manager import workspace_screenshot_sources
+from backend.services.run_file_service import RunFileService, run_screenshot_sources
 
 logger = logging.getLogger(__name__)
 
@@ -477,12 +479,24 @@ class ExecutionService:
                 runner.visual_settings = self.visual_service.runner_settings(project_config)
                 manager = BatchQueueManager(repo=self.repo, runner=runner, on_log=on_runner_log)
                 manager.refuse_item = refuse_item
+                # Spec 0026, AC-9: kept as each test case ends, before it can run again.
+                run_files = RunFileService()
+                result_ids = {item.task_id: uuid4() for item in context.queue}
+                screenshots: dict[str, list[str]] = {}
+
+                def keep_screenshots(item, artifacts: dict) -> None:
+                    final = artifacts["screenshots"][0]["path"] if artifacts.get("screenshots") else None
+                    screenshots[item.task_id] = run_files.capture_screenshots(
+                        project_id, result_ids[item.task_id],
+                        run_screenshot_sources(artifacts.get("step_screenshots"), final),
+                    )
+
+                manager.on_item_done = keep_screenshots
                 manager.run_batch(context)
 
                 from backend.agents.execution_agent import _STATUS_MAP
                 from backend.models.test_case import TestCaseStatus
                 from backend.services.accessibility_service import read_a11y_file
-                from backend.services.artifact_manager import publish_screenshots
                 from backend.services.object_repository_harvest import read_harvest_file
                 from backend.services.playwright_runner import ARTIFACTS_ROOT
                 from backend.services.report_service import ReportService
@@ -497,6 +511,7 @@ class ExecutionService:
                     artifacts = context.artifacts.get(item.task_id, {})
                     screenshot = artifacts.get("screenshots") or []
                     result = ExecutionResult(
+                        id=result_ids[item.task_id],
                         test_case_id=case.id,
                         test_cycle_id=test_cycle_id,
                         batch_id=batch_id,
@@ -514,7 +529,7 @@ class ExecutionService:
                         project_config_snapshot=project_config,
                         timeline=artifacts.get("timeline", []),
                     )
-                    publish_screenshots(result, artifacts.get("step_screenshots"))
+                    result.screenshots = screenshots.get(item.task_id) or result.screenshots
                     result._raw_payload = {
                         "timeline": artifacts.get("timeline", []),
                         "logs": artifacts.get("logs", []),
@@ -524,6 +539,7 @@ class ExecutionService:
                     # blocked); the analysis runs in the background queue.
                     needs_analysis = self._prepare_analysis(project_id, result, case)
                     self.repo.save_execution_result(project_id, result)
+                    run_files.queue_uploads(result.id)
                     self._queue_failure_knowledge(project_id, result)
                     self.apply_object_repository_markers(
                         project_id, result.id, marker_lines.get(item.task_id, [])
@@ -821,6 +837,12 @@ class ExecutionService:
 
         # 1. Persist result
         self.repo.save_execution_result(project_id, result)
+        # Spec 0026: keep the run's screenshots, then upload them in the background.
+        run_files = RunFileService()
+        run_files.capture_screenshots(
+            project_id, exec_id, workspace_screenshot_sources(exec_id, payload.get("screenshots")),
+        )
+        run_files.queue_uploads(exec_id)
         self._queue_failure_knowledge(project_id, result)
 
         # 1b. Element and locator health from the run's [OBJREPO] markers.

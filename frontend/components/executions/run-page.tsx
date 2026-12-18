@@ -15,13 +15,14 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Spinner } from '@/components/ui/spinner';
 import { ApiError } from '@/lib/api/client';
-import { type HealingRun, type RunDetail, type SavedRun, files, getHealingRun, getRunDetail } from '@/lib/api/executions';
+import { type HealingRun, type RunDetail, type SavedRun, files, getHealingRun, getRunDetail, listRunFiles } from '@/lib/api/executions';
 import { getProject } from '@/lib/api/projects';
 import { analysisInterval, isAnalysisPending, useAnalysisTimeout } from '@/lib/analysis';
 import { runWithHealing } from '@/lib/api/test-cases';
 import { type HealCard, type LiveEvent, HEAL_STAGES, applyHealEvent, liveHealCard, runStages } from '@/lib/executions';
 import { useChatItem } from '@/lib/chat-context';
 import { keys } from '@/lib/query';
+import { removedNote, savedScreenshot } from '@/lib/run-files';
 import { routes } from '@/lib/routes';
 import { formatDuration, formatStarted, runStatusLook } from '@/lib/run-status';
 import { cn } from '@/lib/utils';
@@ -189,20 +190,21 @@ function Stages({ run, hasReport }: { run: SavedRun; hasReport: boolean }) {
   );
 }
 
-/** A file of the run, or a note when it is gone (AC-3). */
-function EvidenceItem({ title, href, kind }: { title: string; href: string | null; kind: 'image' | 'video' }) {
+/** A file of the run, or a note when it is gone (AC-3). `removed` says why it was deleted (spec 0026, AC-16). */
+function EvidenceItem({ title, href, kind, removed }: { title: string; href: string | null; kind: 'image' | 'video'; removed?: string | null }) {
   const [isMissing, setIsMissing] = useState(false);
   return (
     <div className="flex flex-col gap-2">
       <h3 className="font-medium">{title}</h3>
       {!href && <p className="text-sm text-muted-foreground">Nothing was recorded.</p>}
-      {href && isMissing && <p className="text-sm text-muted-foreground">Evidence is not available for this run.</p>}
-      {href && !isMissing && kind === 'image' && (
+      {href && removed && <p className="text-sm text-muted-foreground">{removed}</p>}
+      {href && isMissing && !removed && <p className="text-sm text-muted-foreground">Evidence is not available for this run.</p>}
+      {href && !isMissing && !removed && kind === 'image' && (
         <a href={href} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-lg border">
           <img src={href} alt="The last screenshot of the run" className="max-h-80 w-full object-contain" onError={() => setIsMissing(true)} />
         </a>
       )}
-      {href && !isMissing && kind === 'video' && (
+      {href && !isMissing && !removed && kind === 'video' && (
         <video src={href} controls preload="metadata" className="max-h-80 w-full rounded-lg border" onError={() => setIsMissing(true)}>
           <track kind="captions" />
         </video>
@@ -218,6 +220,12 @@ function FinishedRun({ projectId, executionId, detail, healing, isAnalysisTimedO
   const look = runStatusLook(run?.status ?? healing?.test_status ?? undefined);
   const testCaseId = run?.test_case_id ?? healing?.test_case_id;
   const saved = healing && savedHealCard(healing);
+  const runFiles = useQuery({
+    queryKey: keys.runFiles(projectId, executionId),
+    queryFn: () => listRunFiles(projectId, executionId),
+    enabled: Boolean(run),
+  });
+  const lastScreenshot = savedScreenshot(runFiles.data, run?.screenshot_path ?? null);
 
   return (
     <div className="flex flex-col gap-6">
@@ -271,7 +279,12 @@ function FinishedRun({ projectId, executionId, detail, healing, isAnalysisTimedO
           <Card>
             <CardHeader><CardTitle><h2>Evidence</h2></CardTitle></CardHeader>
             <CardContent className="grid gap-6 md:grid-cols-2">
-              <EvidenceItem title="Last screenshot" kind="image" href={run.screenshot_path ? files.runScreenshot(projectId, executionId) : null} />
+              <EvidenceItem
+                title="Last screenshot"
+                kind="image"
+                href={run.screenshot_path ? files.runScreenshot(projectId, executionId) : null}
+                removed={removedNote(runFiles.data, lastScreenshot)}
+              />
               <EvidenceItem title="Video" kind="video" href={run.video_path ? files.runVideo(projectId, executionId) : null} />
             </CardContent>
           </Card>

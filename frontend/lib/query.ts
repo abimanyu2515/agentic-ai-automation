@@ -25,6 +25,7 @@ export const keys = {
   batchRuns: (projectId: string, batchId: string) => ['saved-runs', projectId, 'batch', batchId],
   liveRuns: (projectId: string) => ['live-runs', projectId],
   runDetail: (projectId: string, executionId: string) => ['run-detail', projectId, executionId],
+  runFiles: (projectId: string, executionId: string) => ['run-files', projectId, executionId],
   healingRuns: (projectId: string) => ['healing-runs', projectId],
   healingRun: (projectId: string, executionId: string) => ['healing-run', projectId, executionId],
   bugReports: (projectId: string, status: string) => ['bug-reports', projectId, status],

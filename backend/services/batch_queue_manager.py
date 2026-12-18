@@ -26,6 +26,8 @@ class BatchQueueManager:
         self.retries = retries
         # Set by the caller: returns why a queued test case must not run, or None (spec 0015, AC-3).
         self.refuse_item = None
+        # Set by the caller: gets each finished item and its artifacts, before the next one starts.
+        self.on_item_done: Optional[Callable[[QueueItem, dict], None]] = None
         self.recovery_manager = RecoveryManager()
         self.state_resolver = ApplicationStateResolver()
         self.navigation_planner = NavigationPlanner()
@@ -257,6 +259,8 @@ class BatchQueueManager:
 
             # Package and persist artifacts in context
             context.artifacts[item.task_id] = am.package()
+            if self.on_item_done:
+                self.on_item_done(item, context.artifacts[item.task_id])
 
         if self.on_log:
             self.on_log(f"[QueueManager] Batch execution complete. Passed: {context.passed}, Failed: {context.failed}")
