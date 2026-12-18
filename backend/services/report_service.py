@@ -3,6 +3,7 @@ from uuid import UUID, uuid4
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 import os
+import re
 import logging
 import html
 import urllib.parse
@@ -29,7 +30,8 @@ from backend.services.accessibility_report_section import (
     draw_accessibility_pdf,
     get_accessibility_report_by_execution,
 )
-from backend.services.workspace_paths import ARTIFACTS_ROOT, PUBLIC_ARTIFACTS_ROOT
+from backend.services.run_file_service import FAILURE_SCREENSHOT, RunFileService
+from backend.services.workspace_paths import PUBLIC_ARTIFACTS_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +53,10 @@ def run_page_url(execution_id) -> str:
     from backend.config.settings import get_settings
     return f"{get_settings().playwright.workspace_url.rstrip('/')}/execution/{execution_id}"
 
-def map_timeline_event_to_step(event_data: dict, index: int, project_id: UUID, execution_id: UUID, test_case=None) -> dict:
+def map_timeline_event_to_step(
+    event_data: dict, index: int, project_id: UUID, execution_id: UUID, test_case=None,
+    screenshots: dict[str, Path] | None = None,
+) -> dict:
     """
     Parses a single raw timeline event from the Playwright runner and wraps it
     in a structured step dictionary containing Action, Expected, Actual, and Status fields.
@@ -68,25 +73,16 @@ def map_timeline_event_to_step(event_data: dict, index: int, project_id: UUID, e
     if not screenshot_filename and "screenshot" in event_name.lower():
         screenshot_filename = f"screenshot-{index}.png"
 
-    # Dynamic fallback for error events: scan screenshots folder
-    if not screenshot_filename and (evt_type == "error" or "error" in event_name.lower()):
-        screenshots_dir = PUBLIC_ARTIFACTS_ROOT / str(execution_id) / "screenshots"
-        if screenshots_dir.exists():
-            screenshot_files = list(screenshots_dir.glob("*.png"))
-            if screenshot_files:
-                error_files = [f for f in screenshot_files if "error" in f.name.lower() or "failed" in f.name.lower()]
-                if error_files:
-                    screenshot_filename = error_files[0].name
-                else:
-                    # Fallback to last screenshot chronologically
-                    screenshot_files.sort(key=lambda x: x.stat().st_mtime if x.exists() else 0)
-                    screenshot_filename = screenshot_files[-1].name
+    # An error event without its own screenshot shows the run's error screenshot, or its last one
+    screenshots = screenshots or {}
+    if not screenshot_filename and screenshots and (evt_type == "error" or "error" in event_name.lower()):
+        names = list(screenshots)
+        screenshot_filename = next(
+            (name for name in names if "error" in name.lower() or "failed" in name.lower()), names[-1]
+        )
 
-    screenshot_url = None
-    if screenshot_filename:
-        workspace_dir = PUBLIC_ARTIFACTS_ROOT / str(execution_id) / "screenshots" / screenshot_filename
-        if workspace_dir.exists():
-            screenshot_url = str(workspace_dir.absolute())
+    screenshot_path = screenshots.get(screenshot_filename)
+    screenshot_url = str(screenshot_path.absolute()) if screenshot_path else None
 
     # Determine step status from event type and overall execution status
     # Only mark as failed if this specific event was an error
@@ -183,7 +179,6 @@ def map_timeline_event_to_step(event_data: dict, index: int, project_id: UUID, e
 
     # If this event has a screenshot, try to tie it to a test case step
     if screenshot_filename:
-        import re
         fn_lower = screenshot_filename.lower()
         step_num = None
         
@@ -395,7 +390,6 @@ Example transformations:
             next_report_path = PUBLIC_ARTIFACTS_ROOT / execution_id_str / "report.html"
             if next_report_path.exists():
                 try:
-                    import re
                     content = next_report_path.read_text(encoding="utf-8")
                     matches = re.findall(r'<li class="([^"]+)">\s*<span[^>]*>([^<]+)</span>\s*<strong>([^<]+)</strong>', content)
                     for m in matches:
@@ -422,36 +416,17 @@ Example transformations:
         except Exception as tc_err:
             print(f"[ReportService] Failed to load test case {execution_result.test_case_id} for mapping: {tc_err}")
 
-        # Next.js artifacts screenshot directory
-        next_screenshots_dir = PUBLIC_ARTIFACTS_ROOT / execution_id_str / "screenshots"
-        next_screenshots_dir.mkdir(parents=True, exist_ok=True)
-
+        screenshots = RunFileService().screenshot_paths(execution_result.id)
         failure_screenshot_name = None
         if execution_result.screenshot_path:
-            src_screenshot = Path(execution_result.screenshot_path)
-            if src_screenshot.exists():
-                failure_screenshot_name = "failure-screenshot.png"
-                dst_screenshot = next_screenshots_dir / failure_screenshot_name
-                try:
-                    import shutil
-                    shutil.copy2(src_screenshot, dst_screenshot)
-                except Exception as copy_err:
-                    print(f"[ReportService] Failed to copy failure screenshot: {copy_err}")
-
-        # Copy all step screenshots from the testcase execution run directory
-        import shutil
-        run_dir = ARTIFACTS_ROOT / str(execution_result.test_case_id)
-        src_screenshots_dir = run_dir / "screenshots"
-        if src_screenshots_dir.exists():
-            for png in src_screenshots_dir.glob("*.png"):
-                try:
-                    shutil.copy2(png, next_screenshots_dir / png.name)
-                except Exception as copy_err:
-                    print(f"[ReportService] Failed to copy step screenshot {png.name}: {copy_err}")
+            saved_name = re.split(r"[\\/]", execution_result.screenshot_path)[-1]
+            failure_screenshot_name = next((name for name in (saved_name, FAILURE_SCREENSHOT) if name in screenshots), None)
 
         mapped_steps = []
         for idx, evt in enumerate(raw_timeline):
-            step_mapped = map_timeline_event_to_step(evt, idx, project_id, execution_result.id, test_case=test_case)
+            step_mapped = map_timeline_event_to_step(
+                evt, idx, project_id, execution_result.id, test_case=test_case, screenshots=screenshots,
+            )
             mapped_steps.append(step_mapped)
 
         # Merge separate screenshot / Visual State Capture events into preceding action steps
@@ -472,7 +447,7 @@ Example transformations:
         if execution_result.status.value in ("failed", "error") and failure_screenshot_name and mapped_steps:
             if not mapped_steps[-1]["screenshot_name"]:
                 mapped_steps[-1]["screenshot_name"] = failure_screenshot_name
-                mapped_steps[-1]["screenshot_url"] = str((next_screenshots_dir / failure_screenshot_name).absolute())
+                mapped_steps[-1]["screenshot_url"] = str(screenshots[failure_screenshot_name].absolute())
 
         # Apply AI-driven enhancement to make descriptions clear and business-focused
         # KEEPS ALL STEPS - only improves descriptions
@@ -1642,7 +1617,6 @@ Example transformations:
                 next_report_path = PUBLIC_ARTIFACTS_ROOT / str(ex.id) / "report.html"
                 if next_report_path.exists():
                     try:
-                        import re
                         content = next_report_path.read_text(encoding="utf-8")
                         matches = re.findall(r'<li class="([^"]+)">\s*<span[^>]*>([^<]+)</span>\s*<strong>([^<]+)</strong>', content)
                         for m in matches:
@@ -1663,9 +1637,12 @@ Example transformations:
                         pass
             
             # Map timeline to steps
+            screenshots = RunFileService().screenshot_paths(ex.id)
             mapped_steps = []
             for step_idx, evt in enumerate(raw_timeline):
-                step_mapped = map_timeline_event_to_step(evt, step_idx, project_id, ex.id, test_case=tc)
+                step_mapped = map_timeline_event_to_step(
+                    evt, step_idx, project_id, ex.id, test_case=tc, screenshots=screenshots,
+                )
                 mapped_steps.append(step_mapped)
                 
             # mapped_steps = self.enrich_steps_with_llm(mapped_steps, tc)

@@ -25,6 +25,7 @@ flowchart LR
         jira_out["Jira"]
         smtp["SMTP email"]
         supabase[("Supabase database<br>(when configured)")]
+        supabase_files[("Supabase Storage<br>(when configured)")]
         target["Project target applications"]
     end
 
@@ -33,6 +34,7 @@ flowchart LR
     uploads --> api
     api <--> store
     api <-- "all database records, encrypted connection" --> supabase
+    api <-- "run screenshots, encrypted connection" --> supabase_files
     api -- "every prompt" --> guard
     guard -- "masked prompts, screenshots" --> llm
     guard -- "masked prompts, screenshots" --> ollama
@@ -53,7 +55,8 @@ flowchart LR
 | Users → backend | Account details (name, email, role), requirements, chat messages, edits, approvals | Yes: user accounts; any personal data users type into requirements or chat | Not applicable (stays on the server) |
 | Jira → backend | Stories, issues, comments, reporter and assignee names; the summary and description of test issues a JQL query finds, for a golden case import (spec 0023) | Yes | Not applicable |
 | Backend → store | Everything above, plus generated scenarios, test cases, golden test cases and their scores, scripts, results, screenshots, token usage, audit log, AI provenance | Yes | No; credentials are encrypted in the vault |
-| Backend ↔ Supabase database (only when `DATABASE_URL` points at it) | Every database record of the row above, plus account names, emails, and password hashes. Not the vault, screenshots, or other run files | Yes | No; the connection is encrypted |
+| Backend ↔ Supabase database (only when `DATABASE_URL` points at it) | Every database record of the row above, plus account names, emails, and password hashes. Not the vault or the content of run files | Yes | No; the connection is encrypted |
+| Backend ↔ Supabase Storage (only when `STORAGE_PROVIDER` is `supabase`) | Screenshots of test runs, for 7 days, in a private bucket. Browsers never get its address or key: the backend reads the file and passes it on | Yes, whatever the tested pages show | No; the connection is encrypted |
 | Backend → LLM providers (OpenAI, Anthropic, Groq, Google Gemini, NVIDIA NIM) | Prompts from requirements, stories, scenarios, test cases, golden test cases (judged against test cases, spec 0023), the text of uploaded PDF and DOCX golden case files and of Jira test issues (golden case extraction, spec 0023), page text, test data, error logs of failed runs (graph, UI, and batch runs, the last two through the background failure analysis queue of spec 0024), chat; screenshots for visual triage | Yes, in free text and screenshots | Yes for text while masking is on (with the exceptions above); screenshots are not masked |
 | Backend → Ollama | Same as the other LLM providers | Yes | Yes for text |
 | Backend → LangSmith | Masked prompts and answers, agent span inputs and outputs, model names, token counts | Names and free text only | Yes |

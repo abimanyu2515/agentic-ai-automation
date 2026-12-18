@@ -54,6 +54,22 @@ export interface RunDetail {
   report: Record<string, unknown>;
 }
 
+/** A file the run captured (spec 0026). A file that is not listed was never captured. */
+export interface RunFile {
+  kind: string;
+  file_name: string;
+  state: 'available' | 'removed_age' | 'removed_space';
+  /** Null for a removed file. */
+  url: string | null;
+  size_bytes: number;
+  expires_at: string | null;
+}
+
+export interface RunFiles {
+  items: RunFile[];
+  retention_days: number;
+}
+
 export interface LocatorHeal {
   key?: string;
   new_main_locator?: string | null;
@@ -122,6 +138,7 @@ export const listSavedRuns = (projectId: string) => api<SavedRun[]>(`${inProject
 export const listBatchRuns = (projectId: string, batchId: string) =>
   api<SavedRun[]>(`${inProject(projectId)}/executions?batch_id=${encodeURIComponent(batchId)}`);
 export const getRunDetail = (projectId: string, executionId: string) => api<RunDetail>(runAt(projectId, executionId));
+export const listRunFiles = (projectId: string, executionId: string) => api<RunFiles>(`${runAt(projectId, executionId)}/files`);
 export const deleteRun = (projectId: string, executionId: string) => api<{ detail: string }>(runAt(projectId, executionId), { method: 'DELETE' });
 export const deleteFailedRuns = (projectId: string) =>
   api<{ detail: string }>(`${inProject(projectId)}/executions/failed`, { method: 'DELETE' });

@@ -1,0 +1,272 @@
+"""
+Run files from capture to removal (spec 0026).
+
+Capture copies a file to `data/run_files/` and adds a `run_files` row, so the
+next run of the same test case can't change it (AC-9). `run_file_worker.py`
+uploads it later and runs `expire_due`. Every reader of a run's screenshots
+goes through this service, never through a saved path.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import shutil
+import threading
+import weakref
+from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Callable, Iterable
+from uuid import UUID, uuid4
+
+from backend.models.run_file import KIND_SCREENSHOT, OWNER_EXECUTION, RunFile, RunFileState, RunFileStatus
+from backend.repository.run_file_repository import RunFileRepository
+from backend.services import workspace_paths
+from backend.services.file_storage import FileStorage, StorageObjectMissing, StorageUnavailable, get_file_storage
+
+logger = logging.getLogger(__name__)
+
+FAILURE_SCREENSHOT = "failure-screenshot.png"
+_CONTENT_TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".webm": "video/webm", ".zip": "application/zip",
+    ".html": "text/html", ".pdf": "application/pdf", ".xml": "application/xml",
+}
+_EXPIRE_GROUP = 100
+
+# One lock per file covers capture, upload, and removal, so content captured
+# during an upload is never marked stored. An unused lock disappears.
+_locks: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+_locks_guard = threading.Lock()
+
+
+def _lock(file_id: UUID) -> threading.Lock:
+    with _locks_guard:
+        lock = _locks.get(file_id)
+        if lock is None:
+            lock = threading.Lock()
+            _locks[file_id] = lock
+        return lock
+
+
+def run_screenshot_sources(step_screenshots: list[str] | None, screenshot_path: str | None) -> list[tuple[Path, str]]:
+    """What a backend run leaves behind: its steps, then the failure screenshot."""
+    sources = [(Path(path), Path(path).name) for path in step_screenshots or []]
+    if screenshot_path:
+        sources.append((Path(screenshot_path), FAILURE_SCREENSHOT))
+    return sources
+
+
+class RunFileService:
+    def __init__(
+        self,
+        repo: RunFileRepository | None = None,
+        storage: FileStorage | None = None,
+        root: Path | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ):
+        self.repo = repo or RunFileRepository()
+        self._storage = storage
+        self._root = root
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+
+    @property
+    def storage(self) -> FileStorage:
+        return self._storage or get_file_storage()
+
+    @property
+    def root(self) -> Path:
+        return self._root or workspace_paths.RUN_FILES_ROOT
+
+    @property
+    def _config(self):
+        from backend.config.settings import get_settings
+
+        return get_settings().storage
+
+    @property
+    def retention_days(self) -> int:
+        return self._config.retention_days
+
+    # ------------------------------------------------------------ capture
+
+    def capture_screenshots(
+        self, project_id: UUID, execution_id: UUID, sources: Iterable[tuple[Path, str]],
+    ) -> list[str]:
+        """Copy a run's screenshots and return the names that were kept. Never
+        raises: a copy problem must not change the run's result (AC-8). Nothing
+        is uploaded until `queue_uploads`, which callers use after the run is saved."""
+        names: list[str] = []
+        for source, name in sources:
+            try:
+                if name not in names and source.is_file() and self._capture(
+                    project_id, OWNER_EXECUTION, execution_id, KIND_SCREENSHOT, name, source,
+                ):
+                    names.append(name)
+            except Exception as exc:
+                logger.warning(
+                    "Could not keep a screenshot: execution_id=%s file=%s error=%s",
+                    execution_id, name, type(exc).__name__,
+                )
+        return names
+
+    def _capture(
+        self, project_id: UUID, owner_type: str, owner_id: UUID, kind: str, name: str, source: Path,
+    ) -> bool:
+        size = source.stat().st_size
+        # Too large for storage: served from this machine until it expires.
+        status = RunFileStatus.SKIPPED if size > self._config.max_file_mb * 1024 * 1024 else RunFileStatus.PENDING
+        known = self.repo.find(owner_type, owner_id, kind, name)
+        if known is None:
+            now = self._clock()
+            file_id = uuid4()
+            extension = Path(name).suffix.lower()
+            file = RunFile(
+                id=file_id, project_id=project_id, owner_type=owner_type, owner_id=owner_id, kind=kind,
+                file_name=name, object_path=f"{project_id}/{file_id}{extension}",
+                content_type=_CONTENT_TYPES[extension], size_bytes=size, status=status,
+                created_at=now, expires_at=now + timedelta(days=self.retention_days),
+            )
+            local = self.root / file.object_path
+            self._copy(source, local)
+            try:
+                added = self.repo.add(file)
+            except Exception:
+                local.unlink(missing_ok=True)
+                raise
+            if added:
+                return True
+            # The same webhook arrived twice at once, and the other one was first.
+            local.unlink(missing_ok=True)
+            known = self.repo.find(owner_type, owner_id, kind, name)
+            if known is None:
+                return False
+        with _lock(known.id):
+            known = self.repo.get(known.id)
+            if known is None or self.state(known) != RunFileState.AVAILABLE:
+                return False
+            self._copy(source, self.root / known.object_path)
+            self.repo.replace_content(known.id, size, status)
+        return True
+
+    @staticmethod
+    def _copy(source: Path, target: Path) -> None:
+        """Through a temporary name, so a reader never sees half a file."""
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(f"{target.name}.{uuid4().hex}.part")
+        try:
+            shutil.copyfile(source, partial)
+            os.replace(partial, target)
+        finally:
+            partial.unlink(missing_ok=True)
+
+    def relink(self, old_id: UUID, new_id: UUID) -> None:
+        """The result took the caller's execution id, so its files do too. Never raises."""
+        if old_id == new_id:
+            return
+        try:
+            self.repo.change_owner(OWNER_EXECUTION, old_id, new_id)
+        except Exception as exc:
+            logger.warning("Could not move run files: from=%s to=%s error=%s", old_id, new_id, type(exc).__name__)
+
+    def queue_uploads(self, execution_id: UUID) -> None:
+        """Upload the run's new files in the background. Call it after the run
+        is saved. Never raises."""
+        try:
+            from backend.services.run_file_worker import get_run_file_worker
+
+            for file in self.list_for_run(execution_id):
+                if file.status == RunFileStatus.PENDING:
+                    get_run_file_worker().enqueue(file.id)
+        except Exception as exc:
+            logger.warning("Could not queue run files: execution_id=%s error=%s", execution_id, type(exc).__name__)
+
+    # ------------------------------------------------------------ upload and removal
+
+    def upload(self, file_id: UUID) -> None:
+        """One attempt. After a failure the file stays `pending` and is served locally."""
+        with _lock(file_id):
+            file = self.repo.get(file_id)
+            if file is None or file.status != RunFileStatus.PENDING or self.state(file) != RunFileState.AVAILABLE:
+                return
+            try:
+                self.storage.upload(file.object_path, self.root / file.object_path, file.content_type)
+            except (StorageUnavailable, OSError) as exc:
+                error = str(exc) if isinstance(exc, StorageUnavailable) else type(exc).__name__
+                self.repo.record_upload_error(file_id, error)
+                logger.warning("Run file upload failed: file_id=%s error=%s", file_id, error)
+                return
+            self.repo.mark_stored(file_id)
+
+    def expire_due(self) -> int:
+        """Delete every file whose time has passed (AC-13), in groups. When a
+        delete fails, that group stays as it is for the next check."""
+        removed = 0
+        while due := self.repo.list_due(self._clock(), _EXPIRE_GROUP):
+            with ExitStack() as locks:
+                for file in sorted(due, key=lambda item: item.id):
+                    locks.enter_context(_lock(file.id))
+                self.storage.delete([file.object_path for file in due])
+                for file in due:
+                    (self.root / file.object_path).unlink(missing_ok=True)
+                self.repo.mark_expired([file.id for file in due], self._clock())
+            removed += len(due)
+        return removed
+
+    # ------------------------------------------------------------ read
+
+    def list_for_run(self, execution_id: UUID) -> list[RunFile]:
+        return self.repo.list_for_owner(OWNER_EXECUTION, execution_id)
+
+    def find_screenshot(self, execution_id: UUID, name: str) -> RunFile | None:
+        return self.repo.find(OWNER_EXECUTION, execution_id, KIND_SCREENSHOT, name)
+
+    def find_saved_screenshot(self, execution_id: UUID, saved_path: str | None) -> RunFile | None:
+        """The file behind a saved `screenshot_path`. Backend runs keep theirs
+        under one fixed name."""
+        if not saved_path:
+            return None
+        name = re.split(r"[\\/]", saved_path)[-1]
+        return self.find_screenshot(execution_id, name) or self.find_screenshot(execution_id, FAILURE_SCREENSHOT)
+
+    def state(self, file: RunFile) -> RunFileState:
+        return file.state(self._clock())
+
+    def local_copy(self, file: RunFile) -> Path | None:
+        path = self.root / file.object_path
+        return path if path.is_file() else None
+
+    def screenshot_paths(self, execution_id: UUID) -> dict[str, Path]:
+        """The run's screenshots as files on disk, by name, for the reports. A
+        screenshot that is only in storage is fetched first. Never raises."""
+        paths: dict[str, Path] = {}
+        try:
+            files = [file for file in self.list_for_run(execution_id) if file.kind == KIND_SCREENSHOT]
+            if not files:
+                from backend.services.artifact_manager import list_untracked_screenshots
+
+                return list_untracked_screenshots(execution_id)
+            for file in files:
+                if self.state(file) == RunFileState.AVAILABLE:
+                    path = self.local_copy(file) or self._fetch(file)
+                    if path:
+                        paths[file.file_name] = path
+        except Exception as exc:
+            logger.warning("Could not read screenshots: execution_id=%s error=%s", execution_id, type(exc).__name__)
+        return paths
+
+    def _fetch(self, file: RunFile) -> Path | None:
+        target = self.root / file.object_path
+        partial = target.with_name(f"{target.name}.{uuid4().hex}.part")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(partial, "wb") as out:
+                for chunk in self.storage.open(file.object_path).chunks:
+                    out.write(chunk)
+            os.replace(partial, target)
+            return target
+        except (StorageUnavailable, StorageObjectMissing):
+            return None
+        finally:
+            partial.unlink(missing_ok=True)

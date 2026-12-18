@@ -29,6 +29,8 @@ export interface ExecutionMetadata {
   started: string;
   finished?: string;
   duration?: number;
+  /** FastAPI has the result and copied the files (spec 0026). Missing on runs from before that. */
+  reported?: boolean;
 }
 
 export interface ExecutionArtifacts {
@@ -161,6 +163,7 @@ class ExecutionQueueManager {
         browser: metadata?.browser || 'chromium',
         status: 'queued',
         started: now,
+        reported: false,
       },
       script,
       timeline: [
@@ -368,6 +371,13 @@ class ExecutionQueueManager {
       this.currentExecutionId = null;
     }
     this.setStatus(executionId, 'completed');
+  }
+
+  markReported(executionId: string): void {
+    const execution = this.executions.get(executionId);
+    if (!execution) return;
+    execution.metadata.reported = true;
+    this.saveToDisk(executionId);
   }
 
   getCurrentExecution(): string | null {

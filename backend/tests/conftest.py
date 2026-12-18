@@ -55,7 +55,7 @@ from backend.repository import (
     accessibility_repository, bug_report_repository, chat_repository, golden_repository,
     healing_digest_repository, healing_run_store, project_repository, script_heal_store, visual_repository,
 )
-from backend.services import vault_service
+from backend.services import vault_service, workspace_paths
 
 # The same for the JSON stores and the saved passwords: each store reads its path
 # constant when it is created, so this must run before any test imports the app.
@@ -70,6 +70,7 @@ for _module, _name in (
     (script_heal_store, "SCRIPT_HEAL_STORE_PATH"),
     (visual_repository, "VISUAL_STORE_PATH"),
     (vault_service, "VAULT_PATH"),
+    (workspace_paths, "RUN_FILES_ROOT"),
 ):
     setattr(_module, _name, Path(_store_folder.name, getattr(_module, _name).name))
 
@@ -143,6 +144,28 @@ class FakePlaywrightRunner:
     ) -> PlaywrightRunResult:
         self.calls.append({"run_id": run_id, "project_id": project_id, **kwargs})
         return self._result_map.get(run_id, self._default)
+
+
+class HeldRunFileWorker:
+    """Never uploads: a background thread would outlive its test."""
+
+    def start(self) -> None:
+        pass
+
+    def enqueue(self, file_id) -> None:
+        pass
+
+    def shutdown(self) -> None:
+        pass
+
+
+@pytest.fixture(autouse=True)
+def held_run_file_uploads():
+    from backend.services.run_file_worker import set_run_file_worker
+
+    set_run_file_worker(HeldRunFileWorker())
+    yield
+    set_run_file_worker(None)
 
 
 @pytest.fixture(scope="session", autouse=True)
