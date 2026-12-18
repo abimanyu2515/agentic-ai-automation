@@ -2,6 +2,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { GET as getListById } from '../app/api/artifacts/route';
+import { GET as getList } from '../app/api/artifacts/[executionId]/route';
 import { GET as getReport } from '../app/api/artifacts/[executionId]/report/route';
 import { GET as getScreenshot } from '../app/api/artifacts/[executionId]/screenshot/[filename]/route';
 import { GET as getScreenshots } from '../app/api/artifacts/[executionId]/screenshots/[filename]/route';
@@ -12,8 +14,8 @@ import { GET as getVideo } from '../app/api/artifacts/[executionId]/video/route'
 // The caller check has its own tests, in run-guard.test.ts.
 vi.mock('@/lib/server/run-guard', () => ({ guardExecution: async () => ({ ok: true, projectId: 'p' }) }));
 // Screenshots come from the folder only until the run has reported to FastAPI (spec 0026).
-const run = vi.hoisted(() => ({ reported: false as boolean | undefined }));
-vi.mock('@/lib/playwright/execution-queue', () => ({ executionQueue: { getExecution: () => ({ metadata: run }) } }));
+const run = vi.hoisted(() => ({ reported: false as boolean | undefined, isKnown: true }));
+vi.mock('@/lib/playwright/execution-queue', () => ({ executionQueue: { getExecution: () => (run.isKnown ? { metadata: run } : undefined) } }));
 
 const ID = '11111111-1111-4111-8111-111111111111';
 const SECRET = 'API_KEY=secret';
@@ -32,6 +34,7 @@ const call = (handler: any, params: Record<string, string>): Promise<Response> =
 
 beforeEach(() => {
   run.reported = false;
+  run.isKnown = true;
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-routes-'));
   write('secret.env', SECRET);
   write('outside/report.html', SECRET);
@@ -129,3 +132,32 @@ test('a removed screenshot keeps its 410, and a stopped FastAPI answers 503', as
   vi.spyOn(console, 'error').mockImplementation(() => {});
   expect((await call(getScreenshot, { executionId: ID, filename: 'step 1.png' })).status).toBe(503);
 });
+
+for (const [name, list] of [
+  ['by path', () => call(getList, { executionId: ID })],
+  ['by query', () => getListById(new Request(`http://localhost/?id=${ID}`) as any)],
+] as const) {
+  test(`a saved run lists the screenshots that still exist (${name})`, async () => {
+    run.isKnown = false;
+    vi.stubGlobal('fetch', async () => Response.json({
+      items: [
+        { kind: 'screenshot', file_name: 'step 1.png', state: 'available' },
+        { kind: 'screenshot', file_name: 'gone.png', state: 'removed_age' },
+      ],
+      retention_days: 7,
+    }));
+    const screenshots = [`/api/artifacts/${ID}/screenshot/step%201.png`];
+    expect(await (await list()).json()).toEqual({ executionId: ID, screenshots, allScreenshots: screenshots });
+  });
+
+  test(`only a missing run is "not found" (${name})`, async () => {
+    run.isKnown = false;
+    for (const status of [401, 403, 404, 503]) {
+      vi.stubGlobal('fetch', async () => Response.json({ detail: 'no' }, { status }));
+      expect((await list()).status).toBe(status);
+    }
+    vi.stubGlobal('fetch', async () => { throw new Error('refused'); });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await list()).status).toBe(503);
+  });
+}

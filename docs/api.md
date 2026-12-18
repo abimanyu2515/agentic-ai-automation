@@ -1662,7 +1662,7 @@ Returns all configuration sections (LLM, Workflow, Browser, RAG, Generation, Eva
 GET /api/v1/projects/{project_id}/executions/{execution_id}/files
 ```
 
-The files a run captured, and whether they still exist (spec 0026). Screenshots only for now. A file that is not listed was never captured, or the run is from before this route.
+The files a run captured, and whether they still exist (spec 0026). Screenshots only for now. A file that is not listed was never captured. A run from before this route lists the screenshots still on disk, with `expires_at` as `null`, because they never expire.
 
 **Access**: `Executions.view` and project access. `404` when the run is not in the project.
 

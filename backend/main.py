@@ -206,7 +206,7 @@ from backend.dependencies.auth_dependencies import (
 )
 from backend.services.auth_service import REFRESH, hash_password, verify_password, create_access_token, create_refresh_token, decode_token, signing_key
 from backend.models.run_file import KIND_SCREENSHOT, RunFile, RunFileState
-from backend.services.artifact_manager import find_run_artifact, find_untracked_screenshot, remove_orphaned_run_folders
+from backend.services.artifact_manager import find_run_artifact, find_untracked_screenshot, list_untracked_screenshots, remove_orphaned_run_folders
 from backend.services.file_storage import StorageObjectMissing, StorageUnavailable
 from backend.services.run_file_service import RunFileService
 from backend.services.run_file_worker import get_run_file_worker, run_file_cleanup_worker
@@ -3179,7 +3179,18 @@ def list_execution_files(
     run_files = RunFileService()
     base = f"/api/v1/projects/{project_id}/executions/{execution_id}"
     items = []
-    for file in run_files.list_for_run(execution_id):
+    files = run_files.list_for_run(execution_id)
+    if not files:
+        # A run from before run files had rows: its screenshots are on disk and never expire.
+        items = [{
+            "kind": KIND_SCREENSHOT,
+            "file_name": name,
+            "state": RunFileState.AVAILABLE.value,
+            "url": f"{base}/screenshots/{quote(name, safe='')}",
+            "size_bytes": path.stat().st_size,
+            "expires_at": None,
+        } for name, path in list_untracked_screenshots(execution_id).items()]
+    for file in files:
         state = run_files.state(file)
         url = None
         if state == RunFileState.AVAILABLE and file.kind == KIND_SCREENSHOT:
