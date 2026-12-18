@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { executionQueue } from '@/lib/playwright/execution-queue';
-import { savedScreenshotUrls } from '@/lib/server/run-files';
+import { savedScreenshotList } from '@/lib/server/run-files';
 import { guardExecution } from '@/lib/server/run-guard';
 
 export const dynamic = 'force-dynamic';
@@ -38,9 +38,7 @@ export async function GET(
       });
     }
 
-    const screenshots = await savedScreenshotUrls(request, guard.projectId, executionId);
-    if (!screenshots) return NextResponse.json({ error: 'Execution not found' }, { status: 404 });
-    return NextResponse.json({ executionId, screenshots, allScreenshots: screenshots });
+    return await savedScreenshotList(request, guard.projectId, executionId);
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

@@ -1,3 +1,4 @@
+import logging
 import os
 import time
 from typing import Callable, Optional, Any
@@ -10,6 +11,9 @@ from backend.services.navigation_planner import NavigationPlanner
 from backend.services.artifact_manager import ArtifactManager
 from backend.services.execution_strategy import ExecutionStrategy, SequentialStrategy
 from backend.models.execution_result import ExecutionResult, ExecutionStatus
+
+logger = logging.getLogger(__name__)
+
 
 class BatchQueueManager:
     def __init__(
@@ -260,7 +264,11 @@ class BatchQueueManager:
             # Package and persist artifacts in context
             context.artifacts[item.task_id] = am.package()
             if self.on_item_done:
-                self.on_item_done(item, context.artifacts[item.task_id])
+                # Spec 0026, AC-8: a problem with a run's files never stops the batch.
+                try:
+                    self.on_item_done(item, context.artifacts[item.task_id])
+                except Exception as exc:
+                    logger.warning("Could not keep a run's files: task_id=%s error=%s", item.task_id, type(exc).__name__)
 
         if self.on_log:
             self.on_log(f"[QueueManager] Batch execution complete. Passed: {context.passed}, Failed: {context.failed}")

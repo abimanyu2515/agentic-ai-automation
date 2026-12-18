@@ -19,14 +19,16 @@ export function savedRunPath(projectId: string, executionId: string, ...parts: s
   return ['/api/v1/projects', projectId, 'executions', executionId, ...parts.map(encodeURIComponent)].join('/');
 }
 
-/** The addresses of a saved run's screenshots that still exist, or null when FastAPI has no such run. */
-export async function savedScreenshotUrls(request: Request, projectId: string, executionId: string): Promise<string[] | null> {
+/** The answer for a saved run: its screenshots that still exist. A refusal or an outage keeps FastAPI's status. */
+export async function savedScreenshotList(request: Request, projectId: string, executionId: string): Promise<Response> {
   const response = await forwardFile(request, savedRunPath(projectId, executionId, 'files'));
-  if (!response.ok) return null;
+  if (response.status === 404) return Response.json({ error: 'Execution not found' }, { status: 404 });
+  if (!response.ok) return response;
   const { items } = (await response.json()) as RunFiles;
-  return items
+  const screenshots = items
     .filter((file) => file.kind === 'screenshot' && file.state === 'available')
     .map((file) => `/api/artifacts/${executionId}/screenshot/${encodeURIComponent(file.file_name)}`);
+  return Response.json({ executionId, screenshots, allScreenshots: screenshots });
 }
 
 /** FastAPI's answer to the caller, passed on as a stream. `path` comes from `savedRunPath`. */

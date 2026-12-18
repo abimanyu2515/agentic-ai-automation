@@ -220,6 +220,114 @@ def test_the_result_is_saved_before_its_files_are_queued(tmp_path, monkeypatch, 
     assert queued == ["step.png"]
 
 
+@pytest.fixture
+def saved_before_queued(tmp_path, monkeypatch):
+    """A project whose upload queue fails the test when a run is not saved yet."""
+    import backend.repository.project_repository as repo_module
+    from backend.services import run_file_worker
+    from backend.services.report_service import ReportService
+
+    repo = repo_module.JSONProjectRepository(tmp_path / "store.json")
+    monkeypatch.setattr(repo_module, "_active_project_repo", repo)
+    monkeypatch.setattr(ReportService, "compile_reports_with_engine_selection", lambda *args: None)
+    project = repo.create_project(name="P", description="d", target_url="https://p.example.com")
+    queued = []
+
+    def enqueue(file_id):
+        file = RunFileRepository().get(file_id)
+        # A caller may swallow an error raised here, so the tests check the flag.
+        queued.append((file.owner_id, repo.get_execution_result(project.id, file.owner_id) is not None))
+
+    monkeypatch.setattr(run_file_worker.get_run_file_worker(), "enqueue", enqueue)
+    return SimpleNamespace(repo=repo, project=project, queued=queued)
+
+
+def _approved_case(world):
+    from backend.models.scenario import Scenario
+    from backend.models.test_case import EvaluationStatus, TestCase
+    from backend.services.project_service import ProjectService
+
+    requirement = ProjectService().add_requirement(world.project.id, "R", "d", "medium", "general")
+    scenario = Scenario(requirement_id=requirement.id, scenario_name="S", description="d")
+    case = TestCase(
+        scenario_id=scenario.id, title="Open", steps=["s"], expected_result="e",
+        playwright_script="await page.goto('/');", evaluation_status=EvaluationStatus.APPROVED,
+    )
+    world.repo.save_scenarios([scenario])
+    world.repo.save_test_cases([case])
+    return case
+
+
+def test_a_batch_keeps_the_files_of_each_run_and_queues_them_once_saved(saved_before_queued, shot, monkeypatch):
+    """AC-8, AC-9: one test case twice in a batch, and the runner reuses its folder."""
+    from backend.services import playwright_runner
+    from backend.services.execution_service import ExecutionService
+    from backend.services.playwright_runner import PlaywrightRunResult
+
+    world, contents = saved_before_queued, [b"run one", b"run two"]
+    case = _approved_case(world)
+    left = list(contents)
+
+    class Runner:
+        def __init__(self, **kwargs):
+            pass
+
+        def run(self, *args, **kwargs):
+            shot.write_bytes(left.pop(0))
+            return PlaywrightRunResult(status="passed", duration_seconds=1.0, step_screenshots=[str(shot)])
+
+    monkeypatch.setattr(playwright_runner, "PlaywrightRunner", Runner)
+    tasks = []
+    background = SimpleNamespace(add_task=lambda callback, *args: tasks.append(callback))
+    batch_id = ExecutionService().start_batch_run(world.project.id, [case.id, case.id], background)
+    tasks[0]()  # the batch itself; the Jira tasks it adds stay unrun
+
+    runs = world.repo.get_execution_results_for_batch(world.project.id, batch_id)
+    assert len(runs) == 2
+    service = RunFileService()
+    kept = [service.local_copy(file).read_bytes() for run in runs for file in service.list_for_run(run.id)]
+    assert sorted(kept) == contents
+    assert all(run.screenshots == ["step-01.png"] for run in runs)
+    assert sorted(world.queued) == sorted((run.id, True) for run in runs)
+
+
+def test_a_graph_run_is_saved_before_its_files_are_queued(saved_before_queued, shot):
+    """AC-8: every attempt of the run, also the one before a heal."""
+    from backend.models.execution_result import ExecutionResult, ExecutionStatus
+    from backend.services.workflow_service import persist_graph_execution
+
+    world = saved_before_queued
+    case = _approved_case(world)
+    attempts = [ExecutionResult(test_case_id=case.id, status=ExecutionStatus.PASSED) for _ in range(2)]
+    for attempt in attempts:
+        RunFileService().capture_screenshots(world.project.id, attempt.id, [(shot, "step-01.png")])
+    state = SimpleNamespace(
+        generated_test_cases=[case], execution_results=attempts, markers_applied_result_ids=[], run_marker_lines={},
+    )
+    persist_graph_execution(
+        world.repo, world.project.id, case, case.scenario_id, state, attempts[-1], attempts[-1].id,
+        background_tasks=SimpleNamespace(add_task=lambda *args, **kwargs: None),
+    )
+    assert world.queued == [(attempt.id, True) for attempt in attempts]
+
+
+def test_a_problem_with_the_files_of_one_run_does_not_stop_the_batch(caplog):
+    """AC-8"""
+    from backend.models.batch_context import BatchContext, QueueItem
+    from backend.services.batch_queue_manager import BatchQueueManager
+    from backend.services.playwright_runner import PlaywrightRunResult
+
+    items = [
+        QueueItem(task_id=f"T{i}", testcase_id=uuid4(), required_state="LOGIN", playwright_script="x") for i in range(2)
+    ]
+    runner = SimpleNamespace(run=lambda *args, **kwargs: PlaywrightRunResult(status="passed"))
+    manager = BatchQueueManager(repo=SimpleNamespace(), runner=runner)
+    manager.on_item_done = lambda item, artifacts: artifacts[SECRET]
+    context = manager.run_batch(BatchContext(batch_id="B", project_id=uuid4(), queue=items))
+    assert (context.passed, [item.status for item in items]) == (2, ["passed", "passed"])
+    assert "KeyError" in caplog.text and SECRET not in caplog.text
+
+
 # ---------------------------------------------------------------- expiry
 
 def test_files_are_deleted_everywhere_when_their_time_passes(service, shot, storage, clock):
@@ -352,6 +460,26 @@ def test_the_file_list_says_what_happened_to_each_file(world):
     _expire(world, status="expired", deleted_at=datetime.now(timezone.utc))
     item = world.client.get(f"{world.base}/files").json()["items"][0]
     assert (item["state"], item["url"]) == ("removed_space", None)
+
+
+def test_a_run_from_before_run_files_lists_the_screenshots_on_disk(world, offline_public_artifacts):
+    from backend.models.execution_result import ExecutionResult, ExecutionStatus
+    from backend.repository.project_repository import get_project_repository
+
+    run = ExecutionResult(test_case_id=uuid4(), status=ExecutionStatus.PASSED)
+    get_project_repository().save_execution_result(world.file.project_id, run)
+    folder = offline_public_artifacts / str(run.id) / "screenshots"
+    folder.mkdir(parents=True)
+    for name in ("step 1.png", "live-00001.png"):
+        (folder / name).write_bytes(b"old")
+
+    base = world.base.replace(str(world.run.id), str(run.id))
+    items = world.client.get(f"{base}/files").json()["items"]
+    assert items == [{
+        "kind": "screenshot", "file_name": "step 1.png", "state": "available",
+        "url": f"{base}/screenshots/step%201.png", "size_bytes": 3, "expires_at": None,
+    }]
+    assert world.client.get(items[0]["url"]).content == b"old"
 
 
 def test_another_projects_address_does_not_open_the_file(world):
