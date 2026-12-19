@@ -3,11 +3,16 @@ from uuid import UUID, uuid4
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 import os
+import re
 import logging
 import html
+import tempfile
 import urllib.parse
 
 from backend.models.execution_result import ExecutionResult
+from backend.models.run_file import (
+    KIND_REPORT_HTML, KIND_REPORT_JUNIT, KIND_REPORT_PDF, KIND_SCREENSHOT, KIND_VIDEO, RunFileSource,
+)
 from backend.services.ai_provenance import collect_provenance
 from backend.repository.project_repository import ProjectRepository
 from backend.config.report_config import ReportConfig
@@ -29,9 +34,26 @@ from backend.services.accessibility_report_section import (
     draw_accessibility_pdf,
     get_accessibility_report_by_execution,
 )
-from backend.services.workspace_paths import ARTIFACTS_ROOT, PUBLIC_ARTIFACTS_ROOT
+from backend.services.run_file_service import FAILURE_SCREENSHOT, RunFileService
+from backend.services.workspace_paths import PUBLIC_ARTIFACTS_ROOT
 
 logger = logging.getLogger(__name__)
+
+
+# One name per kind, whichever engine built the report, so building it again replaces it.
+_REPORT_NAMES = {
+    KIND_REPORT_HTML: "report_{}.html", KIND_REPORT_PDF: "report_{}.pdf", KIND_REPORT_JUNIT: "junit_{}.xml",
+}
+
+
+def report_file_name(kind: str, execution_id) -> str:
+    return _REPORT_NAMES[kind].format(execution_id)
+
+
+def removed_screenshots_note(execution_id) -> str | None:
+    """Spec 0026, AC-17: why a report of an older run has no screenshots."""
+    removed = RunFileService().removed_note(execution_id, KIND_SCREENSHOT)
+    return f"Screenshots were {removed}" if removed else None
 
 
 def _esc(value) -> str:
@@ -51,7 +73,10 @@ def run_page_url(execution_id) -> str:
     from backend.config.settings import get_settings
     return f"{get_settings().playwright.workspace_url.rstrip('/')}/execution/{execution_id}"
 
-def map_timeline_event_to_step(event_data: dict, index: int, project_id: UUID, execution_id: UUID, test_case=None) -> dict:
+def map_timeline_event_to_step(
+    event_data: dict, index: int, project_id: UUID, execution_id: UUID, test_case=None,
+    screenshots: dict[str, Path] | None = None,
+) -> dict:
     """
     Parses a single raw timeline event from the Playwright runner and wraps it
     in a structured step dictionary containing Action, Expected, Actual, and Status fields.
@@ -68,25 +93,16 @@ def map_timeline_event_to_step(event_data: dict, index: int, project_id: UUID, e
     if not screenshot_filename and "screenshot" in event_name.lower():
         screenshot_filename = f"screenshot-{index}.png"
 
-    # Dynamic fallback for error events: scan screenshots folder
-    if not screenshot_filename and (evt_type == "error" or "error" in event_name.lower()):
-        screenshots_dir = PUBLIC_ARTIFACTS_ROOT / str(execution_id) / "screenshots"
-        if screenshots_dir.exists():
-            screenshot_files = list(screenshots_dir.glob("*.png"))
-            if screenshot_files:
-                error_files = [f for f in screenshot_files if "error" in f.name.lower() or "failed" in f.name.lower()]
-                if error_files:
-                    screenshot_filename = error_files[0].name
-                else:
-                    # Fallback to last screenshot chronologically
-                    screenshot_files.sort(key=lambda x: x.stat().st_mtime if x.exists() else 0)
-                    screenshot_filename = screenshot_files[-1].name
+    # An error event without its own screenshot shows the run's error screenshot, or its last one
+    screenshots = screenshots or {}
+    if not screenshot_filename and screenshots and (evt_type == "error" or "error" in event_name.lower()):
+        names = list(screenshots)
+        screenshot_filename = next(
+            (name for name in names if "error" in name.lower() or "failed" in name.lower()), names[-1]
+        )
 
-    screenshot_url = None
-    if screenshot_filename:
-        workspace_dir = PUBLIC_ARTIFACTS_ROOT / str(execution_id) / "screenshots" / screenshot_filename
-        if workspace_dir.exists():
-            screenshot_url = str(workspace_dir.absolute())
+    screenshot_path = screenshots.get(screenshot_filename)
+    screenshot_url = str(screenshot_path.absolute()) if screenshot_path else None
 
     # Determine step status from event type and overall execution status
     # Only mark as failed if this specific event was an error
@@ -183,7 +199,6 @@ def map_timeline_event_to_step(event_data: dict, index: int, project_id: UUID, e
 
     # If this event has a screenshot, try to tie it to a test case step
     if screenshot_filename:
-        import re
         fn_lower = screenshot_filename.lower()
         step_num = None
         
@@ -354,16 +369,18 @@ Example transformations:
             traceback.print_exc()
             return mapped_steps
 
-    def compile_reports(self, project_id: UUID, execution_result: ExecutionResult) -> dict:
+    def compile_reports(
+        self, project_id: UUID, execution_result: ExecutionResult, output_dir: Path, is_rebuild: bool = False,
+    ) -> dict[str, Path]:
         """
-        Compiles HTML, PDF, and JUnit reports based on the Playwright execution results
-        and persists them to the repository.
+        Writes the HTML, PDF, and JUnit reports of the legacy engine into `output_dir`
+        and returns their paths by kind. A rebuild for an expired report (spec 0026,
+        AC-17) comes from the database alone: no LLM call, and no file left behind.
         """
         print(f"[Report Engine] Legacy engine selected via configuration. Invoking compile_reports().")
         logger.info(f"Using legacy report engine for execution {execution_result.id}")
         
-        reports_dir = Path("data/reports")
-        reports_dir.mkdir(parents=True, exist_ok=True)
+        reports_dir = output_dir
 
         execution_id_str = str(execution_result.id)
         
@@ -395,7 +412,6 @@ Example transformations:
             next_report_path = PUBLIC_ARTIFACTS_ROOT / execution_id_str / "report.html"
             if next_report_path.exists():
                 try:
-                    import re
                     content = next_report_path.read_text(encoding="utf-8")
                     matches = re.findall(r'<li class="([^"]+)">\s*<span[^>]*>([^<]+)</span>\s*<strong>([^<]+)</strong>', content)
                     for m in matches:
@@ -422,36 +438,17 @@ Example transformations:
         except Exception as tc_err:
             print(f"[ReportService] Failed to load test case {execution_result.test_case_id} for mapping: {tc_err}")
 
-        # Next.js artifacts screenshot directory
-        next_screenshots_dir = PUBLIC_ARTIFACTS_ROOT / execution_id_str / "screenshots"
-        next_screenshots_dir.mkdir(parents=True, exist_ok=True)
-
+        screenshots = RunFileService().screenshot_paths(execution_result.id)
         failure_screenshot_name = None
         if execution_result.screenshot_path:
-            src_screenshot = Path(execution_result.screenshot_path)
-            if src_screenshot.exists():
-                failure_screenshot_name = "failure-screenshot.png"
-                dst_screenshot = next_screenshots_dir / failure_screenshot_name
-                try:
-                    import shutil
-                    shutil.copy2(src_screenshot, dst_screenshot)
-                except Exception as copy_err:
-                    print(f"[ReportService] Failed to copy failure screenshot: {copy_err}")
-
-        # Copy all step screenshots from the testcase execution run directory
-        import shutil
-        run_dir = ARTIFACTS_ROOT / str(execution_result.test_case_id)
-        src_screenshots_dir = run_dir / "screenshots"
-        if src_screenshots_dir.exists():
-            for png in src_screenshots_dir.glob("*.png"):
-                try:
-                    shutil.copy2(png, next_screenshots_dir / png.name)
-                except Exception as copy_err:
-                    print(f"[ReportService] Failed to copy step screenshot {png.name}: {copy_err}")
+            saved_name = re.split(r"[\\/]", execution_result.screenshot_path)[-1]
+            failure_screenshot_name = next((name for name in (saved_name, FAILURE_SCREENSHOT) if name in screenshots), None)
 
         mapped_steps = []
         for idx, evt in enumerate(raw_timeline):
-            step_mapped = map_timeline_event_to_step(evt, idx, project_id, execution_result.id, test_case=test_case)
+            step_mapped = map_timeline_event_to_step(
+                evt, idx, project_id, execution_result.id, test_case=test_case, screenshots=screenshots,
+            )
             mapped_steps.append(step_mapped)
 
         # Merge separate screenshot / Visual State Capture events into preceding action steps
@@ -472,12 +469,14 @@ Example transformations:
         if execution_result.status.value in ("failed", "error") and failure_screenshot_name and mapped_steps:
             if not mapped_steps[-1]["screenshot_name"]:
                 mapped_steps[-1]["screenshot_name"] = failure_screenshot_name
-                mapped_steps[-1]["screenshot_url"] = str((next_screenshots_dir / failure_screenshot_name).absolute())
+                mapped_steps[-1]["screenshot_url"] = str(screenshots[failure_screenshot_name].absolute())
 
         # Apply AI-driven enhancement to make descriptions clear and business-focused
         # KEEPS ALL STEPS - only improves descriptions
         with collect_provenance() as provenance:
-            enriched_steps = self.enrich_steps_with_llm(mapped_steps, test_case, execution_result.status.value)
+            enriched_steps = mapped_steps if is_rebuild else self.enrich_steps_with_llm(
+                mapped_steps, test_case, execution_result.status.value,
+            )
         # Spec 0017: say so when the LLM rewrote the step text. The original steps come back unchanged otherwise.
         steps_provenance = provenance.result() if enriched_steps is not mapped_steps else None
         mapped_steps = enriched_steps
@@ -523,12 +522,17 @@ Example transformations:
         tree.write(str(junit_path), encoding="utf-8", xml_declaration=True)
 
         # 2. Compile HTML report
-        html_path = reports_dir / f"report_{execution_id_str}.html"
+        screenshots_note = removed_screenshots_note(execution_result.id)
+        removed_names = RunFileService().removed_screenshots(execution_result.id)
+        for step in mapped_steps:
+            step["missing_screenshot"] = (
+                "Screenshot Removed" if step["screenshot_name"] in removed_names else "No Screenshot Captured"
+            )
         
         steps_html = []
         for idx, step in enumerate(mapped_steps):
             screenshot_tag = ""
-            if step["screenshot_name"]:
+            if step["screenshot_url"]:
                 # Use API route to serve screenshots
                 img_src = f"/api/artifacts/{execution_id_str}/screenshot/{step['screenshot_name']}"
                 screenshot_tag = f"""
@@ -537,9 +541,9 @@ Example transformations:
                 </div>
                 """
             else:
-                screenshot_tag = """
+                screenshot_tag = f"""
                 <div class="no-image-box">
-                    <span>No Screenshot Captured</span>
+                    <span>{step['missing_screenshot']}</span>
                 </div>
                 """
             
@@ -922,6 +926,7 @@ Example transformations:
         
         <h2>Step-by-Step Walkthrough</h2>
         {f'<p style="font-size:12px;color:#64748b;margin:-8px 0 12px;">{html.escape(ai_steps_note)}</p>' if ai_steps_note else ''}
+        {f'<p style="color:#94a3b8;margin:-8px 0 16px;">{html.escape(screenshots_note)}</p>' if screenshots_note else ''}
         <div class="steps-container">
             {steps_html_str}
         </div>
@@ -946,11 +951,11 @@ Example transformations:
         html_path = reports_dir / f"report_{execution_id_str}.html"
         html_path.write_text(html_content, encoding="utf-8")
 
-        # Overwrite Next.js artifact report.html as well for local browser viewing
-        next_report_dir = PUBLIC_ARTIFACTS_ROOT / execution_id_str
-        next_report_dir.mkdir(parents=True, exist_ok=True)
-        next_report_path = next_report_dir / "report.html"
-        next_report_path.write_text(html_content, encoding="utf-8")
+        if not is_rebuild:
+            # The workspace's `/api/status` reads the steps of a finished run from this copy.
+            next_report_dir = PUBLIC_ARTIFACTS_ROOT / execution_id_str
+            next_report_dir.mkdir(parents=True, exist_ok=True)
+            (next_report_dir / "report.html").write_text(html_content, encoding="utf-8")
 
         # 3. Compile PDF report using PyMuPDF (fitz)
         pdf_path = reports_dir / f"report_{execution_id_str}.pdf"
@@ -1016,6 +1021,8 @@ Example transformations:
             page.draw_line(fitz.Point(30, 258), fitz.Point(565, 258), color=(0.8, 0.8, 0.8), width=1)
             if ai_steps_note:
                 page.insert_text(fitz.Point(300, 250), ai_steps_note[:70], fontsize=7, color=(0.4, 0.4, 0.45), fontname="helvetica")
+            if screenshots_note:
+                page.insert_text(fitz.Point(300, 236), screenshots_note, fontsize=8, color=(0.4, 0.4, 0.45), fontname="helvetica")
 
             # Step cards loop
             y_cursor = 270
@@ -1066,7 +1073,7 @@ Example transformations:
                         page.insert_text(fitz.Point(340, y_cursor + 75), f"[Image Error: {img_err}]", fontsize=7, color=(0.8, 0.2, 0.2), fontname="helvetica-bold")
                 else:
                     page.draw_rect(img_rect, color=(0.97, 0.97, 0.97), fill=(0.97, 0.97, 0.97))
-                    page.insert_text(fitz.Point(365, y_cursor + 75), "No Screenshot Captured", fontsize=8, color=(0.6, 0.6, 0.6), fontname="helvetica-bold")
+                    page.insert_text(fitz.Point(365, y_cursor + 75), event["missing_screenshot"], fontsize=8, color=(0.6, 0.6, 0.6), fontname="helvetica-bold")
 
                 y_cursor += card_height + spacing
 
@@ -1096,28 +1103,43 @@ Example transformations:
             except Exception:
                 logger.exception("Visual regression PDF section failed: execution_id=%s", execution_id_str)
 
-            doc.save(str(pdf_path))
+            doc.save(str(pdf_path), deflate=True)  # without it, images are stored uncompressed
             doc.close()
         except Exception as pdf_err:
             print(f"[PDF compile error]: {pdf_err}")
-            pdf_path.write_bytes(b"%PDF-1.4 ...")
+            logger.exception("PDF report failed: execution_id=%s", execution_id_str)
+            return {KIND_REPORT_HTML: html_path, KIND_REPORT_JUNIT: junit_path}
 
-        report_payload = {
-            "junit_path": str(junit_path),
-            "html_path": str(html_path),
-            "pdf_path": str(pdf_path)
-        }
-        report_payload = self.repo.save_report(project_id, UUID(execution_id_str), report_payload)
+        return {KIND_REPORT_HTML: html_path, KIND_REPORT_PDF: pdf_path, KIND_REPORT_JUNIT: junit_path}
 
-        return report_payload
+    def compile_reports_with_engine_selection(self, project_id: UUID, execution_result: ExecutionResult) -> dict:
+        """Build the run's reports and keep them as run files (spec 0026). Call it
+        after the run is saved. Building them again replaces the same files."""
+        execution_id = execution_result.id
+        run_files = RunFileService()
+        # ignore_cleanup_errors: on Windows a virus scanner may still hold a new file.
+        with tempfile.TemporaryDirectory(prefix="reports-", ignore_cleanup_errors=True) as folder:
+            built = self._build_reports(project_id, execution_result, Path(folder))
+            run_files.capture(project_id, execution_id, [
+                RunFileSource(kind, path, report_file_name(kind, execution_id)) for kind, path in built.items()
+            ])
+        run_files.queue_uploads(execution_id)
+        # No path is saved: readers find the files by their run. The record says that
+        # the run has reports, and later which one went to Jira.
+        return self.repo.save_report(project_id, execution_id, {"engine": ReportConfig.REPORT_ENGINE.value})
 
-    def compile_reports_with_engine_selection(
-        self,
-        project_id: UUID,
-        execution_result: ExecutionResult
-    ) -> dict:
+    def rebuild_report(self, project_id: UUID, execution_result: ExecutionResult, kind: str) -> bytes | None:
+        """One report of a run whose own copy is gone, built from the database and
+        not stored (spec 0026, AC-17). None when the engine could not make that kind."""
+        with tempfile.TemporaryDirectory(prefix="reports-", ignore_cleanup_errors=True) as folder:
+            path = self._build_reports(project_id, execution_result, Path(folder), is_rebuild=True).get(kind)
+            return path.read_bytes() if path else None
+
+    def _build_reports(
+        self, project_id: UUID, execution_result: ExecutionResult, output_dir: Path, is_rebuild: bool = False,
+    ) -> dict[str, Path]:
         """
-        Compile reports using the configured report engine (legacy or professional).
+        Write the reports into `output_dir` with the configured engine (legacy or professional).
         
         This method implements the safe migration strategy:
         - Checks feature flag to determine which engine to use
@@ -1128,11 +1150,13 @@ Example transformations:
         Args:
             project_id: Project UUID
             execution_result: ExecutionResult with execution data
-            
+            output_dir: Folder the files are written to
+            is_rebuild: See `compile_reports`
+
         Returns:
-            Dictionary with report paths (html_path, pdf_path, junit_path)
+            The report paths by kind. The PDF is left out when it could not be made.
         """
-        print(f"[Report Engine] compile_reports_with_engine_selection() called for execution {execution_result.id}")
+        print(f"[Report Engine] Building reports for execution {execution_result.id}")
         logger.info(f"Compiling reports for execution {execution_result.id} with engine selection")
         
         # Print runtime configuration
@@ -1146,7 +1170,7 @@ Example transformations:
             logger.info("Professional report engine enabled, attempting generation")
             
             try:
-                return self._compile_professional_reports(project_id, execution_result)
+                return self._compile_professional_reports(project_id, execution_result, output_dir)
             except Exception as e:
                 import traceback
                 full_traceback = traceback.format_exc()
@@ -1158,7 +1182,7 @@ Example transformations:
                 if ReportConfig.should_fallback_on_error():
                     print(f"[Report Engine] Fallback: Activated (to LEGACY)")
                     logger.warning("Falling back to legacy report engine")
-                    return self.compile_reports(project_id, execution_result)
+                    return self.compile_reports(project_id, execution_result, output_dir, is_rebuild)
                 else:
                     # Re-raise if fallback is disabled
                     print(f"[Report Engine] Fallback: Disabled (re-raising error)")
@@ -1166,13 +1190,14 @@ Example transformations:
         else:
             print(f"[Report Engine] Selected: LEGACY")
             logger.info("Using legacy report engine")
-            return self.compile_reports(project_id, execution_result)
-    
+            return self.compile_reports(project_id, execution_result, output_dir, is_rebuild)
+
     def _compile_professional_reports(
         self,
         project_id: UUID,
-        execution_result: ExecutionResult
-    ) -> dict:
+        execution_result: ExecutionResult,
+        output_dir: Path,
+    ) -> dict[str, Path]:
         """
         Compile reports using the Professional Report Engine.
         
@@ -1184,11 +1209,18 @@ Example transformations:
         Args:
             project_id: Project UUID
             execution_result: ExecutionResult with execution data
-            
+            output_dir: Folder the files are written to
+
         Returns:
-            Dictionary with report paths (html_path, pdf_path, junit_path)
+            The report paths by kind. The PDF is left out when it could not be made.
         """
         try:
+            # Spec 0026, AC-17: a removed screenshot would show as a broken image.
+            removed = RunFileService().removed_screenshots(execution_result.id)
+            if removed:
+                execution_result = execution_result.model_copy(update={
+                    "screenshots": [name for name in execution_result.screenshots or [] if name not in removed],
+                })
             print("[ReportService] Step 1 - _compile_professional_reports() entered")
             print(f"[ExecutionAnalyzer] Starting initialization...")
             from backend.services.execution_analyzer import ExecutionAnalyzer
@@ -1325,13 +1357,13 @@ Example transformations:
             # Spec 0014, AC-9: components/header.html links to the run's page in the app.
             context.run_page_url = run_page_url(execution_result.id)
             context.failure_analysis = failure_analysis_template_context(execution_result)
+            context.screenshots_note = removed_screenshots_note(execution_result.id)
             print(f"[ExecutionAnalyzer] Analysis complete")
         
             # Initialize Professional Report Generator
             print("[ReportService] Step 12 - Creating ProfessionalReportGenerator")
             print(f"[ProfessionalReportGenerator] Starting initialization...")
             template_dir = Path(ReportConfig.PROFESSIONAL_TEMPLATE_DIR)
-            output_dir = Path(ReportConfig.PROFESSIONAL_REPORT_DIR)
             generator = ProfessionalReportGenerator(template_dir=template_dir)
             print("[ReportService] Step 13 - ProfessionalReportGenerator created")
             print(f"[ProfessionalReportGenerator] Started")
@@ -1355,31 +1387,11 @@ Example transformations:
             )
             print("[ReportService] Step 17 - JUnit XML generated")
             
-            # Save report paths to repository
-            print("[ReportService] Step 18 - Saving report to repository")
-            report_payload = {
-                "html_path": report_paths["html_path"],
-                "pdf_path": report_paths.get("pdf_path"),  # May be None if PDF generation failed
-                "junit_path": str(junit_path),
-                "engine": "professional"
-            }
-            
-            print(f"[Report Engine] Saving professional report to repository:")
-            print(f"[Report Engine]   html_path: {report_payload['html_path']}")
-            print(f"[Report Engine]   pdf_path: {report_payload.get('pdf_path')}")
-            print(f"[Report Engine]   engine: {report_payload['engine']}")
-            
-            report_payload = self.repo.save_report(
-                project_id, 
-                execution_result.id, 
-                report_payload
-            )
-            
-            print("[ReportService] Step 19 - Repository updated")
-            print(f"[Report Engine] Repository save result: {report_payload}")
-            print("[ReportService] Step 20 - Professional pipeline completed")
-            logger.info(f"Successfully compiled professional reports: {report_payload}")
-            return report_payload
+            built = {KIND_REPORT_HTML: Path(report_paths["html_path"]), KIND_REPORT_JUNIT: junit_path}
+            if report_paths.get("pdf_path"):
+                built[KIND_REPORT_PDF] = Path(report_paths["pdf_path"])
+            print("[ReportService] Step 18 - Professional pipeline completed")
+            return built
             
         except Exception as e:
             import traceback
@@ -1642,7 +1654,6 @@ Example transformations:
                 next_report_path = PUBLIC_ARTIFACTS_ROOT / str(ex.id) / "report.html"
                 if next_report_path.exists():
                     try:
-                        import re
                         content = next_report_path.read_text(encoding="utf-8")
                         matches = re.findall(r'<li class="([^"]+)">\s*<span[^>]*>([^<]+)</span>\s*<strong>([^<]+)</strong>', content)
                         for m in matches:
@@ -1663,15 +1674,24 @@ Example transformations:
                         pass
             
             # Map timeline to steps
+            run_files = RunFileService()
+            screenshots = run_files.screenshot_paths(ex.id)
             mapped_steps = []
             for step_idx, evt in enumerate(raw_timeline):
-                step_mapped = map_timeline_event_to_step(evt, step_idx, project_id, ex.id, test_case=tc)
+                step_mapped = map_timeline_event_to_step(
+                    evt, step_idx, project_id, ex.id, test_case=tc, screenshots=screenshots,
+                )
                 mapped_steps.append(step_mapped)
                 
             # mapped_steps = self.enrich_steps_with_llm(mapped_steps, tc)
 
+            screenshots_note = removed_screenshots_note(ex.id)
+            screenshots_tag = f'<p style="font-size: 13px; color: #94a3b8;">{screenshots_note}</p>' if screenshots_note else ""
             video_tag = ""
-            if ex.video_path:
+            video_removed = run_files.removed_note(ex.id, KIND_VIDEO)
+            if video_removed:
+                video_tag = f'<p style="font-size: 13px; color: #94a3b8;">The video was {video_removed}</p>'
+            elif ex.video_path:
                 video_url = _attr_url(f"/api/v1/projects/{project_id}/executions/{ex.id}/video")
                 video_tag = f"""
                 <div style="margin-top: 16px; margin-bottom: 24px; max-width: 480px;">
@@ -1736,6 +1756,7 @@ Example transformations:
                 </div>
                 {error_banner}
                 {video_tag}
+                {screenshots_tag}
                 {steps_html}
             </div>
             """)

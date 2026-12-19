@@ -36,7 +36,8 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 23 | One database session per request | Platform reliability | done |
 | 24 | Next.js frontend and workspace | Frontend platform | in-progress |
 | 25 | Dashboard activity feed | Frontend platform | in-progress |
-| 26 | Live page extractor and TinyFetch | Locator reliability | in-progress |
+| 26 | Supabase database and run file storage | Platform reliability | in-progress |
+| 27 | Live page extractor and TinyFetch | Locator reliability | in-progress |
 
 ## Existing product
 
@@ -113,7 +114,7 @@ When every stored locator for an element fails during a run, find the same eleme
 - [ ] Verify it: `/check verify self healing locators`
 - [ ] Test it: `/test self healing locators`
 
-### 26. Live page extractor and TinyFetch · in-progress
+### 27. Live page extractor and TinyFetch · in-progress
 Make generated scripts work on larger sites by replacing the DOM Distiller with an extractor that only offers selectors matching one element, proving each new script with a trial run, and using real site content (read locally, or by TinyFetch when a project allows it) for test data.
 **Done when:** at least 8 of 9 benchmark cases pass all 3 runs with no ambiguous selector failure, new scripts on safe projects are saved with their trial result, test data uses names and options the site has, and TinyFetch stays off until a project editor turns it on.
 - [x] Design it (spec): `/architect live page extractor and TinyFetch`
@@ -393,8 +394,28 @@ Both dashboards show a "who did what, when" timeline of the project's meaningful
 - [ ] Verify it: `/check verify dashboard activity feed`
 - [ ] Test it: `/test dashboard activity feed`
 
+## Hosting and storage
+
+### 26. Supabase database and run file storage · in-progress
+Move the app from local PostgreSQL to Supabase, starting with empty tables, and store every run file (screenshots, videos, traces, visual and accessibility images, reports) in private Supabase Storage for 7 days.
+**Done when:** the app runs on Supabase with its schema under Alembic, files from every run path upload in the background and open through the app with today's access checks, files are deleted at 7 days or earlier when space runs out, active visual baselines are kept, expired runs say so, and automated tests never reach Supabase.
+- [x] Design it (spec): `/architect supabase database and storage`
+- Spec: [0026](../specs/0026-supabase-database-and-storage/index.md)
+- Code: `backend/database/db.py`, `backend/database/alembic/`, `backend/services/artifact_manager.py`, `backend/services/report_service.py`, `backend/services/visual_regression_service.py`, `backend/services/accessibility_service.py`, `backend/services/bug_report_service.py`, `backend/main.py`, `backend/tests/conftest.py`, `frontend/app/api/artifacts/`, `frontend/components/evidence.tsx`, `frontend/components/settings/`, `docs/compliance/`
+- [ ] Build it: `/develop supabase database and run file storage`
+  - [ ] Keep tests local, then switch the database: connection helper, schema check, backup command, and cutover (tasks 1 to 4), covering AC-1 to AC-6, AC-20, and AC-21
+  - [x] Screenshots end to end: capture, upload, reading, expiry, and the removed message (task 5), covering AC-7 to AC-10, AC-13, AC-16, and AC-22
+  - [ ] Videos, traces, reports, visual images, baselines, and accessibility shots (tasks 6 and 7), covering AC-7, AC-10, AC-14, and AC-17
+  - [ ] Retries, local cleanup, the space limit, deletions, and bug and Jira evidence (task 8), covering AC-11, AC-12, AC-15, AC-16, and AC-18
+  - [ ] Storage card and documents (tasks 9 and 10), covering AC-19 and AC-23
+- [ ] Verify it: `/check verify supabase database and run file storage`
+- [ ] Test it: `/test supabase database and run file storage`
+
 ## Deferred
 
+- Safe handling of the development accounts with known passwords before the app is reachable from other machines (from spec 0026)
+- Scheduled backups of the Supabase database, or the Pro plan (from spec 0026)
+- Server certificate check on the Supabase connection, and cleanup of RAGFlow datasets left by old projects (from spec 0026)
 - SQLite fallback handling for renamed, retyped or dropped columns, or a reset command (from spec 0019)
 - Cleanup of old `local_fallback.db.bak-` backups (from spec 0019)
 - Wrap the final `create_all` retry failure in `SchemaSyncError` with a clearer message (from spec 0019)

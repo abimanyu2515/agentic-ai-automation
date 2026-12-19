@@ -83,6 +83,13 @@ repository:
   max_overflow: 20
   pool_timeout: 30
 
+storage:
+  provider: local          # local | supabase
+  retention_days: 7        # a run file is deleted after this many days
+  max_file_mb: 50          # a larger file is never uploaded, only kept on this machine
+  cleanup_interval_minutes: 60
+  bucket: run-files        # private, created at startup when it is missing
+
 object_repository:
   max_prompt_elements: 150
   locator_timeout_ms: 3000

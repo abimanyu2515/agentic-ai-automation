@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { DownloadIcon, FileTextIcon } from 'lucide-react';
-import { EvidenceImage, EvidenceVideo, screenshotUrl } from '@/components/evidence';
+import { EvidenceImage, EvidenceVideo, screenshotUrl, useRemovedNote } from '@/components/evidence';
 import { buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -13,6 +13,8 @@ import { cn } from '@/lib/utils';
 export function ArtifactPreview({ executionId, artifacts }: { executionId: string; artifacts: ExecutionArtifacts }) {
   const [opened, setOpened] = useState<string | null>(null);
   const base = `/api/artifacts/${encodeURIComponent(executionId)}`;
+  const videoRemoved = useRemovedNote('video');
+  const traceRemoved = useRemovedNote('trace');
 
   const hasScreenshots = artifacts.screenshots.length > 0;
   if (!hasScreenshots && !artifacts.video && !artifacts.trace && !artifacts.htmlReport) {
@@ -48,9 +50,11 @@ export function ArtifactPreview({ executionId, artifacts }: { executionId: strin
           <CardHeader><CardTitle><h3>Video</h3></CardTitle></CardHeader>
           <CardContent className="flex flex-col items-start gap-3">
             <EvidenceVideo src={`${base}/video`} controls preload="metadata" className="max-h-96 w-full rounded-lg border bg-muted" aria-label="Video of the run" />
-            <a href={`${base}/video`} download className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}>
-              <DownloadIcon data-icon="inline-start" />Download video
-            </a>
+            {!videoRemoved && (
+              <a href={`${base}/video`} download className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}>
+                <DownloadIcon data-icon="inline-start" />Download video
+              </a>
+            )}
           </CardContent>
         </Card>
       )}
@@ -79,9 +83,11 @@ export function ArtifactPreview({ executionId, artifacts }: { executionId: strin
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <a href={`${base}/trace`} download className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}>
-                  <DownloadIcon data-icon="inline-start" />Download trace
-                </a>
+                {traceRemoved ? <p className="text-sm text-muted-foreground">{traceRemoved}</p> : (
+                  <a href={`${base}/trace`} download className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}>
+                    <DownloadIcon data-icon="inline-start" />Download trace
+                  </a>
+                )}
               </CardContent>
             </Card>
           )}

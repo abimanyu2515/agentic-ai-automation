@@ -5,11 +5,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import select, create_engine
+from sqlalchemy import select, create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from backend.config.settings import get_settings
-from backend.database.db import Base
+from backend.database.db import (
+    SQLITE_FALLBACK_URL, Base, database_connection, describe_database, enable_sqlite_foreign_keys,
+)
 from backend.database.db_models import (
     UserDB, RoleDB, PermissionDB, RolePermissionDB, ProjectUserDB, AuditLogDB,
     ProjectDB, RequirementDB, ScenarioDB, TestCaseDB, ExecutionDB, ReportDB,
@@ -47,17 +49,13 @@ def migrate_token_usage(session, path: Path = DEFAULT_JSONL_PATH) -> int:
 def run_migration() -> int:
     settings = get_settings()
     provider_name = settings.repository.provider
-    db_url = settings.repository.database_url
-    if provider_name == "json":
-        db_url = "sqlite:///./backend/database/local_fallback.db"
-    logger.info(f"Connecting to database: {db_url}")
-    
-    # SQLite does not support pool_size or max_overflow
-    engine_kwargs = {}
-    if "sqlite" in db_url:
-        engine_kwargs["connect_args"] = {"check_same_thread": False}
-        
-    engine = create_engine(db_url, **engine_kwargs)
+    db_url, connect_args = database_connection(
+        SQLITE_FALLBACK_URL if provider_name == "json" else settings.repository.database_url
+    )
+    logger.info("Connecting to database: %s", describe_database(db_url))
+    engine = create_engine(db_url, connect_args=connect_args)
+    if engine.dialect.name == "sqlite":
+        event.listen(engine, "connect", enable_sqlite_foreign_keys)
     Base.metadata.create_all(engine)
     
     Session = sessionmaker(bind=engine)

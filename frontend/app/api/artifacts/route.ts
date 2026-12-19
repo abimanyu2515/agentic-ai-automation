@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { executionQueue } from '@/lib/playwright/execution-queue';
-import * as fs from 'fs/promises';
-import { artifactPath } from '@/lib/playwright/artifact-path';
+import { savedScreenshotList } from '@/lib/server/run-files';
 import { guardExecution } from '@/lib/server/run-guard';
 
 export async function GET(request: NextRequest) {
@@ -17,29 +16,7 @@ export async function GET(request: NextRequest) {
     if (!guard.ok) return guard.response;
 
     const execution = executionQueue.getExecution(executionId);
-    if (!execution) {
-      // If execution not in queue, try to read screenshots from disk
-      try {
-        const screenshotsDir = artifactPath(executionId, 'screenshots');
-        const files = await fs.readdir(screenshotsDir);
-        // Filter for named screenshots (not live-XXXXX.png)
-        const namedScreenshots = files
-          .filter(f => f.endsWith('.png') && !f.startsWith('live-'))
-          .sort();
-        
-        const allScreenshots = files.filter(f => f.endsWith('.png')).sort();
-        const screenshotUrls = namedScreenshots.map(f => `/api/artifacts/${executionId}/screenshot/${f}`);
-        const allScreenshotUrls = allScreenshots.map(f => `/api/artifacts/${executionId}/screenshot/${f}`);
-        
-        return NextResponse.json({
-          executionId,
-          screenshots: screenshotUrls,
-          allScreenshots: allScreenshotUrls,
-        });
-      } catch (err) {
-        return NextResponse.json({ error: 'Execution not found' }, { status: 404 });
-      }
-    }
+    if (!execution) return await savedScreenshotList(request, guard.projectId, executionId);
 
     return NextResponse.json({
       executionId,

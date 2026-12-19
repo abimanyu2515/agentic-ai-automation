@@ -412,8 +412,8 @@ def _locked(method):
 class JSONProjectRepository(ProjectRepository):
     _write_lock = threading.RLock()
 
-    def __init__(self, file_path: Path = STORE_PATH):
-        self.file_path = file_path
+    def __init__(self, file_path: Path | None = None):
+        self.file_path = file_path or STORE_PATH
         self._ensure_store_exists()
 
     def _ensure_store_exists(self) -> None:
@@ -1541,7 +1541,9 @@ class JSONProjectRepository(ProjectRepository):
         self._write_raw(raw)
 
         # Update vault.json
-        vault_path = Path(__file__).parent.parent / "database" / "vault.json"
+        from backend.services import vault_service
+
+        vault_path = vault_service.VAULT_PATH
         if vault_path.exists():
             try:
                 with open(vault_path, "r", encoding="utf-8") as vf:

@@ -14,6 +14,7 @@ Usage:
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from dotenv import load_dotenv
@@ -167,6 +168,18 @@ class RepositoryConfig(BaseModel):
     pool_size: int = 10
     max_overflow: int = 20
     pool_timeout: int = 30
+
+
+class StorageConfig(BaseModel):
+    """Where run files live (spec 0026). STORAGE_PROVIDER in .env overrides the
+    provider. SUPABASE_URL and SUPABASE_SECRET_KEY come from .env only."""
+    provider: Literal["local", "supabase"] = "local"
+    retention_days: int = Field(default=7, ge=1)
+    max_file_mb: int = Field(default=50, ge=1)
+    cleanup_interval_minutes: int = Field(default=60, ge=1)
+    bucket: str = "run-files"
+    supabase_url: str = Field(default="", repr=False)
+    supabase_secret_key: str = Field(default="", repr=False)
 
 
 class ScriptRepairConfig(BaseModel):
@@ -380,6 +393,7 @@ class Settings(BaseSettings):
 
     llm: LLMConfig = LLMConfig()
     repository: RepositoryConfig = RepositoryConfig()
+    storage: StorageConfig = StorageConfig()
     workflow: WorkflowConfig = WorkflowConfig()
     guardrails: GuardrailsConfig = GuardrailsConfig()
     agents: AgentsConfig = AgentsConfig()
@@ -470,6 +484,11 @@ class Settings(BaseSettings):
         _override(raw, "repository", "pool_size", "DB_POOL_SIZE", cast=int)
         _override(raw, "repository", "max_overflow", "DB_MAX_OVERFLOW", cast=int)
         _override(raw, "repository", "pool_timeout", "DB_POOL_TIMEOUT", cast=int)
+
+        # Run file storage (spec 0026)
+        _override(raw, "storage", "provider", "STORAGE_PROVIDER")
+        raw.setdefault("storage", {})["supabase_url"] = (_env("SUPABASE_URL") or "").strip()
+        raw["storage"]["supabase_secret_key"] = (_env("SUPABASE_SECRET_KEY") or "").strip()
 
         # Accessibility scan settings from .env (spec 0021)
         raw.setdefault("accessibility", {})

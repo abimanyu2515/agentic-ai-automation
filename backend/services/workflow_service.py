@@ -1126,6 +1126,7 @@ def persist_graph_execution(
     from backend.services.object_repository_harvest import read_harvest_file
     from backend.services.playwright_runner import ARTIFACTS_ROOT
     from backend.services.report_service import ReportService
+    from backend.services.run_file_service import RunFileService
 
     # Spec 0011, AC-21: script repair saves the script itself during the run,
     # so the script fields come from the store, never from the caller's copy.
@@ -1145,6 +1146,9 @@ def persist_graph_execution(
         if earlier is not result:
             repo.save_execution_result(project_id, earlier)
     repo.save_execution_result(project_id, result)
+    # Spec 0026, AC-8: the results are saved, so their files may upload now.
+    for saved in final_state.execution_results:
+        RunFileService().queue_uploads(saved.id)
     # Knowledge (spec 0006, AC-15): a failed run, with its analysis, joins the index.
     if getattr(result.status, "value", result.status) in FAILED_EXECUTION_STATUSES:
         queue_knowledge_source(project_id, "execution_failure", result.id)
@@ -1201,7 +1205,7 @@ def _run_execution(
     workflow_service, project_id, test_case_id, execution_id, background_tasks, project_config,
     requested_by_user_id, events,
 ) -> None:
-    from backend.services.artifact_manager import relink_screenshots
+    from backend.services.run_file_service import RunFileService
     from backend.services.healing_run_service import HealingRunService
     from backend.services.healing_status import STAGE_PROGRESS, count_results, summarize_healing
 
@@ -1433,7 +1437,7 @@ def _run_execution(
                 bug_reporting_agent.bug_report_service.relink_execution(result.bug_report_id, result.id, execution_id)
             accessibility_agent.accessibility_service.relink_execution(result.id, execution_id)
             visual_regression_agent.visual_service.relink_execution(result.id, execution_id)
-            relink_screenshots(result.id, execution_id)
+            RunFileService().relink(result.id, execution_id)
             if result.id != execution_id:
                 # Spec 0021: accessibility bugs drafted in this run point at the run too.
                 a11y_bug_ids = {

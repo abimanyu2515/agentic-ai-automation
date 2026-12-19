@@ -1,10 +1,14 @@
 import json
 import logging
+import re
 import shutil
 from pathlib import Path
 from typing import Any, Optional
 from uuid import UUID
 
+from backend.models.run_file import (
+    KIND_SCREENSHOT, KIND_TRACE, KIND_VIDEO, TRACE_FILE, VIDEO_FILE, RunFileSource,
+)
 from backend.services.workspace_paths import PUBLIC_ARTIFACTS_ROOT, SESSIONS_ROOT, VALIDATION_ROOT
 
 logger = logging.getLogger(__name__)
@@ -36,46 +40,43 @@ def find_run_artifact(saved_path: str | None) -> Path | None:
     return None
 
 
-def find_published_screenshot(execution_id: UUID, filename: str) -> Path | None:
-    """A screenshot by name from the execution's own folder. The name comes from
-    the URL, and on Windows it can hold `..\\`, so the result is checked."""
-    folder = PUBLIC_ARTIFACTS_ROOT / str(execution_id) / "screenshots"
+def _screenshot_folder(execution_id: UUID) -> Path:
+    return PUBLIC_ARTIFACTS_ROOT / str(execution_id) / "screenshots"
+
+
+def find_untracked_screenshot(execution_id: UUID, filename: str) -> Path | None:
+    """A screenshot of a run with no `run_files` rows: one from before spec 0026.
+    The name comes from the URL, and on Windows it can hold `..\\`, so the
+    result is checked."""
+    folder = _screenshot_folder(execution_id)
     return _file_inside(folder / filename, folder)
 
 
-def publish_screenshots(result, step_screenshots: list[str] | None) -> None:
-    """Copy a run's screenshots into its execution folder and list them on
-    `result.screenshots`, as workspace runs do. The failure screenshot comes
-    last. Never raises: a copy problem must not change the run's result."""
-    sources = [(Path(path), Path(path).name) for path in step_screenshots or []]
-    if result.screenshot_path:
-        sources.append((Path(result.screenshot_path), "failure-screenshot.png"))
-    folder = PUBLIC_ARTIFACTS_ROOT / str(result.id) / "screenshots"
-    names: list[str] = []
-    for source, name in sources:
-        try:
-            if not source.is_file():
-                continue
-            folder.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, folder / name)
-            names.append(name)
-        except OSError:
-            logger.warning("Could not copy screenshot: execution_id=%s file=%s", result.id, source, exc_info=True)
-    if names:
-        result.screenshots = names
+def list_untracked_screenshots(execution_id: UUID) -> dict[str, Path]:
+    """The same, for every screenshot of such a run, in the order they were taken."""
+    folder = _screenshot_folder(execution_id)
+    if not folder.is_dir():
+        return {}
+    files = [path for path in folder.glob("*.png") if not path.name.startswith("live-")]
+    return {path.name: path for path in sorted(files, key=lambda path: path.stat().st_mtime)}
 
 
-def relink_screenshots(old_id: UUID, new_id: UUID) -> None:
-    """Move published screenshots when a result takes the caller's execution id.
-    Never raises."""
-    source = PUBLIC_ARTIFACTS_ROOT / str(old_id) / "screenshots"
-    if old_id == new_id or not source.is_dir():
-        return
-    try:
-        shutil.copytree(source, PUBLIC_ARTIFACTS_ROOT / str(new_id) / "screenshots", dirs_exist_ok=True)
-        shutil.rmtree(source.parent, ignore_errors=True)
-    except OSError:
-        logger.warning("Could not move screenshots: from=%s to=%s", old_id, new_id, exc_info=True)
+def workspace_run_sources(execution_id: UUID, payload: dict) -> list[RunFileSource]:
+    """The files a workspace run reported in its webhook. Only names count, and
+    only files in the run's own folder. Live preview frames are never evidence
+    (spec 0026, AC-7)."""
+    sources = []
+    for name in payload.get("screenshots") or []:
+        path = find_untracked_screenshot(execution_id, name) if isinstance(name, str) else None
+        if path and not path.name.startswith("live-"):
+            sources.append(RunFileSource(KIND_SCREENSHOT, path, path.name))
+    for kind, name in ((KIND_VIDEO, VIDEO_FILE), (KIND_TRACE, TRACE_FILE)):
+        saved = payload.get(f"{kind}_path")
+        folder = PUBLIC_ARTIFACTS_ROOT / str(execution_id) / kind
+        path = _file_inside(folder / re.split(r"[\\/]", saved)[-1], folder) if isinstance(saved, str) else None
+        if path:
+            sources.append(RunFileSource(kind, path, name))
+    return sources
 
 
 class ArtifactManager:

@@ -84,6 +84,7 @@ Dependencies:
 import yaml
 import re
 from pathlib import Path
+from urllib.parse import quote
 from typing import Literal, Optional, Union, List
 from uuid import UUID
 import json
@@ -199,12 +200,18 @@ from sqlalchemy.orm import Session
 from backend.dependencies.auth_dependencies import (
     authorize_project, check_permission, get_db, own_permissions, get_current_user, has_permission, install_access_log_filter,
     permitted_actions, require_jira_secret, require_project_access, require_project_permission,
-    require_workspace_secret, warn_missing_webhook_secrets, workspace_or_user, workspace_or_project_permission, Caller,
+    require_admin, require_workspace_secret, warn_missing_webhook_secrets, workspace_or_user, workspace_or_project_permission, Caller,
     accessible_project_ids, workspace_or_permission, workspace_or_signed_in,
     ACCESS_COOKIE, REFRESH_COOKIE, clear_login_cookies, refuse_cross_origin_write, set_login_cookie,
 )
 from backend.services.auth_service import REFRESH, hash_password, verify_password, create_access_token, create_refresh_token, decode_token, signing_key
-from backend.services.artifact_manager import find_published_screenshot, find_run_artifact, remove_orphaned_run_folders
+from backend.models.run_file import (
+    KIND_REPORT_HTML, KIND_REPORT_JUNIT, KIND_REPORT_PDF, KIND_SCREENSHOT, KIND_TRACE, KIND_VIDEO, RunFile, RunFileState,
+)
+from backend.services.artifact_manager import find_run_artifact, find_untracked_screenshot, list_untracked_screenshots, remove_orphaned_run_folders
+from backend.services.file_storage import StorageObjectMissing, StorageUnavailable
+from backend.services.run_file_service import RunFileService
+from backend.services.run_file_worker import get_run_file_worker, run_file_cleanup_worker
 from backend.services.audit_service import log_audit
 from backend.services.project_membership import assign_user, release_deleted_project
 from backend.services.role_permissions import replace_role_permissions
@@ -216,6 +223,7 @@ from backend.database.request_session import (
     end_request_session,
     log_pool_exhausted,
 )
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from backend.services.token_usage_service import get_token_usage_service
 from backend.models.token_usage import TokenUsageFilters
@@ -344,6 +352,23 @@ async def pool_exhausted_handler(request: Request, exc: PoolTimeoutError):
     )
 
 
+@app.exception_handler(DBAPIError)
+async def database_unavailable_handler(request: Request, exc: DBAPIError):
+    """Spec 0026, AC-5: a lost or refused connection is an outage, not a bug.
+    Every other database error stays the 500 it was."""
+    from backend.database.db import is_connection_error
+
+    if not is_connection_error(exc):
+        raise exc
+    # The class only: a driver message can name the database user.
+    logger.warning("Database connection lost: %s", type(exc.orig).__name__)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The database can't be reached, try again shortly"},
+        headers={"Retry-After": "5"},
+    )
+
+
 @app.exception_handler(UnsafeScriptError)
 async def unsafe_script_handler(request: Request, exc: UnsafeScriptError):
     """A script save that breaks the safety rules (spec 0014, AC-8)."""
@@ -394,7 +419,7 @@ def on_startup():
         2. Seed default data (users, roles, permissions)
         3. Migrate legacy project credentials to secure vault
     """
-    from backend.database.db import Base, engine, provider
+    from backend.database.db import Base, check_database_connection, engine, provider
     import backend.database.db_models  # Ensure models are loaded and registered with Base metadata
     from backend.database.db_seeder import seed_database
     signing_key()  # stops startup when JWT_SECRET_KEY is missing or unsafe
@@ -404,6 +429,11 @@ def on_startup():
         # stops startup on purpose.
         from backend.database.sqlite_schema_sync import prepare_sqlite_fallback
         prepare_sqlite_fallback(engine, Base.metadata)
+    else:
+        # Spec 0026, AC-5: stop with a message that names the problem.
+        check_database_connection(engine)
+    # Spec 0026: stops startup when Supabase Storage is chosen without its settings.
+    get_run_file_worker().start()
     # Spec 0009: mask `?secret=` in access lines and warn about empty secrets.
     install_access_log_filter()
     warn_missing_webhook_secrets()
@@ -476,6 +506,15 @@ def on_startup():
     # healed run, Friday evening by default (notifications.heal_report_schedule).
     from backend.services.healing_report_service import healing_digest_worker
     asyncio.create_task(healing_digest_worker())
+
+    # Run files (spec 0026, AC-13): delete the expired ones, now and every hour.
+    asyncio.create_task(run_file_cleanup_worker())
+
+@app.on_event("shutdown")
+def on_shutdown_run_files():
+    """Spec 0026: cancel queued uploads. Their files stay `pending`."""
+    get_run_file_worker().shutdown()
+
 
 @app.on_event("shutdown")
 def on_shutdown_failure_analysis():
@@ -2500,6 +2539,17 @@ def read_settings(user: UserDB | None = Depends(workspace_or_permission("Setting
     }
 
 
+@app.get("/api/v1/settings/storage")
+def read_storage_status(user: UserDB = Depends(require_admin)):
+    """Where the app keeps its data (spec 0026). Never an address or a key."""
+    from backend.database.db import engine, is_supabase_url
+
+    return {
+        "provider": get_settings().storage.provider,
+        "database": "supabase" if is_supabase_url(engine.url) else "local",
+    }
+
+
 @app.get("/api/v1/projects/{project_id}/credentials")
 def get_project_credentials(project_id: UUID, caller: str = Depends(require_workspace_secret)):
     """Decrypted credentials for the workspace only (spec 0009, AC-6). Only
@@ -3079,18 +3129,110 @@ def get_execution_detail(
 _ARTIFACT_HEADERS = {"X-Frame-Options": "DENY"}
 
 
-@app.get("/api/v1/projects/{project_id}/executions/{execution_id}/screenshot")
-def get_execution_screenshot(
+def _send_run_file(
+    file: RunFile | None, untracked: Path | None, request: Request, missing: str,
+    headers: dict[str, str] = _ARTIFACT_HEADERS,
+) -> Response:
+    """Answer with a run file (spec 0026): the local copy, else a stream from
+    storage. `untracked` is the file of a run from before run files had rows."""
+    if file is None:
+        if untracked is None:
+            raise HTTPException(status_code=404, detail=missing)
+        return FileResponse(untracked, headers=headers)
+    run_files = RunFileService()
+    state = run_files.state(file)
+    if state != RunFileState.AVAILABLE:
+        return JSONResponse(status_code=410, headers=_ARTIFACT_HEADERS, content={
+            "code": "FILE_EXPIRED",
+            "reason": "space" if state == RunFileState.REMOVED_SPACE else "age",
+            "removed_at": file.removed_at.isoformat() if file.removed_at else None,
+        })
+    # Short, so a removed file does not live on in the browser.
+    headers = {"Cache-Control": "private, max-age=300", **headers}
+    end_request_session()  # the file may take long to send (spec 0022)
+    local = run_files.local_copy(file)
+    if local:
+        return FileResponse(local, media_type=file.content_type, headers=headers)
+    try:
+        stored = run_files.storage.open(file.object_path, request.headers.get("range"))
+    except StorageObjectMissing:
+        raise HTTPException(status_code=404, detail=missing)
+    except StorageUnavailable:
+        return JSONResponse(status_code=503, headers=_ARTIFACT_HEADERS, content={"code": "STORAGE_UNAVAILABLE"})
+    return StreamingResponse(
+        stored.chunks, status_code=stored.status_code, media_type=file.content_type, headers={**headers, **stored.headers},
+    )
+
+
+def _send_screenshot(execution_id: UUID, filename: str, request: Request) -> Response:
+    run_files = RunFileService()
+    file = run_files.find_screenshot(execution_id, filename)
+    untracked = None
+    if file is None and run_files.predates_run_files(execution_id):
+        untracked = find_untracked_screenshot(execution_id, filename)
+    return _send_run_file(file, untracked, request, "Screenshot does not exist")
+
+
+# Where the app serves the kinds a run has one of.
+_RUN_FILE_ADDRESSES = {
+    KIND_VIDEO: "video", KIND_TRACE: "trace",
+    KIND_REPORT_HTML: "html", KIND_REPORT_PDF: "pdf", KIND_REPORT_JUNIT: "junit",
+}
+
+
+@app.get("/api/v1/projects/{project_id}/executions/{execution_id}/files")
+def list_execution_files(
     project_id: UUID,
     execution_id: UUID,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
 ):
+    """The files the run captured, and what became of them (spec 0026, AC-16)."""
+    _require_execution_in_project(project_id, execution_id)
+    run_files = RunFileService()
+    base = f"/api/v1/projects/{project_id}/executions/{execution_id}"
+    items = []
+    if run_files.predates_run_files(execution_id):
+        # A run from before run files had rows: its screenshots are on disk and never expire.
+        items = [{
+            "kind": KIND_SCREENSHOT,
+            "file_name": name,
+            "state": RunFileState.AVAILABLE.value,
+            "url": f"{base}/screenshots/{quote(name, safe='')}",
+            "size_bytes": path.stat().st_size,
+            "expires_at": None,
+        } for name, path in list_untracked_screenshots(execution_id).items()]
+    for file in run_files.list_for_run(execution_id):
+        state = run_files.state(file)
+        address = _RUN_FILE_ADDRESSES.get(file.kind) or f"screenshots/{quote(file.file_name, safe='')}"
+        url = f"{base}/{address}" if state == RunFileState.AVAILABLE else None
+        items.append({
+            "kind": file.kind,
+            "file_name": file.file_name,
+            "state": state.value,
+            "url": url,
+            "size_bytes": file.size_bytes,
+            "expires_at": file.expires_at.isoformat() if file.expires_at else None,
+        })
+    return {"items": items, "retention_days": run_files.retention_days}
+
+
+@app.get("/api/v1/projects/{project_id}/executions/{execution_id}/screenshot")
+def get_execution_screenshot(
+    project_id: UUID,
+    execution_id: UUID,
+    request: Request,
+    user: UserDB = Depends(require_project_permission("Executions", "view")),
+):
     # The file always comes from the saved execution, never from the caller.
     result = project_service.get_execution_result(project_id, execution_id)
-    file_path = find_run_artifact(result.screenshot_path) if result else None
-    if not file_path:
+    if not result:
         raise HTTPException(status_code=404, detail="Screenshot not found")
-    return FileResponse(file_path, headers=_ARTIFACT_HEADERS)
+    run_files = RunFileService()
+    file = run_files.find_saved_screenshot(execution_id, result.screenshot_path)
+    untracked = None
+    if file is None and run_files.predates_run_files(execution_id):
+        untracked = find_run_artifact(result.screenshot_path)
+    return _send_run_file(file, untracked, request, "Screenshot not found")
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/screenshot/{filename}")
@@ -3099,13 +3241,11 @@ def get_execution_screenshot_by_filename(
     project_id: UUID,
     execution_id: UUID,
     filename: str,
+    request: Request,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
 ):
     _require_execution_in_project(project_id, execution_id)
-    file_path = find_published_screenshot(execution_id, filename)
-    if not file_path:
-        raise HTTPException(status_code=404, detail="Screenshot does not exist")
-    return FileResponse(file_path, headers=_ARTIFACT_HEADERS)
+    return _send_screenshot(execution_id, filename, request)
 
 
 @app.get("/api/artifacts/{execution_id}/screenshot/{filename}")
@@ -3122,70 +3262,105 @@ def get_execution_screenshot_alias(
     if project_id is None:
         raise HTTPException(status_code=404, detail="Execution not found")
     authorize_project(user, db, project_id, "Executions", "view", request)
-    file_path = find_published_screenshot(execution_id, filename)
-    if not file_path:
-        raise HTTPException(status_code=404, detail="Screenshot does not exist")
-    return FileResponse(file_path, headers=_ARTIFACT_HEADERS)
+    return _send_screenshot(execution_id, filename, request)
 
+
+
+def _send_recording(project_id: UUID, execution_id: UUID, kind: str, request: Request, missing: str, headers: dict[str, str]) -> Response:
+    """The run's video or trace."""
+    # The file always comes from the saved execution, never from the caller.
+    result = project_service.get_execution_result(project_id, execution_id)
+    if not result:
+        raise HTTPException(status_code=404, detail=missing)
+    run_files = RunFileService()
+    file = run_files.find_file(execution_id, kind)
+    untracked = None
+    if file is None and run_files.predates_run_files(execution_id):
+        untracked = find_run_artifact(result.video_path if kind == KIND_VIDEO else result.trace_path)
+    return _send_run_file(file, untracked, request, missing, headers)
+
+
+def _download_as(name: str) -> dict[str, str]:
+    return {"Content-Disposition": f'attachment; filename="{name}"'}
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/video")
 def get_execution_video(
     project_id: UUID,
     execution_id: UUID,
+    request: Request,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
 ):
-    # The file always comes from the saved execution, never from the caller.
-    result = project_service.get_execution_result(project_id, execution_id)
-    file_path = find_run_artifact(result.video_path) if result else None
-    if not file_path:
-        raise HTTPException(status_code=404, detail="Video not found")
-    return FileResponse(file_path, headers=_ARTIFACT_HEADERS)
+    return _send_recording(project_id, execution_id, KIND_VIDEO, request, "Video not found", _ARTIFACT_HEADERS)
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/trace")
 def get_execution_trace(
     project_id: UUID,
     execution_id: UUID,
+    request: Request,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
 ):
-    # The file always comes from the saved execution, never from the caller.
+    headers = {**_ARTIFACT_HEADERS, **_download_as(f"trace-{execution_id}.zip")}
+    return _send_recording(project_id, execution_id, KIND_TRACE, request, "Trace not found", headers)
+
+
+def _available_report(execution_id: UUID, kind: str, path_key: str) -> RunFile | Path | None:
+    """The run's own report: its run file, or the saved path of a run from before
+    reports were run files. None when it expired or was never built."""
+    run_files = RunFileService()
+    file = run_files.find_file(execution_id, kind)
+    if file:
+        return file if run_files.state(file) == RunFileState.AVAILABLE else None
+    path = (project_service.repo.get_report_by_execution(execution_id) or {}).get(path_key)
+    return Path(path) if path and Path(path).is_file() else None
+
+
+def _rebuilt_report(project_id: UUID, execution_id: UUID, kind: str, missing: str) -> bytes:
+    """Spec 0026, AC-17: built from the database on every request, and not stored."""
+    from backend.services.report_service import ReportService
+
     result = project_service.get_execution_result(project_id, execution_id)
-    file_path = find_run_artifact(result.trace_path) if result else None
-    if not file_path:
-        raise HTTPException(status_code=404, detail="Trace not found")
-    return FileResponse(file_path, filename=file_path.name, headers=_ARTIFACT_HEADERS)
+    end_request_session()  # building takes a while (spec 0022)
+    if not result:
+        raise HTTPException(status_code=404, detail=missing)
+    content = None
+    try:
+        content = ReportService().rebuild_report(project_id, result, kind)
+    except Exception:
+        logger.exception("Report could not be rebuilt: execution_id=%s kind=%s", execution_id, kind)
+    if content is None:
+        raise HTTPException(status_code=500, detail="The report could not be built")
+    return content
+
+
+def _send_report(
+    project_id: UUID, execution_id: UUID, kind: str, path_key: str, media_type: str, request: Request,
+    missing: str, headers: dict[str, str],
+) -> Response:
+    # Reports are looked up by execution ID alone, so check ownership first.
+    _require_execution_in_project(project_id, execution_id)
+    # The failure analysis replaces a report, so the browser always asks again.
+    headers = {"Cache-Control": "private, no-cache", **headers}
+    report = _available_report(execution_id, kind, path_key)
+    if isinstance(report, RunFile):
+        return _send_run_file(report, None, request, missing, headers)
+    if report:
+        return FileResponse(report, media_type=media_type, headers=headers)
+    return Response(_rebuilt_report(project_id, execution_id, kind, missing), media_type=media_type, headers=headers)
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/pdf")
 def get_execution_pdf(
     project_id: UUID,
     execution_id: UUID,
+    request: Request,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
 ):
-    # Reports are looked up by execution ID alone, so check ownership first.
-    _require_execution_in_project(project_id, execution_id)
-    repo = project_service.repo
-    report_info = repo.get_report_by_execution(execution_id)
-    if report_info:
-        pdf_path = report_info.get("pdf_path")
-        if pdf_path and Path(pdf_path).exists():
-            return FileResponse(pdf_path, filename=Path(pdf_path).name, headers=_ARTIFACT_HEADERS)
-                
-    # If not found, try to compile on the fly
-    result = project_service.get_execution_result(project_id, execution_id)
-    if result:
-        from backend.services.report_service import ReportService
-        try:
-            # Use engine selection method to respect feature flag
-            r_info = ReportService().compile_reports_with_engine_selection(project_id, result)
-            pdf_path = r_info.get("pdf_path")
-            if pdf_path and Path(pdf_path).exists():
-                return FileResponse(pdf_path, filename=Path(pdf_path).name, headers=_ARTIFACT_HEADERS)
-        except Exception as compile_err:
-            print(f"[On-the-fly PDF compile error]: {compile_err}")
-            
-    raise HTTPException(status_code=404, detail="PDF report not found")
+    return _send_report(
+        project_id, execution_id, KIND_REPORT_PDF, "pdf_path", "application/pdf", request,
+        "PDF report not found", {**_ARTIFACT_HEADERS, **_download_as(f"report_{execution_id}.pdf")},
+    )
 
 
 # Names in a report come from tested sites and users, so its scripts stay off,
@@ -3197,38 +3372,13 @@ REPORT_HEADERS = {"Content-Security-Policy": "script-src 'none'; object-src 'non
 def get_execution_html(
     project_id: UUID,
     execution_id: UUID,
+    request: Request,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
 ):
-    _require_execution_in_project(project_id, execution_id)
-    repo = project_service.repo
-    report_info = repo.get_report_by_execution(execution_id)
-    print(f"[API] get_execution_html called for execution {execution_id}")
-    print(f"[API] report_info from repository: {report_info}")
-    if report_info:
-        html_path = report_info.get("html_path")
-        engine = report_info.get("engine", "unknown")
-        print(f"[API] html_path: {html_path}")
-        print(f"[API] engine: {engine}")
-        if html_path and Path(html_path).exists():
-            print(f"[API] Serving HTML from: {html_path}")
-            return FileResponse(html_path, headers=REPORT_HEADERS)
-        else:
-            print(f"[API] HTML path does not exist: {html_path}")
-                
-    # If not found, try to compile on the fly
-    result = project_service.get_execution_result(project_id, execution_id)
-    if result:
-        from backend.services.report_service import ReportService
-        try:
-            # Use engine selection method to respect feature flag
-            r_info = ReportService().compile_reports_with_engine_selection(project_id, result)
-            html_path = r_info.get("html_path")
-            if html_path and Path(html_path).exists():
-                return FileResponse(html_path, headers=REPORT_HEADERS)
-        except Exception as compile_err:
-            print(f"[On-the-fly HTML compile error]: {compile_err}")
-            
-    raise HTTPException(status_code=404, detail="HTML report not found")
+    return _send_report(
+        project_id, execution_id, KIND_REPORT_HTML, "html_path", "text/html", request,
+        "HTML report not found", REPORT_HEADERS,
+    )
 
 
 @app.get("/api/v1/projects/{project_id}/batches/{batch_id}/html")
@@ -3260,23 +3410,30 @@ def get_execution_junit(
     execution_id: UUID,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
 ):
-    _require_execution_in_project(project_id, execution_id)
-    repo = project_service.repo
-    report_info = repo.get_report_by_execution(execution_id)
-    if report_info:
-        junit_path = report_info.get("junit_path")
-        if junit_path and Path(junit_path).exists():
-            # Spec 0013, AC-7, AC-11: the visual suite follows the live review state.
-            from backend.services import visual_report_section
+    # Spec 0013, AC-7, AC-11: the visual suite follows the live review state.
+    from backend.services import visual_report_section
 
-            report = visual_report_section.get_visual_report_by_execution(project_id, execution_id)
-            content = visual_report_section.with_live_visual_junit(Path(junit_path).read_bytes(), report)
-            return Response(
-                content=content,
-                media_type="text/xml",
-                headers={"Content-Disposition": f'attachment; filename="{Path(junit_path).name}"', **_ARTIFACT_HEADERS},
-            )
-    raise HTTPException(status_code=404, detail="JUnit XML report not found")
+    _require_execution_in_project(project_id, execution_id)
+    missing = "JUnit XML report not found"
+    report = _available_report(execution_id, KIND_REPORT_JUNIT, "junit_path")
+    if isinstance(report, RunFile):
+        end_request_session()  # storage may be slow (spec 0022)
+        try:
+            content = RunFileService().read(report)
+        except StorageObjectMissing:
+            raise HTTPException(status_code=404, detail=missing)
+        except StorageUnavailable:
+            return JSONResponse(status_code=503, headers=_ARTIFACT_HEADERS, content={"code": "STORAGE_UNAVAILABLE"})
+    elif report:
+        content = report.read_bytes()
+    else:
+        content = _rebuilt_report(project_id, execution_id, KIND_REPORT_JUNIT, missing)
+    visual = visual_report_section.get_visual_report_by_execution(project_id, execution_id)
+    return Response(
+        content=visual_report_section.with_live_visual_junit(content, visual),
+        media_type="text/xml",
+        headers={**_ARTIFACT_HEADERS, **_download_as(f"junit_{execution_id}.xml")},
+    )
 
 
 @app.get("/api/v1/projects/{project_id}/traces")

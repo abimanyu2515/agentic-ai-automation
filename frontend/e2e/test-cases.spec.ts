@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { type Page, expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
@@ -229,6 +230,28 @@ test('an unapproved case blocks a batch, and scripts are written before it runs 
   ]);
 });
 
+test('one test case exports from its row, and several from the selection', async ({ page }) => {
+  const { writes } = await fakeBackend(page);
+  await page.goto(at('test-cases'));
+  const save = async (name: string) => {
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name, exact: true }).click()]);
+    return { name: download.suggestedFilename(), text: await readFile(await download.path(), 'utf8') };
+  };
+  const one = await save('Export Case t1');
+  expect(one.name).toBe('test-case-T1-REF.csv');
+  expect(one.text).toContain('"T1-REF","Case t1","","1. Open t1\n2. Sign in","Result of t1","REQ-1: Login","Scenario s1"');
+  expect(one.text).not.toContain('Case t3');
+
+  await expect(page.getByRole('button', { name: 'Export selected' })).toBeDisabled();
+  await page.getByRole('checkbox', { name: 'Select Case t1' }).click();
+  await page.getByRole('checkbox', { name: 'Select Case t3' }).click();
+  const several = await save('Export selected');
+  expect(several.name).toMatch(/^test-cases-\d{4}-\d{2}-\d{2}\.csv$/);
+  for (const title of ['Case t1', 'Case t3']) expect(several.text).toContain(title);
+  expect(several.text).not.toContain('<img');
+  expect(writes).toEqual([]);
+});
+
 test('generation goes on when you leave', async ({ page }) => {
   const { finishGenerating } = await fakeBackend(page);
   await page.goto(at('test-cases'));
@@ -262,7 +285,7 @@ test('the agents panel folds when the work finishes and opens again on a click',
   await expect(body).toBeVisible();
 });
 
-test('a role that may only look sees no action', async ({ page }) => {
+test('a role that may only look can export and do nothing else', async ({ page }) => {
   await fakeBackend(page, { permissions: ['TestCases.view', 'Scenarios.view', 'Requirements.view'] });
   await page.goto(at('test-cases'));
   await page.getByRole('button', { name: 'Case t3', exact: true }).click();
@@ -271,7 +294,9 @@ test('a role that may only look sees no action', async ({ page }) => {
   for (const name of [/Generate/, /Approve/, /Reject/, /Run/, /Accept/, 'Edit', 'Delete', 'Add comment']) {
     await expect(main.getByRole('button', { name })).toHaveCount(0);
   }
-  await expect(main.getByRole('checkbox')).toHaveCount(0);
+  await expect(main.getByRole('checkbox', { name: 'Record video' })).toHaveCount(0);
+  await main.getByRole('checkbox', { name: 'Select Case t3' }).click();
+  await expect(main.getByRole('button', { name: 'Export selected' })).toBeEnabled();
   await expect(main.getByRole('link', { name: /workspace|Review queue/ })).toHaveCount(0);
 });
 

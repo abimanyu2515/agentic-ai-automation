@@ -85,8 +85,8 @@ class InMemoryHealingDigestStore(HealingDigestStore):
 class JsonHealingDigestStore(HealingDigestStore):
     _file_lock = threading.Lock()
 
-    def __init__(self, path: Path | str = HEALING_DIGEST_STORE_PATH):
-        self.path = Path(path)
+    def __init__(self, path: Path | str | None = None):
+        self.path = Path(path or HEALING_DIGEST_STORE_PATH)
 
     def add(self, entry: dict) -> None:
         with self._file_lock:

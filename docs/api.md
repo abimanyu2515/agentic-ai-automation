@@ -10,6 +10,8 @@ Authentication: JWT Bearer token in the `Authorization` header, or the login coo
 
 Each request uses one database connection at most. When none frees up within `repository.pool_timeout` (30 seconds by default), any route answers `503` with the header `Retry-After: 5` and the body `{"detail": "The server is busy, try again shortly"}`, and the server logs one warning, `Database pool exhausted: <pool status>`. Wait and retry. A stream that already started cannot answer `503`; it only logs the same warning. A streaming route (the execution and batch streams, the chat replies) finishes its checks and frees its connection before it starts streaming, so an open stream holds none.
 
+When the database itself can't be reached (spec 0026), a route answers `503` with `Retry-After: 5` and `{"detail": "The database can't be reached, try again shortly"}`. At startup the server stops instead, with a message that names the database host.
+
 ## Access control on data changing routes
 
 Spec 0009. Every `POST`, `PUT`, `PATCH`, and `DELETE` route checks its caller. The only open ones are `POST /auth/login` and `POST /auth/refresh`. A pytest route audit (`backend/tests/test_route_audit.py`) fails when a new data changing route has no login or secret check.
@@ -131,7 +133,7 @@ Spec 0020. Every `GET` route checks its caller too: `401` without a login (a Bea
 | `/projects/{id}/script-generation-jobs/{jid}` | `Playwright.view` | access, owns the job |
 | `/projects/{id}/releases`, `/cycles`, `/releases/{rid}/cycles` | `Executions.view` | access; release cycles resolve the project from the release |
 | `/projects/{id}/executions` | `Executions.view` | access; or the secret |
-| `/projects/{id}/executions/{eid}` and its `/screenshot`, `/screenshot(s)/{name}`, `/video`, `/trace`, `/pdf`, `/html`, `/junit` | `Executions.view` | access, owns the execution |
+| `/projects/{id}/executions/{eid}` and its `/files`, `/screenshot`, `/screenshot(s)/{name}`, `/video`, `/trace`, `/pdf`, `/html`, `/junit` | `Executions.view` | access, owns the execution |
 | `/executions/{eid}` | `Executions.view` | project from the execution; or the secret. Returns the saved run plus `project_id` |
 | `/api/artifacts/{eid}/screenshot(s)/{name}` (no `/v1`) | `Executions.view` | project from the execution |
 | `/projects/{id}/traces` | `Executions.view` | access |
@@ -1653,6 +1655,53 @@ Returns all configuration sections (LLM, Workflow, Browser, RAG, Generation, Eva
 ```
 
 `llm_roles` is read only and comes from the `GENERATION_LLM_*`, `ANALYSIS_LLM_*`, `CHAT_LLM_*`, and `RETRIEVAL_LLM_*` variables in `.env` (specs 0003, 0005, and 0006). Any unset `CHAT_LLM_*` value falls back to the resolved analysis role; the chat pool has its own limits (`CHAT_LLM_MAX_CONCURRENT` 4, `CHAT_LLM_COOLDOWN_SECONDS` 60, `CHAT_LLM_MAX_WAIT_SECONDS` 30). The `retrieval` role (spec 0006) works the same way from `RETRIEVAL_LLM_*`, with its own limits (2, 30, 20); it grades and rewrites inside the workflow retrieval stage, and its usage is recorded under agent `knowledge_retrieval_agent`. `chat_enabled` mirrors `CHAT_ENABLED`; the frontend shows the chat button only when it is true. API keys and base URLs are never returned. `GET /api/v1/projects/{project_id}/traces` also returns `llm_roles` with each role's provider and models; its `model` and `provider` fields show the analysis role. Its `total_calls`, token, cost and per agent `traces` figures are the project's real recorded usage (see [Token Usage](#token-usage)).
+
+### List Run Files
+
+```
+GET /api/v1/projects/{project_id}/executions/{execution_id}/files
+```
+
+The files a run captured, and whether they still exist (spec 0026). `kind` is `screenshot`, `video`, `trace`, `report_html`, `report_pdf`, or `report_junit`. A file that is not listed was never captured. A run from before this route lists the screenshots still on disk, with `expires_at` as `null`, because they never expire. A removed report has no `url` here, but its own address still works, as described below.
+
+**Access**: `Executions.view` and project access. `404` when the run is not in the project.
+
+**Response**: `200`
+
+```json
+{
+  "items": [
+    {
+      "kind": "screenshot",
+      "file_name": "step-01-goto.png",
+      "state": "available | removed_age | removed_space",
+      "url": "string, or null for a removed file",
+      "size_bytes": 48213,
+      "expires_at": "2026-12-25T10:00:00+00:00"
+    }
+  ],
+  "retention_days": 7
+}
+```
+
+The screenshot, `/video`, and `/trace` addresses, and their `/api/artifacts/{eid}/...` versions in the Next.js app, accept a `Range` header, so you can move a video forward and back. They have two more answers:
+
+* `410` `{"code": "FILE_EXPIRED", "reason": "age" | "space", "removed_at": "..."}` for a file that was deleted.
+* `503` `{"code": "STORAGE_UNAVAILABLE"}` when file storage can't be reached.
+
+The report addresses (`/html`, `/pdf`, `/junit`) give the same `503`, but never `410`. They answer `500` when a report can't be built. When a report was removed, the backend builds it again from the database on each request, without an LLM call, and doesn't store it. The HTML and PDF reports then say "Screenshots were removed after 7 days" (with the days you set), or "Screenshots were removed early to free space".
+
+### Read Storage Status
+
+```
+GET /api/v1/settings/storage
+```
+
+Where the app keeps its data (spec 0026). The browser tests read it and refuse to run when `database` is `supabase`.
+
+**Access**: a signed in Admin or Superadmin (`401` without a login, `403` for every other role).
+
+**Response**: `200` — `{"provider": "local", "database": "local"}`. `provider` is where run files are stored and `database` is where the tables are. Each is `local` or `supabase`.
 
 ### Save Settings
 

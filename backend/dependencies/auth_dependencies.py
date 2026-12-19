@@ -313,6 +313,17 @@ def has_permission(module: str, action: str):
     return dependency
 
 
+def require_admin(request: Request, user: UserDB = Depends(get_current_user)) -> UserDB:
+    """Admin or Superadmin only, whatever the permission matrix says (spec 0026, AC-19)."""
+    if user.role not in ALL_PROJECTS_ROLES:
+        log_refusal(user, request, "Settings", "storage", None, "no_permission")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access Denied: only an Admin or Superadmin can see storage details",
+        )
+    return user
+
+
 def authorize_project(
     user: UserDB,
     db: Session,

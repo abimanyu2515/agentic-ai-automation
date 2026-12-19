@@ -70,7 +70,10 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/project_configuration.py` | Target URL and framework normalization, project readiness, and the configuration snapshot saved with each execution |
 | `backend/services/jira_service.py` / `jira_sync_service.py` | Jira REST client, and scenario and execution result sync to Jira |
 | `backend/services/knowledge_sources.py` | Reads a project source again when an index job runs and builds the text to index (spec 0006) |
-| `backend/services/artifact_manager.py` | Safe lookup of run artifacts, and the published screenshots of each execution |
+| `backend/services/artifact_manager.py` | Safe lookup of run artifacts on disk, and of the screenshots of runs from before spec 0026 |
+| `backend/services/run_file_service.py` | Run files (spec 0026): capture, upload, read, and expiry of screenshots, videos, traces, and reports. Visual and accessibility images are not included yet |
+| `backend/services/run_file_worker.py` | The upload threads and the hourly check that deletes expired run files |
+| `backend/services/file_storage.py` | Local disk or Supabase Storage. The only code that calls Supabase Storage |
 
 ## Conventions
 
@@ -88,7 +91,10 @@ Services contain backend business behavior that supports API routes and workflow
 * `playwright_runner.py` is the only direct Playwright subprocess integration.
 * The runner refuses an unsafe script with `blocked=True`, and the result gets the category `Blocked Script`. Pass `trusted_script=True` only for the platform's own scan templates. Call `require_safe_to_save` before saving a script from a new path.
 * `script-safety.js` holds a hash of `_JS_HELPER` from `object_repository_script.py`. Update both together; `test_script_safety.py` fails otherwise.
-* The Python runner's folder is per test case and the next run overwrites it. `artifact_manager.publish_screenshots` copies each run's screenshots to its own `public/artifacts/<execution id>/` folder and fills `ExecutionResult.screenshots`, which the HTML report reads. A result that takes the caller's execution id needs `relink_screenshots`.
+* The Python runner's folder is per test case and the next run overwrites it. `RunFileService.capture` copies each run's screenshots, video, and trace as its test case ends and returns the screenshot names for `ExecutionResult.screenshots`. Call `queue_uploads` only after the result is saved. A result that takes the caller's execution id needs `relink`. Read run files through the service, never through a saved path such as `screenshot_path` or `video_path`.
+* Reports are run files too. `ReportService` builds them in a temporary folder and saves no path. `rebuild_report` makes an expired one again: it must not call an LLM, capture the file, or write to the run folder.
+* Spec 0026, task 8, before you remove local copies: with the local provider a `stored` file has only its local copy, in `data/run_files/`. Skip the removal for `LocalFileStorage`, or every run file is lost. Add a test for it.
+* Spec 0026, task 8, before you remove local copies: `RunFileService.screenshot_paths` fetches a missing copy from storage, and the report routes call it with the request's database session open. Read the rows, end the session, then fetch (spec 0022), or a few reports at once can use up the pool.
 * Hand edits and review decisions go through `ProjectService.update_test_case`, `update_test_case_script`, or `update_scenario`, which reset approvals and write the audit entry. Code that loads a test case, works for minutes, and saves it calls `keep_current_approval` first, so it can't restore a withdrawn approval.
 * A path that generates a script for one test case takes `GenerationStart.of(test_case)` first and saves through `WorkflowService._try_and_save` (or `_save_new_script` when no trial applies), never with `save_test_cases` directly.
 * `message_watcher.js` takes its rules (`visible`, `MESSAGES`, `TEXT`, `selectorsOf`) from `page_extractor.js`, which runs first with `maxCandidates: 0`. Change them there, so both agree. The page can call the watcher's binding, so check the type and size of everything it sends, and never log or show a message's text.

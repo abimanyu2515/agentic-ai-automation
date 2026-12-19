@@ -15,6 +15,8 @@ ENGINE_ROOT = FRONTEND_ROOT / "lib" / "playwright"
 ARTIFACTS_ROOT = FRONTEND_ROOT / "artifacts"
 # One folder per execution.
 PUBLIC_ARTIFACTS_ROOT = FRONTEND_ROOT / "public" / "artifacts"
+# Captured run files, by project (spec 0026). Read and written through `RunFileService` only.
+RUN_FILES_ROOT = REPO_ROOT / "data" / "run_files"
 # Saved browser sessions of the tested apps. Never under `public/`.
 SESSIONS_ROOT = ARTIFACTS_ROOT / "sessions"
 # Temporary spec files of the script type check.

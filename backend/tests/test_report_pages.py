@@ -70,11 +70,9 @@ def test_run_report_has_no_script_and_links_to_the_app_from_settings(tmp_path, m
     monkeypatch.setattr(get_settings().playwright, "workspace_url", "http://app.example.test:4000/")
     monkeypatch.setattr(report_module, "PUBLIC_ARTIFACTS_ROOT", tmp_path / "artifacts")
     monkeypatch.setattr(ReportService, "enrich_steps_with_llm", lambda self, steps, *args: steps)
-    service = ReportService(repo=repo)
-    monkeypatch.setattr(service, "reports_dir", tmp_path / "reports", raising=False)
 
-    info = service.compile_reports(project.id, run)
-    html_text = open(info["html_path"], encoding="utf-8").read()
+    built = ReportService(repo=repo).compile_reports(project.id, run, tmp_path)
+    html_text = built["report_html"].read_text(encoding="utf-8")
 
     assert "<script" not in html_text.lower()
     assert "rerun" not in html_text.lower()
@@ -130,7 +128,6 @@ def test_professional_report_without_a_link_hides_it(tmp_path):
 
 
 def test_professional_engine_fills_the_link_from_settings(tmp_path, monkeypatch):
-    from backend.config.report_config import ReportConfig
     from backend.config.settings import get_settings
     from backend.repository.project_repository import JSONProjectRepository
     from backend.services import execution_analyzer
@@ -140,13 +137,12 @@ def test_professional_engine_fills_the_link_from_settings(tmp_path, monkeypatch)
     project = repo.create_project("Shop", "", framework="playwright", target_url="https://shop.example.test")
     run = ExecutionResult(test_case_id=uuid4(), status=ExecutionStatus.FAILED, error_message="boom")
     monkeypatch.setattr(get_settings().playwright, "workspace_url", "http://app.example.test:4000")
-    monkeypatch.setattr(ReportConfig, "PROFESSIONAL_REPORT_DIR", str(tmp_path / "reports"))
     monkeypatch.setattr(
         execution_analyzer.ExecutionAnalyzer, "analyze_execution",
         lambda self, *args, **kwargs: _professional_context(execution_id=str(run.id)),
     )
 
-    info = ReportService(repo=repo)._compile_professional_reports(project.id, run)
-    html_text = open(info["html_path"], encoding="utf-8").read()
+    built = ReportService(repo=repo)._compile_professional_reports(project.id, run, tmp_path)
+    html_text = built["report_html"].read_text(encoding="utf-8")
 
     assert f'href="http://app.example.test:4000/execution/{run.id}"' in html_text

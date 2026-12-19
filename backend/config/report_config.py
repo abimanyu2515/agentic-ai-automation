@@ -41,12 +41,6 @@ class ReportConfig:
         "backend/templates"
     )
     
-    # Output directory for professional reports
-    PROFESSIONAL_REPORT_DIR: str = os.getenv(
-        "PROFESSIONAL_REPORT_DIR",
-        "data/professional_reports"
-    )
-    
     @classmethod
     def is_professional_enabled(cls) -> bool:
         """Check if professional report engine is enabled."""
@@ -81,4 +75,3 @@ class ReportConfig:
         print(f"[ReportConfig]   ENABLE_PROFESSIONAL_REPORTS: {cls.ENABLE_PROFESSIONAL_REPORTS}")
         print(f"[ReportConfig]   FALLBACK_TO_LEGACY_ON_ERROR: {cls.FALLBACK_TO_LEGACY_ON_ERROR}")
         print(f"[ReportConfig]   PROFESSIONAL_TEMPLATE_DIR: {cls.PROFESSIONAL_TEMPLATE_DIR}")
-        print(f"[ReportConfig]   PROFESSIONAL_REPORT_DIR: {cls.PROFESSIONAL_REPORT_DIR}")

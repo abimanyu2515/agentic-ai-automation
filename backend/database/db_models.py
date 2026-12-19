@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from uuid import uuid4
-from sqlalchemy import Column, String, Text, Float, Boolean, DateTime, ForeignKey, Integer, JSON, UniqueConstraint, Index, CheckConstraint, text
+from sqlalchemy import BigInteger, Column, String, Text, Float, Boolean, DateTime, ForeignKey, Integer, JSON, UniqueConstraint, Index, CheckConstraint, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from backend.database.db import Base
@@ -951,3 +951,37 @@ class GoldenScoreDB(Base):
     golden_set_fingerprint = Column(String(64), nullable=False)
     ai_provenance = Column(JSON, nullable=False, default=dict)
     scored_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class RunFileDB(Base):
+    """One file a test run made, and where it is in its life (spec 0026)."""
+    __tablename__ = "run_files"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    # Not a foreign key: the row outlives a deleted project until its file is gone.
+    project_id = Column(UUID(as_uuid=True), nullable=False)
+    # execution, visual_report, accessibility_report, or visual_baseline.
+    owner_type = Column(String(30), nullable=False)
+    owner_id = Column(UUID(as_uuid=True), nullable=False)
+    kind = Column(String(30), nullable=False)
+    file_name = Column(String(255), nullable=False)
+    # `{project_id}/{id}{extension}`: Storage limits the characters in a name.
+    object_path = Column(String(300), nullable=False)
+    content_type = Column(String(100), nullable=False)
+    size_bytes = Column(BigInteger, nullable=False)
+    # pending, stored, failed, skipped, or expired.
+    status = Column(String(20), nullable=False)
+    attempts = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    # An error class and HTTP status only, never an address or key.
+    last_error = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    # Empty means an active visual baseline, which never expires.
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("uq_run_files_owner_file", "owner_type", "owner_id", "kind", "file_name", unique=True),
+        Index("uq_run_files_object_path", "object_path", unique=True),
+        Index("ix_run_files_status_expires_at", "status", "expires_at"),
+        Index("ix_run_files_project_id", "project_id"),
+    )
