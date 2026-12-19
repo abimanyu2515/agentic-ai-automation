@@ -1,4 +1,5 @@
 import asyncio
+import json
 import unittest.mock as mock
 
 import pytest
@@ -6,6 +7,7 @@ import pytest
 from backend.agents import script_generator_agent as agent
 from backend.agents.script_generator_agent import AgentDecision, generate_accurate_test_script
 from backend.services.llm import LLMServiceError
+from backend.services.page_extractor import PageElement, PageState
 
 
 class _FakeLocator:
@@ -13,9 +15,8 @@ class _FakeLocator:
         self.page = page
         self.selector = selector
 
-    @property
-    def first(self):
-        return self
+    async def count(self):
+        return self.page.match_counts.get(self.selector, 1)
 
     async def fill(self, value, timeout):
         if self.selector not in self.page.valid_selectors:
@@ -49,6 +50,7 @@ class _FakePage:
         self.valid_selectors = {'[data-test="username"]', "#login", "#cc_type"}
         self.actions = []
         self.visited = None
+        self.match_counts = {}
         self.options = {
             "#cc_type": [["Select Credit Card Type", ""], ["VISA", "VISA"], ["Master Card", "MAST"]],
         }
@@ -58,6 +60,9 @@ class _FakePage:
 
     async def wait_for_timeout(self, ms):
         return None
+
+    async def evaluate(self, script):
+        return None  # the message watcher has nothing to report
 
     def locator(self, selector):
         return _FakeLocator(self, selector)
@@ -73,6 +78,12 @@ class _FakeBrowser:
 
     async def new_page(self):
         return self.page
+
+    async def expose_binding(self, name, callback):
+        return None
+
+    async def add_init_script(self, script):
+        return None
 
     async def close(self):
         self.closed = True
@@ -109,6 +120,11 @@ class _ScriptedLLM:
         decision = self.decisions.pop(0)
         if isinstance(decision, Exception):
             raise decision
+        # The tests name a selector; the model names the ref listed beside it.
+        decision = dict(decision)
+        selector = decision.pop("selector", None)
+        if selector:
+            decision["element_ref"] = _ref(user, selector)
         return response_model(**decision)
 
     def generate(self, *, system, user, **kwargs):
@@ -116,25 +132,41 @@ class _ScriptedLLM:
         return self.final_text
 
 
-async def _fake_page_state(page):
-    return {"aria_snapshot": "- textbox", "interactive_elements": [{"recommendedSelector": "#login"}]}
+_LISTED = (
+    '[data-test="username"]', "#login", "#cc_type", "#missing", "#nav_automobile", "label:has(#selectsilver)",
+)
+
+
+def _state(selectors, first_ref, **kwargs):
+    """Elements named after their selector, so a test can find the ref of one."""
+    elements = [
+        PageElement(ref=f"e{first_ref + index}", role="button", name=selector, selector=selector)
+        for index, selector in enumerate(selectors)
+    ]
+    return PageState(outline="- textbox", elements=elements, total=len(elements), **kwargs)
+
+
+async def _fake_extract(page, focus_text, offset=0, first_ref=1, settle=True):
+    return _state(_LISTED, first_ref)
+
+
+def _listed(prompt):
+    return [json.loads(line) for line in prompt.splitlines() if line.startswith('{"ref"')]
+
+
+def _ref(prompt, selector):
+    return next(element["ref"] for element in _listed(prompt) if element["name"] == selector)
 
 
 def _decision(action, selector="", value=None):
-    return {
-        "action": action,
-        "selector": selector,
-        "value": value,
-        "ts_playwright_code": f"await page.locator('{selector}').{action}();",
-        "reasoning": "test",
-    }
+    return {"action": action, "selector": selector, "value": value, "reasoning": "test"}
 
 
 def _run(llm, steps, **kwargs):
     page = _FakePage()
     browser = _FakeBrowser(page)
     with mock.patch.object(agent, "async_playwright", lambda: _FakePlaywright(browser)), \
-         mock.patch.object(agent, "extract_page_state", _fake_page_state):
+         mock.patch.object(agent, "extract_page", _fake_extract):
         script = asyncio.run(
             generate_accurate_test_script(
                 "https://app.example.test/", steps, "Login", llm=llm, **kwargs
@@ -169,7 +201,8 @@ def test_records_only_verified_actions_and_self_heals_failed_locator():
     assert "Timeout waiting for #missing" in llm.prompts[3]
     # Only verified selectors reach the synthesis trace.
     assert "#missing" not in llm.synthesis_prompt
-    assert "#login" in llm.synthesis_prompt
+    # The locator is written by code, from the element the model picked.
+    assert "await page.locator('#login').click();" in llm.synthesis_prompt
     assert "Action: Click login | Test Data: N/A | Expected: N/A" in llm.prompts[2]
 
 
@@ -190,7 +223,7 @@ def test_browser_closes_when_llm_fails():
 
     browser = _FakeBrowser(_FakePage())
     with mock.patch.object(agent, "async_playwright", lambda: _FakePlaywright(browser)), \
-         mock.patch.object(agent, "extract_page_state", _fake_page_state), \
+         mock.patch.object(agent, "extract_page", _fake_extract), \
          pytest.raises(RuntimeError, match="LLM down"):
         asyncio.run(
             generate_accurate_test_script("https://app.example.test/", ["Open page"], llm=_FailingLLM())
@@ -207,16 +240,15 @@ def test_requires_target_url_and_steps():
 
 def test_agent_decision_rejects_unknown_action():
     with pytest.raises(Exception):
-        AgentDecision(**_decision("hover", "#x"))
+        AgentDecision(action="hover", element_ref="e1")
 
 
-def test_agent_decision_accepts_done_without_selector():
-    # Many models send null or omit selector when a step is finished.
-    assert AgentDecision(action="done", selector=None).selector is None
-    assert AgentDecision(action="done").ts_playwright_code == ""
+def test_agent_decision_accepts_done_without_a_reference():
+    # Many models send null or omit the reference when a step is finished.
+    assert AgentDecision(action="done", element_ref=None).element_ref is None
 
 
-def test_action_without_selector_is_fed_back_as_error():
+def test_action_without_a_reference_is_fed_back_as_error():
     llm = _ScriptedLLM(
         [{"action": "click", "selector": None}, _decision("click", "#login"), _decision("done")],
         "import { test } from '@playwright/test';",
@@ -225,7 +257,7 @@ def test_action_without_selector_is_fed_back_as_error():
     _, page, _ = _run(llm, ["Click login"])
 
     assert page.actions == [("click", "#login", None)]
-    assert 'Action "click" needs a selector' in llm.prompts[1]
+    assert "This action needs an element_ref" in llm.prompts[1]
 
 
 def test_step_calls_use_longer_timeout_and_compact_context():
@@ -234,7 +266,76 @@ def test_step_calls_use_longer_timeout_and_compact_context():
     _run(llm, ["Open page"])
 
     assert llm.timeouts == [agent.STEP_LLM_TIMEOUT]
-    assert '{"recommendedSelector":"#login"}' in llm.prompts[0]
+    assert '{"ref":"e2","role":"button","name":"#login"}' in llm.prompts[0]
+
+
+# ---------------------------------------------------------- element references (spec 0025, AC-2, AC-3)
+
+
+def test_an_ambiguous_element_is_never_acted_on():
+    llm = _ScriptedLLM(
+        [_decision("click", "#login"), _decision("done")], "import { test } from '@playwright/test';"
+    )
+    page = _FakePage()
+    page.match_counts = {"#login": 2}
+    with mock.patch.object(agent, "async_playwright", lambda: _FakePlaywright(_FakeBrowser(page))), \
+         mock.patch.object(agent, "extract_page", _fake_extract):
+        asyncio.run(generate_accurate_test_script("https://app.example.test/", ["Click login"], llm=llm))
+
+    assert page.actions == []
+    assert "e2 now matches 2 elements" in llm.prompts[1]
+
+
+def test_a_reference_from_an_earlier_list_or_an_invented_one_is_refused():
+    stale = {"action": "click", "element_ref": "e2"}
+    llm = _ScriptedLLM(
+        [_decision("click", "#login"), stale, {"action": "click", "element_ref": "#login"}, _decision("done")],
+        "import { test } from '@playwright/test';",
+    )
+
+    _, page, _ = _run(llm, ["Click login"])
+
+    # e2 was #login before the first click; the page was read again after it.
+    assert page.actions == [("click", "#login", None)]
+    assert "e2 is from an earlier list" in llm.prompts[2]
+    assert "#login is not in Page Elements" in llm.prompts[3]
+
+
+def test_show_more_adds_the_next_group_and_keeps_the_first_usable():
+    calls = []
+
+    async def extract(page, focus_text, offset=0, first_ref=1, settle=True):
+        calls.append((focus_text, offset))
+        if offset:
+            return _state(["#login"], first_ref, next_offset=3)
+        return _state(['[data-test="username"]', "#missing"], first_ref, not_shown=1, next_offset=2)
+
+    llm = _ScriptedLLM(
+        [{"action": "show_more"}, _decision("click", "#login"), _decision("done")],
+        "import { test } from '@playwright/test';",
+    )
+    page = _FakePage()
+    with mock.patch.object(agent, "async_playwright", lambda: _FakePlaywright(_FakeBrowser(page))), \
+         mock.patch.object(agent, "extract_page", extract):
+        asyncio.run(generate_accurate_test_script("https://app.example.test/", ["Click login"], llm=llm))
+
+    assert calls == [("Click login", 0), ("Click login", 2), ("Click login", 0)]
+    assert "1 more element(s) are not shown" in llm.prompts[0]
+    assert [element["ref"] for element in _listed(llm.prompts[1])] == ["e1", "e2", "e3"]
+    assert page.actions == [("click", "#login", None)]
+
+
+def test_written_lines_use_the_locator_that_was_checked():
+    assert agent.playwright_line("click", 'a:text-is("It\'s")') == (
+        "await page.locator('a:text-is(\"It\\'s\")').click();"
+    )
+    assert agent.playwright_line("fill", "#user", agent.USERNAME_PLACEHOLDER) == (
+        "await page.locator('#user').fill(process.env.TARGET_USERNAME);"
+    )
+    assert agent.playwright_line("press", "#search") == "await page.locator('#search').press('Enter');"
+    assert agent.playwright_line("assert_text", "h1", "Welcome") == (
+        "await expect(page.locator('h1')).toContainText('Welcome');"
+    )
 
 
 def test_single_llm_failure_retries_the_step():
@@ -300,7 +401,7 @@ def test_data_driven_template_records_sample_values_and_asks_for_markers():
     browser = _FakeBrowser(page)
 
     with mock.patch.object(agent, "async_playwright", lambda: _FakePlaywright(browser)), \
-         mock.patch.object(agent, "extract_page_state", _fake_page_state):
+         mock.patch.object(agent, "extract_page", _fake_extract):
         script = asyncio.run(
             agent.generate_data_driven_template(
                 "https://app.example.test/",
@@ -340,7 +441,7 @@ def test_data_driven_template_reports_the_options_of_each_dropdown_it_picked_fro
     select_options = {}
 
     with mock.patch.object(agent, "async_playwright", lambda: _FakePlaywright(_FakeBrowser(page))), \
-         mock.patch.object(agent, "extract_page_state", _fake_page_state):
+         mock.patch.object(agent, "extract_page", _fake_extract):
         asyncio.run(
             agent.generate_data_driven_template(
                 "https://app.example.test/",
@@ -376,7 +477,7 @@ def test_data_driven_template_fills_vault_placeholders_and_passes_field_notes():
     notes = "- __TEST_DATA_02__ (tags): a list of items joined with '; '"
 
     with mock.patch.object(agent, "async_playwright", lambda: _FakePlaywright(_FakeBrowser(page))), \
-         mock.patch.object(agent, "extract_page_state", _fake_page_state):
+         mock.patch.object(agent, "extract_page", _fake_extract):
         asyncio.run(
             agent.generate_data_driven_template(
                 "https://app.example.test/",
@@ -486,7 +587,7 @@ class _SequencedLLM(_ScriptedLLM):
 def _record_choice_template(llm):
     page = _FactsPage()
     with mock.patch.object(agent, "async_playwright", lambda: _FakePlaywright(_FakeBrowser(page))), \
-         mock.patch.object(agent, "extract_page_state", _fake_page_state):
+         mock.patch.object(agent, "extract_page", _fake_extract):
         script = asyncio.run(
             agent.generate_data_driven_template(
                 "https://app.example.test/",
@@ -614,16 +715,23 @@ def test_a_failing_resolver_keeps_raw_selectors_and_recording_goes_on():
 
 
 def test_a_failed_action_records_no_key():
+    looked_up = []
+
+    async def resolve(page, selector):
+        looked_up.append(selector)
+        return {"#missing": "home.missing", "#login": "home.login"}[selector]
+
     llm = _ScriptedLLM(
         [_decision("click", "#missing"), _decision("click", "#login"), _decision("done")],
-        "await page.locator('#missing').click();\nawait page.locator('#login').click();",
+        "await page.locator('#login').click();",
     )
 
     script, _, _ = _run(
-        llm, ["Log in"], object_resolver=_resolver({"#missing": "home.missing", "#login": "home.login"})
+        llm, ["Log in"], object_resolver=resolve
     )
 
-    assert script == "await page.locator('#missing').click();\nawait (await orx(page, 'home.login')).click();"
+    assert script == "await (await orx(page, 'home.login')).click();"
+    assert looked_up == ["#missing", "#login"]
 
 
 def test_a_selector_matched_to_two_keys_stays_raw():
@@ -636,6 +744,50 @@ def test_a_selector_matched_to_two_keys_stays_raw():
     script = keys.apply("await page.locator('#menu').click();\nawait page.locator('#login').click();")
 
     assert script == "await page.locator('#menu').click();\nawait (await orx(page, 'home.login')).click();"
+
+
+# ---------------------------------------------------------- the written script keeps to the recording
+
+
+def test_a_script_that_invents_a_locator_is_written_again():
+    invented = "import { test } from '@playwright/test';\nawait expect(page.locator('.error')).toBeVisible();"
+    good = "import { test } from '@playwright/test';\nawait page.locator(\"#login\").click();"
+    llm = _SequencedLLM([_decision("click", "#login"), _decision("done")], [invented, good])
+
+    script, _, _ = _run(llm, ["Click login"])
+
+    assert script == good
+    assert "locators that are not in the trace: locator(.error)" in llm.synthesis_prompts[1]
+
+
+def test_the_recording_is_written_out_when_the_llm_keeps_inventing_locators():
+    invented = "await page.getByText('Sign in').click();"
+    llm = _SequencedLLM(
+        [_decision("click", "#login"), _decision("done"), _decision("assert_visible", "#cc_type"), _decision("done")],
+        [invented, invented],
+    )
+
+    script, _, _ = _run(llm, ["Click login", "Verify the card form is shown"])
+
+    assert "getByText" not in script
+    assert script.index("page.goto") < script.index("page.locator('#login').click()")
+    assert "await expect(page.locator('#cc_type')).toBeVisible();" in script
+    assert script.endswith("});") and "throw" not in script
+
+
+def test_a_step_that_could_not_be_checked_makes_the_script_fail():
+    llm = _ScriptedLLM(
+        [_decision("click", "#login"), _decision("done"), *[_decision("assert_visible", "#missing")] * 6],
+        "import { test } from '@playwright/test';\ntest('Login', async ({ page }) => {\n"
+        "  await page.locator('#login').click();\n});",
+    )
+
+    script, _, _ = _run(llm, ["Click login", "Verify it's shown"])
+
+    # Left out, the script would pass without checking anything.
+    assert script.endswith(
+        "  throw new Error('Could not be recorded on the live page: step 2, Verify it\\'s shown');\n});"
+    )
 
 
 def test_live_script_records_its_prompt_versions():

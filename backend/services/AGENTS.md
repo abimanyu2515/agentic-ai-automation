@@ -18,6 +18,10 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/vault_service.py` | Encrypted project credential storage |
 | `backend/services/grounded_playwright_service.py` | Inspects the target app, generates scripts from that evidence, and validates them |
 | `backend/services/playwright_script_validation.py` | Checks generated script locators against inspected page evidence |
+| `backend/services/page_extractor.py` / `page_extractor.js` | Lists a live page's elements, most related to the step first, each with a selector that matches only it (spec 0025) |
+| `backend/services/message_watcher.py` / `message_watcher.js` | Remembers messages that show for a few seconds while a script is recorded, so a step can still check them (spec 0025) |
+| `backend/services/vanished_checks.py` | Pure functions that find a vanished message's check in a written script and put it directly after its action (spec 0025) |
+| `backend/services/script_trial_service.py` | Runs a new script once before it is saved, with one repair (spec 0025); `save_generated` keeps what a person changed meanwhile |
 | `backend/services/locator_resolver.py` | Fallback locator strategy, used only when the primary locator fails |
 | `backend/services/llm.py` | The only litellm importer; reports every completion attempt for token usage; runs the guard on every call |
 | `backend/services/ai_provenance.py` | Which model and prompt wrote stored content (spec 0017): `collect_provenance`, `stamp`, `mark_edited`; `LLMService` and `load_prompt` feed it |
@@ -86,6 +90,8 @@ Services contain backend business behavior that supports API routes and workflow
 * `script-safety.js` holds a hash of `_JS_HELPER` from `object_repository_script.py`. Update both together; `test_script_safety.py` fails otherwise.
 * The Python runner's folder is per test case and the next run overwrites it. `artifact_manager.publish_screenshots` copies each run's screenshots to its own `public/artifacts/<execution id>/` folder and fills `ExecutionResult.screenshots`, which the HTML report reads. A result that takes the caller's execution id needs `relink_screenshots`.
 * Hand edits and review decisions go through `ProjectService.update_test_case`, `update_test_case_script`, or `update_scenario`, which reset approvals and write the audit entry. Code that loads a test case, works for minutes, and saves it calls `keep_current_approval` first, so it can't restore a withdrawn approval.
+* A path that generates a script for one test case takes `GenerationStart.of(test_case)` first and saves through `WorkflowService._try_and_save` (or `_save_new_script` when no trial applies), never with `save_test_cases` directly.
+* `message_watcher.js` takes its rules (`visible`, `MESSAGES`, `TEXT`, `selectorsOf`) from `page_extractor.js`, which runs first with `maxCandidates: 0`. Change them there, so both agree. The page can call the watcher's binding, so check the type and size of everything it sends, and never log or show a message's text.
 * Never persist passwords or use a global application URL in place of the selected project's target URL.
 * The chat assistant is a service level loop, not a `WorkflowState` agent. Pass every dependency through its constructor so tests inject an LLM stub and an in memory store.
 * The chat model can only propose an action through a `propose_<type>` tool. Nothing runs until the user confirms, and confirm runs the saved `params`, never values the browser sends.

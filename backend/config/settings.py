@@ -132,6 +132,20 @@ class PlaywrightConfig(BaseModel):
     env_passthrough: list[str] = []
 
 
+class PageExtractionConfig(BaseModel):
+    """What the live page reader shows the model at each step (spec 0025)."""
+    max_elements: int = Field(default=120, ge=1)
+    max_element_chars: int = Field(default=16000, ge=1000)
+    max_outline_chars: int = Field(default=6000, ge=0)
+    settle_timeout_ms: int = Field(default=10000, ge=0)
+    min_message_visible_ms: int = Field(default=1000, ge=0)
+
+
+class ScriptTrialConfig(BaseModel):
+    """The run that checks a newly generated script (spec 0025)."""
+    enabled: bool = True
+
+
 class LangSmithConfig(BaseModel):
     """LangSmith tracing configuration.
     
@@ -373,6 +387,8 @@ class Settings(BaseSettings):
     rag: RAGConfig = RAGConfig()
     evaluation: EvaluationConfig = EvaluationConfig()
     playwright: PlaywrightConfig = PlaywrightConfig()
+    page_extraction: PageExtractionConfig = PageExtractionConfig()
+    script_trial: ScriptTrialConfig = ScriptTrialConfig()
     langsmith: LangSmithConfig = LangSmithConfig()
     jira: JiraConfig = JiraConfig()
     object_repository: ObjectRepositoryConfig = ObjectRepositoryConfig()

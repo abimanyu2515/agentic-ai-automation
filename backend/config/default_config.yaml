@@ -64,6 +64,18 @@ playwright:
   # get the rest of the server environment. Do not list secrets here.
   env_passthrough: []
 
+page_extraction:
+  # What the live page reader shows the model at each step of a recording (spec 0025).
+  max_elements: 120            # most relevant to the step first; the model can ask for more
+  max_element_chars: 16000
+  max_outline_chars: 6000
+  settle_timeout_ms: 10000     # longest wait for a page to stop adding elements
+  min_message_visible_ms: 1000 # a message shown for less time is too brief to check in a script
+
+script_trial:
+  # Run each new script once on a safe test project, and repair it once if it fails (spec 0025).
+  enabled: true
+
 repository:
   provider: json           # json | postgres
   database_url: postgresql+psycopg2://postgres:postgres@localhost:5432/agentic_ai

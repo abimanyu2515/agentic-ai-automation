@@ -1,0 +1,125 @@
+{
+  "sites": [
+    {
+      "key": "tricentis",
+      "project_id": "00000000-0000-4025-8000-000000000001",
+      "name": "Tricentis Vehicle Insurance",
+      "target_url": "https://sampleapp.tricentis.com/101/",
+      "needs_login": false,
+      "cases": [
+        {
+          "id": "00000000-0000-4025-8000-000000000101",
+          "title": "Automobile vehicle data is accepted",
+          "steps": [
+            "Open Automobile from the navigation menu",
+            "Select make BMW, enter engine performance 110 and date of manufacture 01/15/2020",
+            "Select 5 seats and fuel type Petrol",
+            "Enter list price 30000, license plate number ABC123 and annual mileage 10000",
+            "Click Next and verify that the Enter Insurant Data form shows its First Name field"
+          ],
+          "expected_result": "The Enter Insurant Data form is shown"
+        },
+        {
+          "id": "00000000-0000-4025-8000-000000000102",
+          "title": "Insurant data leads to the product data form",
+          "steps": [
+            "Open Automobile from the navigation menu",
+            "Open the Enter Insurant Data tab",
+            "Enter first name Anna, last name Miller and date of birth 04/12/1990",
+            "Select country Germany, enter zip code 10115 and select occupation Employee",
+            "Select the hobby Speeding",
+            "Click Next and verify that the Enter Product Data form shows its Start Date field"
+          ],
+          "expected_result": "The Enter Product Data form is shown"
+        },
+        {
+          "id": "00000000-0000-4025-8000-000000000103",
+          "title": "Engine performance above the limit is rejected",
+          "steps": [
+            "Open Automobile from the navigation menu",
+            "Enter engine performance 3000 and stay in the field",
+            "Verify that the message 'Must be a number between 1 and 2000' is shown"
+          ],
+          "expected_result": "The engine performance field shows its range error"
+        }
+      ]
+    },
+    {
+      "key": "adactin",
+      "project_id": "00000000-0000-4025-8000-000000000002",
+      "name": "Adactin Hotel App",
+      "target_url": "https://adactinhotelapp.com/",
+      "needs_login": true,
+      "cases": [
+        {
+          "id": "00000000-0000-4025-8000-000000000201",
+          "title": "A valid login opens the hotel search",
+          "steps": [
+            "Log in with the project's username and password",
+            "Verify that the Search Hotel form is shown"
+          ],
+          "expected_result": "The Search Hotel form is shown"
+        },
+        {
+          "id": "00000000-0000-4025-8000-000000000202",
+          "title": "A hotel search lists matching hotels",
+          "steps": [
+            "Log in with the project's username and password",
+            "Select location Sydney, hotel Hotel Creek and room type Standard",
+            "Click Search and verify that the Select Hotel list shows Hotel Creek"
+          ],
+          "expected_result": "The Select Hotel list shows Hotel Creek"
+        },
+        {
+          "id": "00000000-0000-4025-8000-000000000203",
+          "title": "A hotel search without a location is rejected",
+          "steps": [
+            "Log in with the project's username and password",
+            "Leave the location empty and click Search",
+            "Verify that the message 'Please Select a Location' is shown"
+          ],
+          "expected_result": "The location field shows its required message"
+        }
+      ]
+    },
+    {
+      "key": "lambdatest",
+      "project_id": "00000000-0000-4025-8000-000000000003",
+      "name": "LambdaTest Playground Store",
+      "target_url": "https://ecommerce-playground.lambdatest.io/",
+      "needs_login": false,
+      "cases": [
+        {
+          "id": "00000000-0000-4025-8000-000000000301",
+          "title": "Search finds a product",
+          "steps": [
+            "Search for iPhone with the search box in the page header",
+            "Verify that the results page has the heading 'Search - iPhone' and lists a product named iPhone"
+          ],
+          "expected_result": "The results list a product named iPhone"
+        },
+        {
+          "id": "00000000-0000-4025-8000-000000000302",
+          "title": "A product can be added to the cart",
+          "steps": [
+            "Search for HTC Touch HD with the search box in the page header",
+            "Open the product page of the first result",
+            "Click Add to Cart",
+            "Verify that a message says HTC Touch HD was added to the shopping cart"
+          ],
+          "expected_result": "A message confirms the product was added to the cart"
+        },
+        {
+          "id": "00000000-0000-4025-8000-000000000303",
+          "title": "A category opens from the category menu",
+          "steps": [
+            "Open the Shop by Category menu",
+            "Choose the category Phone, Tablets & Ipod",
+            "Verify that the page heading is 'Phone, Tablets & Ipod'"
+          ],
+          "expected_result": "The category page is shown"
+        }
+      ]
+    }
+  ]
+}

@@ -379,15 +379,6 @@ def test_covered_checkbox_input_click_is_intercepted():
     assert _with_page(_OPTION_CONTROLS_PAGE, click_input) == "intercepted"
 
 
-def test_recorder_element_list_includes_option_labels():
-    from backend.agents.dom_distiller import extract_page_state
-
-    state = _with_page(_OPTION_CONTROLS_PAGE, extract_page_state)
-    labels = [e["recommendedSelector"] for e in state["interactive_elements"] if e["tag"] == "label"]
-    assert "label:has(#speeding)" in labels
-    assert 'label:has(input[name="size"][value="S"])' in labels
-
-
 def test_visible_text_skips_svg_icons_instead_of_failing():
     agent = ApplicationReconnaissanceAgent()
     texts = _with_page(_SVG_PAGE, lambda page: agent._extract_visible_text(page, []))

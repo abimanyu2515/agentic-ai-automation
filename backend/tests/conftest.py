@@ -513,3 +513,14 @@ def sign_in(rbac_db):
 
     yield make
     app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.fixture(autouse=True)
+def _no_script_trials():
+    """New scripts are not tried in a real browser (spec 0025). A test of trials passes `enabled=True`."""
+    from backend.services.script_trial_service import ScriptTrialService
+
+    original = ScriptTrialService.enabled
+    ScriptTrialService.enabled = property(lambda self: bool(self._enabled))
+    yield
+    ScriptTrialService.enabled = original

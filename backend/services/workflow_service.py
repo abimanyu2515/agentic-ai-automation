@@ -35,6 +35,7 @@ from backend.services.script_safety import (
     require_safe_to_save,
     safety_issues,
 )
+from backend.services.script_trial_service import GenerationStart, ScriptTrialService, save_generated, set_result
 from backend.services.playwright_script_validation import (
     validate_playwright_script,
     validate_step_order,
@@ -91,13 +92,15 @@ def _test_case_generation_lock(
 
 
 class WorkflowService:
-    def __init__(self, inspector=None, script_generator=None, template_recorder=None):
+    def __init__(self, inspector=None, script_generator=None, template_recorder=None, trial_service=None):
         # Read only page inspector for grounded script generation; injectable for tests.
         self.inspector = inspector
         # Live-browser script generator coroutine; injectable so tests skip the browser and LLM.
         self.script_generator = script_generator
         # Live-browser data-driven template coroutine; injectable for the same reason.
         self.template_recorder = template_recorder
+        # Runs each new script once before it is saved (spec 0025); injectable for the same reason.
+        self.trial_service = trial_service
 
     @property
     def repo(self):
@@ -459,6 +462,7 @@ class WorkflowService:
                     "Generate 20 unique datasets for this test case before creating its script"
                 )
 
+            started = GenerationStart.of(test_case)
             dom_context = self._read_only_page_evidence(project, test_case)
             template_recorder = self._live_template_recorder(project)
             previous_script = test_case.playwright_script
@@ -515,16 +519,7 @@ class WorkflowService:
             except UnsafeScriptError:
                 test_case.playwright_script = previous_script
                 raise
-            # A new script has not been through grounded validation yet.
-            test_case.script_validation_status = ScriptValidationStatus.UNVERIFIED
-            test_case.script_validation_attempts = 0
-            test_case.script_validation_completed_at = None
-            test_case.script_validation_diagnostic = None
-            self._flag_unknown_keys(project_id, test_case)
-            keep_current_approval(repo, test_case)
-            repo.save_test_cases([test_case])
-            self._report_saved_script(test_case)
-            return test_case
+            return self._try_and_save(project_id, project, requirement, test_case, started)
 
     def _object_repository(self):
         from backend.services.object_repository_service import ObjectRepositoryService
@@ -540,12 +535,32 @@ class WorkflowService:
                 "Unknown object repository keys: " + ", ".join(unknown)
             )[:500]
 
+    def _try_and_save(
+        self, project_id: UUID, project, requirement, test_case: TestCase, started: GenerationStart
+    ) -> TestCase:
+        """Run a new script once, then save it with the result (spec 0025, AC-9 to AC-11, AC-20)."""
+        trial = self.trial_service or ScriptTrialService(self.repo)
+        trial.check(project, requirement, test_case, started)
+        return self._save_new_script(project_id, test_case, started)
+
+    def _save_new_script(self, project_id: UUID, test_case: TestCase, started: GenerationStart) -> TestCase:
+        if test_case.script_validation_status == ScriptValidationStatus.UNVERIFIED:
+            self._flag_unknown_keys(project_id, test_case)
+        saved = save_generated(self.repo, test_case, started)
+        if saved is test_case:
+            self._report_saved_script(test_case)
+        return saved
+
     @staticmethod
     def _report_saved_script(test_case: TestCase) -> None:
+        outcome = {
+            ScriptValidationStatus.VALIDATED: "passed its trial run",
+            ScriptValidationStatus.FAILED: "failed its trial run",
+        }.get(test_case.script_validation_status, "not validated by a full run yet")
         record_activity(
             "Script Validator",
             f'"{test_case.title}": script saved ({script_size(test_case.playwright_script or "")}) · '
-            "not validated by a full run yet"
+            f"{outcome}"
             + (" · uses unknown object repository keys" if (test_case.script_validation_diagnostic or "").startswith("Unknown object repository keys") else ""),
         )
 
@@ -987,12 +1002,13 @@ class WorkflowService:
             # script keeps one test per dataset instead of LLM-chosen values.
             if project.target_url and not self._has_full_test_data(test_case):
                 return self._generate_live_verified_script(
-                    project_id, project.target_url, test_case, automation_framework
+                    project, requirement, test_case, automation_framework
                 )
             return self._generate_data_driven_script(
                 project_id, requirement.id, test_case, automation_framework
             )
 
+        started = GenerationStart.of(test_case)
         test_case.automation_framework = automation_framework
         state = WorkflowState(
             project_id=project_id,
@@ -1003,21 +1019,22 @@ class WorkflowService:
         state = PlaywrightAgent(repo=self.repo).run(state)
         updated_tc = state.generated_test_cases[0]
         require_safe_to_save(updated_tc.playwright_script)
-        self._flag_unknown_keys(project_id, updated_tc)
-        keep_current_approval(self.repo, updated_tc)
-        self.repo.save_test_cases([updated_tc])
-        self._report_saved_script(updated_tc)
-        return updated_tc
+        # No trial: this path has no target URL, or writes for another framework.
+        set_result(updated_tc, ScriptValidationStatus.UNVERIFIED)
+        return self._save_new_script(project_id, updated_tc, started)
 
     def _generate_live_verified_script(
         self,
-        project_id: UUID,
-        target_url: str,
+        project,
+        requirement: Requirement,
         test_case: TestCase,
         automation_framework: str,
     ) -> TestCase:
         """Build a TypeScript Playwright script by running the steps on the live target app."""
         import asyncio
+
+        project_id = project.id
+        started = GenerationStart.of(test_case)
 
         from backend.services.vault_service import VaultService
 
@@ -1037,7 +1054,7 @@ class WorkflowService:
         with collect_provenance() as provenance:
             script = asyncio.run(
                 script_generator(
-                    target_url,
+                    project.target_url,
                     list(test_case.steps),
                     test_case.title,
                     username=username,
@@ -1049,16 +1066,7 @@ class WorkflowService:
         test_case.automation_framework = automation_framework
         test_case.playwright_script = script
         stamp(test_case, "script", provenance.result())
-        # A new script has not been through grounded validation yet.
-        test_case.script_validation_status = ScriptValidationStatus.UNVERIFIED
-        test_case.script_validation_attempts = 0
-        test_case.script_validation_completed_at = None
-        test_case.script_validation_diagnostic = None
-        self._flag_unknown_keys(project_id, test_case)
-        keep_current_approval(self.repo, test_case)
-        self.repo.save_test_cases([test_case])
-        self._report_saved_script(test_case)
-        return test_case
+        return self._try_and_save(project_id, project, requirement, test_case, started)
 
     @staticmethod
     def _has_full_test_data(test_case: TestCase) -> bool:

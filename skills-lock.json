@@ -97,6 +97,12 @@
       "skillPath": "skills/test/SKILL.md",
       "computedHash": "6b742c465b3e9cec898bf3621ec555faefb41fdcc0cbbf43ec0a6041fbdcb6be"
     },
+    "use-tinyfish": {
+      "source": "tinyfish-io/tinyfish-cookbook",
+      "sourceType": "github",
+      "skillPath": "skills/use-tinyfish/SKILL.md",
+      "computedHash": "6837fb2f35549ab35e31d0b7154ba88e33cb5e9c8bb6f904a97ff6bdae19c402"
+    },
     "vitest": {
       "source": "antfu/skills",
       "sourceType": "github",

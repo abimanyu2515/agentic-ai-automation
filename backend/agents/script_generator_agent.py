@@ -3,7 +3,9 @@
 Executes an approved test case's steps against the project's target URL in
 a headless Python Playwright browser, verifies every locator on the live
 DOM, and synthesizes a TypeScript @playwright/test (.spec.ts) script that
-uses only the verified selectors.
+uses only the verified selectors. The model picks an element by its reference
+(`e12`) and this code writes the locator, so the model can't invent one
+(spec 0025).
 
 generate_data_driven_template records the same way with one dataset's
 values, then writes a template with data markers that PlaywrightAgent runs
@@ -27,27 +29,33 @@ from pydantic import BaseModel, Field
 from backend.services.agent_activity import record_activity, script_size
 from backend.services.ai_provenance import note_prompt
 from backend.services.llm import DEFAULT_LLM_TIMEOUT, LLMService, LLMServiceError
+from backend.services.message_watcher import MessageWatcher, Sighting, now_ms
 from backend.services.object_repository_script import use_object_keys
-
-from .dom_distiller import extract_page_state
+from backend.services.page_extractor import PageElement, PageState, extract_page
+from backend.services.vanished_checks import ScriptValues, VanishedChecks
 
 logger = logging.getLogger(__name__)
 
 # Each step call carries page context, so slow and reasoning models need more
 # than LLMService's 30s default.
 STEP_LLM_TIMEOUT = 120
-MAX_ARIA_CHARS = 3000
-MAX_INTERACTIVE_ELEMENTS = 80
+MAX_STEP_ATTEMPTS = 6
+ACTION_TIMEOUT_MS = 5000
+# A message that takes longer than this to appear gets a longer wait in the script,
+# because `expect` gives up after 5 seconds.
+_LATE_MESSAGE_MS = 3000
+_LATE_MESSAGE_TIMEOUT_MS = 15000
 
 # Prompts noted with the script they produce (spec 0017). Only their fixed text is
 # hashed; the trace and page state change on every call.
 _SYSTEM_PROMPT = "You are a senior QA automation engineer who writes TypeScript @playwright/test scripts."
 _STEP_RULES = """Rules:
-1. If Current Step (including its expected verification) is completely satisfied on the page, return action="done" (selector may be omitted).
-2. Otherwise, return the NEXT single atomic Playwright action using a verified selector from Live Interactive Elements.
-3. Prefer [data-testid], [data-test], #id, or unique attribute selectors.
+1. If Current Step (including its expected verification) is completely satisfied on the page, return action="done" (element_ref may be omitted). An action listed in Recent Verified Actions has already worked; do not repeat it.
+2. Otherwise, return the NEXT single atomic action. Name its element with `element_ref`, a ref from Page Elements such as "e12". Never write a selector.
+3. Page Elements lists the elements most related to the step first. When the element you need is not listed and more are not shown, return action="show_more" to add the next group. It uses one of your attempts.
 4. For multi-box PIN/OTP inputs (e.g., 5 separate inputs with maxlength="1"), fill each box sequentially.
-5. `ts_playwright_code` MUST be valid TypeScript @playwright/test syntax (e.g. `await page.locator('...').click();`).
+5. For a check, use assert_visible, or assert_text with `value` set to text the element shows. Prefer the element that shows the result itself, such as a message or heading.
+5a. Elements with "gone":true are messages that were shown after the last action and have disappeared. When the step expects such a message, check it with assert_visible or assert_text on its ref. They can only be checked, never clicked or filled.
 """
 
 # This agent's name in the "What the agents are doing" panel. Its steps give step
@@ -71,10 +79,14 @@ _VERIFY_FEEDBACK = (
     "This step verifies a result, but no assertion was recorded for it. Before "
     "returning done, record an assert_visible or assert_text action on the CURRENT "
     "page (see Current URL) that proves the expected result, using an element from "
-    "Live Interactive Elements or text from the Live ARIA Snapshot. Do not assert a "
+    "Page Elements. Do not assert a "
     "control used on an earlier page, such as a login field after logging in."
 )
 
+
+_MISPLACED_FEEDBACK = (
+    "These messages show for a few seconds only, so their check must run straight after the action that shows them: "
+)
 
 # Each trace entry's url is the page it ran on, so assertions can stay on that page.
 _ASSERTION_PAGE_RULE = (
@@ -85,6 +97,15 @@ _ASSERTION_PAGE_RULE = (
     "in); that check fails whenever the step succeeds. When the trace has no "
     "assertion for the final page, assert its url with `toHaveURL`."
 )
+
+
+def _step_text(raw_step: Union[str, Dict[str, Any]]) -> str:
+    if isinstance(raw_step, str):
+        return raw_step
+    action_txt = raw_step.get("action") or raw_step.get("step") or ""
+    data_txt = raw_step.get("test_data") or raw_step.get("testData") or "N/A"
+    exp_txt = raw_step.get("expected_result") or raw_step.get("expectedResult") or "N/A"
+    return f"Action: {action_txt} | Test Data: {data_txt} | Expected: {exp_txt}"
 
 
 def _is_verification_step(raw_step: Union[str, Dict[str, Any]]) -> bool:
@@ -106,19 +127,16 @@ class AgentDecision(BaseModel):
         "press",
         "assert_visible",
         "assert_text",
+        "show_more",
         "done",
     ]
-    selector: Optional[str] = Field(
+    element_ref: Optional[str] = Field(
         default=None,
-        description="Valid Playwright selector string passed to page.locator(selector); omit for done",
+        description='The ref of an element in Page Elements, such as "e12"; omit for done and show_more',
     )
     value: Optional[str] = Field(
         default=None,
         description="Text to fill, option value to select, key to press, or expected text",
-    )
-    ts_playwright_code: str = Field(
-        default="",
-        description="Equivalent TypeScript @playwright/test line of code for this action",
     )
     reasoning: str = ""
 
@@ -146,7 +164,7 @@ async def _element_facts(page: Page, selector: Optional[str]) -> Dict[str, str]:
     if not selector:
         return {}
     try:
-        facts = await page.locator(selector).first.evaluate(_ELEMENT_FACTS_JS, timeout=2000)
+        facts = await page.locator(selector).evaluate(_ELEMENT_FACTS_JS, timeout=2000)
     except Exception:
         return {}
     return {key: value for key, value in (facts or {}).items() if value}
@@ -160,7 +178,10 @@ def _missing_trace_clicks(
     A click whose selector names a recorded data value (a chosen item) is
     expected to be rewritten with a marker, so it is not required verbatim.
     """
-    normalized = script.replace('"', "'")
+    def normal(text: str) -> str:
+        return text.replace("\\", "").replace('"', "'")
+
+    normalized = normal(script)
     values = [str(value).casefold() for value in sample_data.values() if len(str(value)) >= 3]
     missing = []
     for entry in history:
@@ -169,18 +190,165 @@ def _missing_trace_clicks(
             continue
         if any(value in selector.casefold() for value in values):
             continue
-        if selector.replace('"', "'") not in normalized and selector not in missing:
+        if normal(selector) not in normalized and selector not in missing:
             missing.append(selector)
     return missing
 
 
-def _compact_elements(elements: List[Dict[str, Any]]) -> str:
-    """One compact JSON line per element, without empty fields or the DOM index."""
-    lines = []
-    for element in elements[:MAX_INTERACTIVE_ELEMENTS]:
-        kept = {k: v for k, v in element.items() if k != "index" and v not in (None, "")}
-        lines.append(json.dumps(kept, separators=(",", ":")))
-    return "\n".join(lines)
+# page.locator('...') or page.getByText('...') in a finished script, with its first string.
+_SCRIPT_LOCATOR = re.compile(
+    r"""\bpage\s*\.\s*(locator|frameLocator|getBy\w+)\(\s*(?:'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`)?"""
+)
+
+
+def _invented_locators(script: str, history: List[Dict[str, Any]]) -> List[str]:
+    """Locators in the script that the recording never proved (spec 0025, AC-2)."""
+    def normal(text: str) -> str:
+        return text.replace("\\", "").replace('"', "'")
+
+    proven = {normal(entry["selector"]) for entry in history if entry.get("selector")}
+    found = []
+    for match in _SCRIPT_LOCATOR.finditer(script):
+        selector = next((group for group in match.groups()[1:] if group is not None), "")
+        if match.group(1) == "locator" and normal(selector) in proven:
+            continue
+        call = f"{match.group(1)}({selector})"
+        if call not in found:
+            found.append(call)
+    return found
+
+
+def _script_from_trace(target_url: str, test_title: str, history: List[Dict[str, Any]]) -> str:
+    """The recording written out as it ran, for when the LLM will not keep to its locators."""
+    lines = [
+        "import { test, expect } from '@playwright/test';", "",
+        f"test({_ts_string(test_title)}, async ({{ page }}) => {{",
+        f"  await page.goto({_ts_string(target_url)});",
+    ]
+    step = None
+    for entry in history:
+        if entry["step_number"] != step:
+            step = entry["step_number"]
+            goal = " ".join(str(entry["step_goal"]).split())
+            lines += ["", f"  // --- Step {step}: {goal} ---"]
+        lines.append(f"  {entry['ts_playwright_code']}")
+    if not any(entry["action"] in _ASSERT_ACTIONS for entry in history):
+        url = history[-1]["url"] if history else target_url
+        lines += ["", f"  await expect(page).toHaveURL({_ts_string(url)});"]
+    return "\n".join([*lines, "});"])
+
+
+def _fail_unproven_steps(script: str, unproven: List[str]) -> str:
+    """Make the test fail for steps the recording could not do or check.
+
+    Without this the script would leave them out and pass, so a run would
+    report a result nobody checked.
+    """
+    end = script.rfind("});")
+    if not unproven or end < 0:
+        return script
+    message = "Could not be recorded on the live page: " + "; ".join(unproven)
+    return f"{script[:end].rstrip()}\n\n  throw new Error({_ts_string(message)});\n{script[end:]}"
+
+
+class _ElementList:
+    """The elements the model may pick from now (spec 0025).
+
+    References are numbered through the whole recording and never reused, so a
+    reference from an earlier list can't quietly mean another element.
+    """
+
+    def __init__(self) -> None:
+        self.elements: Dict[str, PageElement] = {}
+        # Messages that have disappeared, by their reference in `elements`.
+        self.gone: Dict[str, Sighting] = {}
+        self.state = PageState()
+        self._next_ref = 1
+        self._issued: set = set()
+        self._left_out = 0
+
+    async def read(self, page: Page, focus_text: str, watcher: MessageWatcher, more: bool = False) -> None:
+        """Read the page again, or with `more` add the next group to the current list."""
+        state = await extract_page(
+            page, focus_text, offset=self.state.next_offset if more else 0, first_ref=self._next_ref, settle=not more,
+        )
+        if more:
+            state.outline = self.state.outline
+            self._left_out += state.without_unique_selector
+        else:
+            self.elements = {}
+            self.gone = {}
+            self._left_out = state.without_unique_selector
+        self.state = state
+        for element in state.elements:
+            self.elements[element.ref] = element
+            self._issued.add(element.ref)
+        self._next_ref += len(state.elements)
+        # Asked after the page settled, so a message that went meanwhile is offered.
+        await watcher.refresh()
+        listed = {sighting.key for sighting in self.gone.values()}
+        for sighting in watcher.offered(focus_text):
+            if sighting.key in listed:
+                continue
+            ref = f"e{self._next_ref}"
+            self._next_ref += 1
+            self._issued.add(ref)
+            self.gone[ref] = sighting
+            self.elements[ref] = PageElement(
+                ref=ref, role="message", name=sighting.text, selector=sighting.selector,
+                fragile=sighting.fragile, gone=True,
+            )
+
+    def pick(self, ref: Optional[str]) -> PageElement:
+        ref = (ref or "").strip()
+        if not ref:
+            raise ValueError("This action needs an element_ref from Page Elements")
+        if ref in self.elements:
+            return self.elements[ref]
+        if ref in self._issued:
+            raise ValueError(f"{ref} is from an earlier list. Pick an element from the current Page Elements")
+        raise ValueError(f"{ref} is not in Page Elements")
+
+    def prompt(self) -> str:
+        notes = []
+        if self.state.not_shown:
+            notes.append(f'{self.state.not_shown} more element(s) are not shown; return action="show_more" to see the next group.')
+        if self._left_out:
+            notes.append(f"{self._left_out} element(s) were left out because nothing identifies them uniquely.")
+        lines = [element.prompt_line() for element in self.elements.values() if not element.gone]
+        gone = [element.prompt_line() for element in self.elements.values() if element.gone]
+        if gone:
+            gone = ["", "Messages that were shown and are now gone (they can be checked, not clicked):", *gone]
+        return "\n".join([*lines, *notes, *gone])
+
+
+def _ts_string(text: str) -> str:
+    """A TypeScript string literal, in single quotes as the scripts are written."""
+    escaped = json.dumps(text, ensure_ascii=False)[1:-1].replace('\\"', '"').replace("'", "\\'")
+    return f"'{escaped}'"
+
+
+def _ts_value(value: Optional[str]) -> str:
+    """A value as TypeScript, with login placeholders read from the environment."""
+    parts = re.split(f"({re.escape(USERNAME_PLACEHOLDER)}|{re.escape(PASSWORD_PLACEHOLDER)})", value or "")
+    names = {USERNAME_PLACEHOLDER: "process.env.TARGET_USERNAME", PASSWORD_PLACEHOLDER: "process.env.TARGET_PASSWORD"}
+    return " + ".join(names.get(part) or _ts_string(part) for part in parts if part) or "''"
+
+
+def playwright_line(
+    action: str, selector: str, value: Optional[str] = None, timeout_ms: Optional[int] = None
+) -> str:
+    """The TypeScript line that does what `execute_live_playwright_action` did."""
+    locator = f"page.locator({_ts_string(selector)})"
+    options = f"{{ timeout: {timeout_ms} }}" if timeout_ms else ""
+    if action == "assert_visible":
+        return f"await expect({locator}).toBeVisible({options});"
+    if action == "assert_text":
+        return f"await expect({locator}).toContainText({_ts_value(value)}{', ' + options if options else ''});"
+    if action == "click":
+        return f"await {locator}.click();"
+    method, default = {"fill": ("fill", ""), "select_option": ("selectOption", ""), "press": ("press", "Enter")}[action]
+    return f"await {locator}.{method}({_ts_value(value or default)});"
 
 
 def _resolve_credential_placeholders(
@@ -195,33 +363,177 @@ def _resolve_credential_placeholders(
     return value
 
 
+async def _expect_text(locator, expected: str, label: str) -> None:
+    """The check `toContainText` makes: text content, with spaces collapsed, until it matches."""
+    wanted = " ".join(expected.split())
+    deadline = time.monotonic() + ACTION_TIMEOUT_MS / 1000
+    while True:
+        actual = " ".join((await locator.text_content(timeout=ACTION_TIMEOUT_MS) or "").split())
+        if wanted in actual:
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError(f'Expected {label} to contain "{wanted}", but got "{actual[:200]}"')
+        await asyncio.sleep(0.2)
+
+
 async def execute_live_playwright_action(
-    page: Page, action: str, selector: Optional[str], value: Optional[str] = None
+    page: Page, action: str, element: PageElement, value: Optional[str] = None,
+    on_sent: Optional[Callable[[], None]] = None,
 ) -> None:
-    """Executes the decided action on the live Python Playwright page to verify the locator works."""
-    if not selector:
-        raise ValueError(f'Action "{action}" needs a selector from Live Interactive Elements')
-    locator = page.locator(selector).first
+    """Runs the decided action on the live page, only when its element is still the only match.
+
+    Calls on_sent once that is checked, just before the page gets the action.
+    """
+    locator = page.locator(element.selector)
+    count = await locator.count()
+    if count != 1:
+        raise ValueError(f"{element.ref} now matches {count} elements")
+    if on_sent is not None:
+        on_sent()
 
     if action == "click":
-        await locator.click(timeout=5000)
+        await locator.click(timeout=ACTION_TIMEOUT_MS)
     elif action == "fill":
-        await locator.fill(value or "", timeout=5000)
+        await locator.fill(value or "", timeout=ACTION_TIMEOUT_MS)
     elif action == "select_option":
-        await locator.select_option(value or "", timeout=5000)
+        await locator.select_option(value or "", timeout=ACTION_TIMEOUT_MS)
     elif action == "press":
-        await locator.press(value or "Enter", timeout=5000)
+        await locator.press(value or "Enter", timeout=ACTION_TIMEOUT_MS)
     elif action == "assert_visible":
-        await locator.wait_for(state="visible", timeout=5000)
+        await locator.wait_for(state="visible", timeout=ACTION_TIMEOUT_MS)
     elif action == "assert_text":
-        await locator.wait_for(state="visible", timeout=5000)
-        actual_text = await locator.inner_text()
-        if value and value not in actual_text:
-            raise AssertionError(
-                f'Expected "{selector}" to contain "{value}", but got "{actual_text}"'
-            )
+        await locator.wait_for(state="visible", timeout=ACTION_TIMEOUT_MS)
+        if not (value or "").strip():
+            raise ValueError("assert_text needs the expected text in value")
+        await _expect_text(locator, value, element.ref)
     else:
         raise ValueError(f"Unsupported action: {action}")
+
+
+def _prove_gone(ref: str, action: str, value: Optional[str], sighting: Sighting, min_visible_ms: int) -> None:
+    """Check a message that has disappeared against what it showed; raises with the reason when it fails."""
+    if sighting.shown_ms < min_visible_ms:
+        raise ValueError(
+            f"{ref} was shown for only {sighting.shown_ms / 1000:.1f} s and has gone; that is too brief to check"
+        )
+    if not sighting.selector:
+        raise ValueError(f"{ref} has gone, and nothing identified it uniquely while it was shown")
+    if action == "assert_text":
+        wanted = " ".join((value or "").split())
+        if not wanted:
+            raise ValueError("assert_text needs the expected text in value")
+        if wanted not in sighting.text:
+            raise AssertionError(f'Expected {ref} to contain "{wanted}", but it showed "{sighting.text[:200]}"')
+
+
+async def _run_check(
+    page: Page, action: str, element: PageElement, value: Optional[str],
+    gone: Optional[Sighting], watcher: MessageWatcher,
+) -> Optional[Sighting]:
+    """Run a check. Returns the sighting that proved it when its message has gone, else None.
+
+    `gone` is set when the model picked a message listed as gone. A message that
+    disappears between the list and the check is proven the same way.
+    """
+    if gone is None:
+        seen = watcher.find(element.selector, element.text)
+        if seen is None or not seen.gone or await page.locator(element.selector).count() == 1:
+            try:
+                await execute_live_playwright_action(page, action, element, value)
+                return None
+            except Exception:
+                await watcher.refresh()
+                seen = watcher.find(element.selector, element.text)
+                if seen is None or not seen.gone:
+                    raise
+        gone = seen
+    _prove_gone(element.ref, action, value, gone, watcher.min_visible_ms)
+    return gone
+
+
+class _Trace:
+    """The verified actions, in the order the script runs them.
+
+    A check of a message that disappears goes directly after the action that
+    showed it, whichever step asked for it, because the script can only see
+    the message there (spec 0025, AC-24).
+    """
+
+    def __init__(self, first_step: str, watcher: MessageWatcher, selector_keys: Optional["_SelectorKeys"]) -> None:
+        self.entries: List[Dict[str, Any]] = []
+        self._first_step = first_step
+        self._watcher = watcher
+        self._selector_keys = selector_keys
+        self._last_action: Optional[Dict[str, Any]] = None  # None is the first page load
+        # Checks that passed while their message was showing, with that message.
+        self._showing: List[tuple] = []
+
+    def add_action(self, entry: Dict[str, Any], ended: List[tuple]) -> None:
+        """A click, fill, select, or key press. `ended` is what ended_checks gave just before it ran."""
+        self.move_ended(ended)
+        self._showing = []
+        self.entries.append(entry)
+        self._last_action = entry
+
+    def add_check(self, entry: Dict[str, Any], sighting: Optional[Sighting]) -> None:
+        self.entries.append(entry)
+        if sighting is not None:
+            self._showing.append((entry, sighting))
+
+    def ended_checks(self) -> List[tuple]:
+        return [(entry, sighting) for entry, sighting in self._showing if sighting.gone]
+
+    def move_ended(self, ended: List[tuple]) -> None:
+        """Their message went before the next action, so from now on they are vanished checks."""
+        for entry, sighting in ended:
+            self.entries = [other for other in self.entries if other is not entry]
+            self.add_vanished(entry, sighting)
+
+    def add_vanished(self, entry: Dict[str, Any], sighting: Sighting) -> None:
+        action = self._last_action
+        timeout_ms = (
+            _LATE_MESSAGE_TIMEOUT_MS if self._watcher.after_action_ms(sighting) > _LATE_MESSAGE_MS else None
+        )
+        entry = {
+            **entry,
+            "step_number": action["step_number"] if action else 1,
+            "step_goal": action["step_goal"] if action else self._first_step,
+            "ts_playwright_code": playwright_line(entry["action"], entry["selector"], entry["value"], timeout_ms),
+            "vanished": True,
+            "checked_in_step": entry["step_number"],
+            "message_started_at": round(sighting.start),
+        }
+        if timeout_ms:
+            entry["timeout_ms"] = timeout_ms
+        # The element is no longer there to match, so its line keeps the recorded selector.
+        if self._selector_keys is not None:
+            self._selector_keys.drop(entry["selector"])
+        index = next((i + 1 for i, other in enumerate(self.entries) if other is action), 0)
+        while index < len(self.entries) and self.entries[index].get("vanished"):
+            other = self.entries[index]
+            if other["ts_playwright_code"] == entry["ts_playwright_code"]:
+                return  # a later step checks the same message again; one line proves both
+            if other["message_started_at"] > entry["message_started_at"]:
+                break
+            index += 1
+        self.entries.insert(index, entry)
+
+
+def _vanished_line(entry: Dict[str, Any], values: ScriptValues) -> str:
+    """A vanished check's line, with a template's markers in place of recorded values."""
+    value = values.written(entry["value"]) if entry.get("value") else entry.get("value")
+    return playwright_line(entry["action"], values.written(entry["selector"]), value, entry.get("timeout_ms"))
+
+
+def _vanished_script_rule(number: int, history: List[Dict[str, Any]], goto: str, values: str = "") -> str:
+    if not any(entry.get("vanished") for entry in history):
+        return ""
+    return (
+        f"{number}. A trace entry with `\"vanished\": true` checks a message that shows for a few seconds only. Copy its "
+        f"`ts_playwright_code` exactly{values}, once, directly after the action before it in the trace (or after "
+        f"`{goto}` when it comes first), even when its `checked_in_step` is a later step. Only comments, `console.log` "
+        "lines, and other vanished entries, in trace order, may stand between the action and the check."
+    )
 
 
 def _credentials_script_rule(
@@ -248,7 +560,7 @@ async def _option_labels(page: Page, selector: Optional[str]) -> List[str]:
     if not selector:
         return []
     try:
-        pairs = await page.locator(selector).first.evaluate(
+        pairs = await page.locator(selector).evaluate(
             "el => Array.from(el.options || []).map(o => [o.label || o.text, o.value])"
         )
     except Exception:
@@ -282,6 +594,11 @@ class _SelectorKeys:
             self.ambiguous.add(selector)
             return
         self.keys[selector] = key
+
+    def drop(self, selector: str) -> None:
+        """Keep this selector raw in the script."""
+        self.keys.pop(selector, None)
+        self.ambiguous.add(selector)
 
     def apply(self, script: str) -> str:
         if not self.keys:
@@ -345,9 +662,10 @@ async def generate_accurate_test_script(
         "ScriptGeneratorAgent started: target_url=%s steps=%s", target_url, len(steps)
     )
     selector_keys = _SelectorKeys()
+    unproven: List[str] = []
     recorded_history = await _record_verified_trace(
         target_url, steps, test_title, llm, username, password,
-        object_resolver=object_resolver, selector_keys=selector_keys,
+        object_resolver=object_resolver, selector_keys=selector_keys, unproven=unproven,
     )
 
     # Final Phase: Synthesize the complete TypeScript @playwright/test (.spec.ts) file
@@ -369,18 +687,52 @@ Strict Requirements:
 4. Include proper Playwright Web-First Assertions (`await expect(...).toBeVisible()`, `await expect(...).toHaveText(...)`, `await expect(page).toHaveURL(...)`) for all verification steps, plus dynamic sorting/math checks if required by a step. {_ASSERTION_PAGE_RULE}
 5. Return ONLY valid TypeScript code with no markdown fences or explanations.
 {_credentials_script_rule(6, has_credentials)}
+{_vanished_script_rule(7, recorded_history, "page.goto(...)")}
 """
 
+    vanished = VanishedChecks(recorded_history, f"await page.goto({_ts_string(target_url)}", _vanished_line)
     started = time.perf_counter()
     note_prompt("script_generator_agent/system", _SYSTEM_PROMPT)
-    final_text = await asyncio.to_thread(
-        llm.generate,
-        system=_SYSTEM_PROMPT,
-        user=synthesis_prompt,
-        timeout=DEFAULT_LLM_TIMEOUT,
-        temperature=1.0,
-    )
-    clean_ts_code = selector_keys.apply(_clean_ts_code(final_text))
+    feedback = ""
+    for attempt in (1, 2):
+        final_text = await asyncio.to_thread(
+            llm.generate,
+            system=_SYSTEM_PROMPT,
+            user=synthesis_prompt + feedback,
+            timeout=DEFAULT_LLM_TIMEOUT,
+            temperature=1.0,
+        )
+        clean_ts_code = _clean_ts_code(final_text)
+        invented = _invented_locators(clean_ts_code, recorded_history)
+        misplaced = vanished.problems(clean_ts_code)
+        if not invented and not misplaced:
+            break
+        found = " and ".join(filter(None, [
+            f"used {len(invented)} locator(s) that were never checked on the page" if invented else "",
+            "did not check a short message directly after its action" if misplaced else "",
+        ]))
+        record_activity(
+            ACTIVITY_NAME,
+            f"{_activity_label(test_title)}: script draft {attempt}/2 {found}"
+            + (
+                " · regenerating" if attempt == 1
+                else " · the recorded actions are written out instead" if invented
+                else " · the recorded check is put in place"
+            ),
+        )
+        feedback = "\nREJECTED: your previous script has these problems."
+        if invented:
+            feedback += (
+                "\nIt used locators that are not in the trace: "
+                + ", ".join(invented[:10])
+                + ". Use only `page.locator(...)` with a selector copied exactly from the trace, and only `toHaveURL` besides."
+            )
+        if misplaced:
+            feedback += "\n" + _MISPLACED_FEEDBACK + "; ".join(misplaced[:10]) + "."
+    else:
+        placed = None if invented else vanished.place(clean_ts_code)
+        clean_ts_code = placed or _script_from_trace(target_url, test_title, recorded_history)
+    clean_ts_code = _fail_unproven_steps(selector_keys.apply(clean_ts_code), unproven)
     _report_script(
         _activity_label(test_title), "TypeScript test", clean_ts_code, recorded_history, selector_keys,
         time.perf_counter() - started,
@@ -488,9 +840,13 @@ Strict Requirements:
 7. Group the code with step comments (`// --- Step 1: ... ---`).
 8. Return ONLY valid TypeScript code with no markdown fences or explanations.
 {_credentials_script_rule(9, has_credentials, any(value in (USERNAME_PLACEHOLDER, PASSWORD_PLACEHOLDER) for value in sample_data.values()))}
+{_vanished_script_rule(10, recorded_history, "await page.goto(BASE_URL);", " (with markers in place of recorded values)")}
 {f"REPAIR FEEDBACK (fix these problems from the previous script): {repair_feedback[:2000]}" if repair_feedback else ""}
 """
 
+    vanished = VanishedChecks(
+        recorded_history, "await page.goto(BASE_URL", _vanished_line, ScriptValues.of(sample_data, markers)
+    )
     clean_ts_code = ""
     feedback = ""
     label = _activity_label(test_title)
@@ -506,22 +862,46 @@ Strict Requirements:
         )
         clean_ts_code = _clean_ts_code(final_text)
         missing = _missing_trace_clicks(clean_ts_code, recorded_history, sample_data)
-        if not missing:
+        misplaced = vanished.problems(clean_ts_code)
+        if not missing and not misplaced:
             break
         logger.info(
-            "ScriptGeneratorAgent template dropped verified clicks, regenerating: count=%s",
-            len(missing),
+            "ScriptGeneratorAgent template needs another draft: dropped_clicks=%s misplaced_checks=%s",
+            len(missing), len(misplaced),
         )
-        record_activity(
-            ACTIVITY_NAME,
-            f"{label}: template draft {attempt}/2 dropped {len(missing)} verified click(s)"
-            + (" · regenerating" if attempt == 1 else " · kept as is"),
-        )
-        feedback = (
-            "\nREJECTED: your previous template left out these verified clicks from the trace: "
-            + ", ".join(missing[:10])
-            + ". Keep every trace action in trace order."
-        )
+        if missing:
+            record_activity(
+                ACTIVITY_NAME,
+                f"{label}: template draft {attempt}/2 dropped {len(missing)} verified click(s)"
+                + (" · regenerating" if attempt == 1 else " · kept as is"),
+            )
+        if misplaced:
+            record_activity(
+                ACTIVITY_NAME,
+                f"{label}: template draft {attempt}/2 did not check a short message directly after its action"
+                + (" · regenerating" if attempt == 1 else ""),
+            )
+        feedback = "\nREJECTED: your previous template has these problems."
+        if missing:
+            feedback += (
+                "\nIt left out these verified clicks from the trace: "
+                + ", ".join(missing[:10])
+                + ". Keep every trace action in trace order."
+            )
+        if misplaced:
+            feedback += "\n" + _MISPLACED_FEEDBACK + "; ".join(misplaced[:10]) + "."
+    else:
+        if misplaced:
+            placed = vanished.place(clean_ts_code)
+            clean_ts_code = placed or clean_ts_code
+            record_activity(
+                ACTIVITY_NAME,
+                f"{label}: " + (
+                    "the recorded check of a short message is put in place" if placed
+                    else "the template is kept, but a check of a short message may run too late, because the action "
+                    "that shows the message was not found in it"
+                ),
+            )
 
     logger.info(
         "ScriptGeneratorAgent template recording completed: verified_actions=%s",
@@ -559,6 +939,7 @@ async def _record_verified_trace(
     select_options: Optional[Dict[str, List[str]]] = None,
     object_resolver: Optional[ObjectResolver] = None,
     selector_keys: Optional[_SelectorKeys] = None,
+    unproven: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
     """Runs each step on the live page and returns the actions that worked.
 
@@ -566,14 +947,14 @@ async def _record_verified_trace(
     With object_resolver and selector_keys, records the object repository key
     of each acted-on element the repository stores. Keys stay out of the trace,
     so the synthesis prompt never sees them.
+    Fills unproven, when given, with the steps that recorded no action, or no
+    check when the step asks for one.
     """
     headless = os.environ.get("HEADLESS_AGENT", "true").lower() != "false"
-    recorded_history: List[Dict[str, Any]] = []
     has_credentials = bool(username or password)
     credentials_rule = (
         f"6. For the project login, set value to {USERNAME_PLACEHOLDER} or {PASSWORD_PLACEHOLDER} "
-        "(never a real or invented credential) and use process.env.TARGET_USERNAME or "
-        "process.env.TARGET_PASSWORD in `ts_playwright_code`. For an invalid login, use only "
+        "(never a real or invented credential). For an invalid login, use only "
         "values from the step's Test Data.\n"
         if has_credentials
         else ""
@@ -583,34 +964,41 @@ async def _record_verified_trace(
     record_activity(
         ACTIVITY_NAME,
         f"{label}: opening the target app in Chromium ({'headless' if headless else 'headed'}) "
-        f"to record {len(steps)} step(s) · up to 6 LLM decisions per step",
+        f"to record {len(steps)} step(s) · up to {MAX_STEP_ATTEMPTS} LLM decisions per step",
     )
+
+    watcher = MessageWatcher(on_failure=lambda: record_activity(
+        ACTIVITY_NAME,
+        f"{label}: short messages are not remembered in this recording, so a step can only check what is still showing",
+    ))
+    trace = _Trace(_step_text(steps[0]), watcher, selector_keys)
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=headless)
         context = await browser.new_context()
+        await watcher.attach(context)
         page = await context.new_page()
+        watcher.watch(page)
 
         try:
+            opened_at = now_ms()
             await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
-            await page.wait_for_timeout(1000)
+            watcher.action_recorded(opened_at, now_ms())
+            page_list = _ElementList()
+            fragile_picks = 0
 
             for idx, raw_step in enumerate(steps, start=1):
-                if isinstance(raw_step, str):
-                    step_description = raw_step
-                else:
-                    action_txt = raw_step.get("action") or raw_step.get("step") or ""
-                    data_txt = raw_step.get("test_data") or raw_step.get("testData") or "N/A"
-                    exp_txt = raw_step.get("expected_result") or raw_step.get("expectedResult") or "N/A"
-                    step_description = f"Action: {action_txt} | Test Data: {data_txt} | Expected: {exp_txt}"
+                step_description = _step_text(raw_step)
 
                 step_completed = False
                 sub_attempts = 0
                 llm_failures = 0
                 failed_actions = 0
                 llm_seconds = 0.0
-                recorded_before = len(recorded_history)
+                # Counted here, because a vanished check joins the trace at an earlier step.
+                step_actions: Counter = Counter()
                 last_error = ""
+                show_more = False
                 # A verification step must record a check of the current page.
                 # Without one, the synthesis only has selectors from earlier
                 # pages and asserts those, such as a login field after login.
@@ -619,15 +1007,15 @@ async def _record_verified_trace(
                 verify_nudged = False
                 last_llm_error: Optional[LLMServiceError] = None
 
-                while not step_completed and sub_attempts < 6:
+                while not step_completed and sub_attempts < MAX_STEP_ATTEMPTS:
                     sub_attempts += 1
-                    page_state = await extract_page_state(page)
-                    aria_snapshot = page_state["aria_snapshot"][:MAX_ARIA_CHARS]
-                    interactive_elements = _compact_elements(page_state["interactive_elements"])
+                    # A page read after every action, so references to the old page stop working.
+                    await page_list.read(page, step_description, watcher, more=show_more)
+                    show_more = False
 
                     prompt = f"""
 You are an autonomous Playwright QA Execution Agent.
-Your job is to execute the Current Step on the live browser and record the equivalent TypeScript @playwright/test code.
+Your job is to execute the Current Step on the live browser, one action at a time.
 
 Test Title: "{test_title}"
 Current URL: {page.url}
@@ -635,15 +1023,15 @@ Current Step (#{idx}): {step_description}
 {run_context}
 
 Recent Verified Actions:
-{json.dumps(recorded_history[-5:], indent=2)}
+{json.dumps(trace.entries[-5:], indent=2)}
 
-{f"LAST ACTION FAILED WITH ERROR (Pick a different selector from Live Interactive Elements!): {last_error}" if last_error else ""}
+{f"LAST ACTION FAILED WITH ERROR (Pick another element from Page Elements): {last_error}" if last_error else ""}
 
-Live ARIA Snapshot:
-{aria_snapshot}
+Page Outline:
+{page_list.state.outline}
 
-Live Interactive Elements (one JSON object per line):
-{interactive_elements}
+Page Elements (one JSON object per line, most related to the step first):
+{page_list.prompt()}
 
 {_STEP_RULES}{credentials_rule}"""
 
@@ -682,59 +1070,94 @@ Live Interactive Elements (one JSON object per line):
                         step_completed = True
                         break
 
+                    if decision.action == "show_more":
+                        show_more = bool(page_list.state.not_shown)
+                        last_error = "" if show_more else "Every element of this page is already listed"
+                        continue
+
                     action_value = decision.value
                     if decision.action == "fill":
                         action_value = _resolve_credential_placeholders(
                             decision.value, username, password
                         )
 
+                    is_check = decision.action in _ASSERT_ACTIONS
+                    sent_at: List[float] = []
                     try:
+                        element = page_list.pick(decision.element_ref)
+                        selector = element.selector
+                        if element.gone and not is_check:
+                            raise ValueError(
+                                f"{element.ref} is a message that has gone. It can only be checked, with "
+                                "assert_visible or assert_text"
+                            )
                         # Read before acting: a click can navigate away from the element.
                         facts = (
-                            await _element_facts(page, decision.selector)
+                            await _element_facts(page, selector)
                             if decision.action in ("click", "select_option")
                             else {}
                         )
-                        object_key = await _object_key(object_resolver, page, decision.selector)
-                        await execute_live_playwright_action(
-                            page, decision.action, decision.selector, action_value
-                        )
+                        object_key = None if element.gone else await _object_key(object_resolver, page, selector)
+                        await watcher.refresh()
+                        gone: Optional[Sighting] = None
+                        ended: List[tuple] = []
+                        if is_check:
+                            gone = await _run_check(
+                                page, decision.action, element, action_value, page_list.gone.get(element.ref), watcher
+                            )
+                        else:
+                            ended = trace.ended_checks()
+                            await execute_live_playwright_action(
+                                page, decision.action, element, action_value,
+                                on_sent=lambda: sent_at.append(now_ms()),
+                            )
+                        finished_at = now_ms()
                         await page.wait_for_timeout(600)  # Allow SPA state transitions
 
                         entry = {
                             "step_number": idx,
                             "step_goal": step_description,
-                            "url": page.url,
+                            "url": gone.url if gone and gone.url else page.url,
                             "action": decision.action,
-                            "selector": decision.selector,
+                            "selector": selector,
                             "value": decision.value,
-                            "ts_playwright_code": decision.ts_playwright_code,
+                            "ts_playwright_code": playwright_line(decision.action, selector, decision.value),
                         }
+                        fragile_picks += element.fragile
                         if facts:
                             entry["element"] = facts
-                        recorded_history.append(entry)
-                        if object_key and selector_keys is not None:
-                            selector_keys.add(decision.selector, object_key)
-                        if decision.action in _ASSERT_ACTIONS:
+                        if object_key and selector_keys is not None and gone is None:
+                            selector_keys.add(selector, object_key)
+                        if gone is not None:
+                            trace.add_vanished(entry, gone)
+                        elif is_check:
+                            await watcher.refresh()
+                            trace.add_check(entry, watcher.shown_by(selector, element.text))
+                        else:
+                            trace.add_action(entry, ended)
+                            watcher.action_recorded(sent_at[0], finished_at)
+                        step_actions[decision.action] += 1
+                        if is_check:
                             step_asserted = True
                         if decision.action == "select_option" and select_options is not None:
-                            labels = await _option_labels(page, decision.selector)
+                            labels = await _option_labels(page, selector)
                             if labels:
-                                select_options[decision.selector] = labels
+                                select_options[selector] = labels
                         last_error = ""
                     except Exception as err:
                         last_error = str(err)
                         failed_actions += 1
+                        if sent_at:
+                            watcher.action_failed(sent_at[0])
                         logger.info(
-                            "ScriptGeneratorAgent action failed, retrying: step=%s attempt=%s selector=%s",
+                            "ScriptGeneratorAgent action failed, retrying: step=%s attempt=%s element=%s",
                             idx,
                             sub_attempts,
-                            decision.selector,
+                            decision.element_ref,
                         )
 
-                actions = Counter(entry["action"] for entry in recorded_history[recorded_before:])
                 summary = " · ".join(filter(None, [
-                    ", ".join(f"{name} ×{count}" if count > 1 else name for name, count in actions.items())
+                    ", ".join(f"{name} ×{count}" if count > 1 else name for name, count in step_actions.items())
                     or "no action recorded",
                     f"{failed_actions} failed action(s)" if failed_actions else "",
                     f"{llm_failures} failed LLM call(s)" if llm_failures else "",
@@ -756,14 +1179,39 @@ Live Interactive Elements (one JSON object per line):
                         f"Last error: {last_llm_error}"
                     ) from last_llm_error
 
+                if needs_assertion and not step_asserted:
+                    await watcher.refresh()
+                    brief = watcher.too_brief(step_description)
+                    if brief:
+                        longest = max(sighting.shown_ms for sighting in brief)
+                        record_activity(
+                            ACTIVITY_NAME,
+                            f"{label} · step {idx}/{len(steps)}: a message was too brief to check (shown for "
+                            f"{longest / 1000:.1f} s, and a check needs {watcher.min_visible_ms / 1000:.1f} s)",
+                        )
+
                 if not step_completed:
+                    if unproven is not None and (
+                        not step_actions or (needs_assertion and not step_asserted)
+                    ):
+                        unproven.append(f"step {idx}, {' '.join(step_description.split())[:200]}")
                     logger.warning(
                         "ScriptGeneratorAgent step %s not confirmed done after %s attempts",
                         idx,
                         sub_attempts,
                     )
 
+            await watcher.refresh()
+            trace.move_ended(trace.ended_checks())
+
+            if fragile_picks:
+                record_activity(
+                    ACTIVITY_NAME,
+                    f"{label}: {fragile_picks} action(s) use an element found only by its position on the page, "
+                    "so a layout change can break them",
+                )
+
         finally:
             await browser.close()
 
-    return recorded_history
+    return trace.entries
