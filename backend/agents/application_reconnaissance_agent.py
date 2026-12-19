@@ -34,12 +34,11 @@ Design Decision:
 """
 
 import asyncio
-import ipaddress
 import json
 import logging
 import re
-import socket
 import time
+from contextlib import AsyncExitStack
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 from uuid import UUID
@@ -48,6 +47,9 @@ from backend.agents.base import BaseAgent
 from backend.models.state import WorkflowState
 from backend.models.test_case import TestCase
 from backend.services.agent_activity import record_activity
+from backend.services.browser_egress_proxy import GUARD_UNAVAILABLE, NetworkGuardUnavailable, guarded_browser
+from backend.services.browser_request_policy import CONTEXT_OPTIONS, RequestPolicy, is_web_url
+from backend.services.page_extractor import extract_page, locator_code
 
 logger = logging.getLogger(__name__)
 
@@ -341,57 +343,66 @@ class ApplicationReconnaissanceAgent(BaseAgent):
 
         dom_context = {"pages": [], "global": {"navigation": [], "common_elements": []}}
 
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
+        pages_to_visit = urls_to_visit[:visit_limit]
+        # Page files may come from any public host; the page itself stays on the target origin.
+        # Every connection passes the egress proxy, which refuses private addresses (AC-7).
+        policy = RequestPolicy(target_url, keep_origin=True)
+        async with async_playwright() as p, AsyncExitStack() as guard:
             try:
-                context = await browser.new_context(viewport={"width": 1280, "height": 720})
+                browser = await guard.enter_async_context(guarded_browser(p, policy, headless=True))
+            except NetworkGuardUnavailable:
+                # Nothing is read without the private address rule (AC-26).
+                record_activity(self.display_name, f"Inspection: {GUARD_UNAVAILABLE}")
+                if state:
+                    state.add_log(f"[{self.name}] {GUARD_UNAVAILABLE}")
+                dom_context["pages"] = [self._error_page(url, GUARD_UNAVAILABLE) for url in pages_to_visit]
+                dom_context["_object_repository"] = []
+                return dom_context
+            context = await browser.new_context(viewport={"width": 1280, "height": 720}, **CONTEXT_OPTIONS)
+            await policy.attach(context)
+            page = await context.new_page()
+            for url in pages_to_visit:
+                if not is_web_url(url):
+                    # file:, ftp: and other schemes never reach page.goto.
+                    dom_context["pages"].append(self._error_page(url, "Navigation failed"))
+                    continue
+                if state:
+                    state.add_log(f"[{self.name}] Inspecting origin: {self._safe_origin(url)}")
+                page_info = await self._inspect_page(
+                    page=page,
+                    url=url,
+                    test_cases=test_cases,
+                    allow_invalid_login_probe=allow_invalid_login_probe,
+                    policy=policy,
+                )
+                if page_info:
+                    dom_context["pages"].append(page_info)
+            if not urls and test_cases:
+                for page_info in await self._follow_step_links(page, target_url, test_cases, policy):
+                    # A page reached the way the steps reach it replaces a
+                    # direct load of the same URL: apps such as a quote form
+                    # that reads the chosen product from a cookie set by the
+                    # menu show different fields when opened directly.
+                    dom_context["pages"] = [
+                        existing for existing in dom_context["pages"]
+                        if existing.get("url") != page_info.get("url")
+                    ]
+                    dom_context["pages"].append(page_info)
 
-                async def restrict_requests(route) -> None:
-                    destination = route.request.url
-                    if (
-                        self._safe_origin(destination) != target_origin
-                        or self._resolves_to_link_local(destination)
-                    ):
-                        await route.abort()
-                        return
-                    await route.continue_()
-
-                await context.route("**/*", restrict_requests)
-                page = await context.new_page()
-                for url in urls_to_visit[:visit_limit]:
-                    if state:
-                        state.add_log(f"[{self.name}] Inspecting origin: {self._safe_origin(url)}")
-                    page_info = await self._inspect_page(
-                        page=page,
-                        url=url,
-                        test_cases=test_cases,
-                        allow_invalid_login_probe=allow_invalid_login_probe,
-                    )
-                    if page_info:
-                        dom_context["pages"].append(page_info)
-                if not urls and test_cases:
-                    for page_info in await self._follow_step_links(page, target_url, test_cases):
-                        # A page reached the way the steps reach it replaces a
-                        # direct load of the same URL: apps such as a quote form
-                        # that reads the chosen product from a cookie set by the
-                        # menu show different fields when opened directly.
-                        dom_context["pages"] = [
-                            existing for existing in dom_context["pages"]
-                            if existing.get("url") != page_info.get("url")
-                        ]
-                        dom_context["pages"].append(page_info)
-
-                dom_context["_object_repository"] = [
-                    {"url": page_info["url"], "elements": page_info.pop("_objects", [])}
-                    for page_info in dom_context["pages"]
-                    if not page_info.get("error")
-                ]
-                if dom_context["pages"]:
-                    first_page = dom_context["pages"][0]
-                    dom_context["global"]["navigation"] = first_page.get("navigation", [])
-                    dom_context["global"]["common_elements"] = first_page.get("common_elements", [])
-            finally:
-                await browser.close()
+            dom_context["_object_repository"] = [
+                {"url": page_info["url"], "elements": page_info.pop("_objects", [])}
+                for page_info in dom_context["pages"]
+                if not page_info.get("error")
+            ]
+            if dom_context["pages"]:
+                first_page = dom_context["pages"][0]
+                dom_context["global"]["navigation"] = first_page.get("navigation", [])
+                dom_context["global"]["common_elements"] = first_page.get("common_elements", [])
+            blocked = policy.summary()
+            if blocked:
+                record_activity(self.display_name, f"Inspection: {blocked}")
+                if state:
+                    state.add_log(f"[{self.name}] {blocked}")
 
         return dom_context
 
@@ -420,23 +431,6 @@ class ApplicationReconnaissanceAgent(BaseAgent):
         parsed = urlsplit(url)
         origin = cls._safe_origin(url)
         return f"{origin}{parsed.path[:300]}" if origin != "unknown" else "unknown"
-
-    @staticmethod
-    def _resolves_to_link_local(url: str) -> bool:
-        hostname = urlsplit(url).hostname
-        if not hostname:
-            return True
-        try:
-            addresses = {
-                result[4][0]
-                for result in socket.getaddrinfo(hostname, None)
-            }
-        except OSError:
-            return False
-        return any(
-            ipaddress.ip_address(address).is_link_local
-            for address in addresses
-        )
 
     def _derive_urls_from_test_cases(self, base_url: str, test_cases: list[TestCase]) -> list[str]:
         """Derive URLs to inspect from test case steps and preconditions."""
@@ -481,20 +475,25 @@ class ApplicationReconnaissanceAgent(BaseAgent):
         url: str,
         test_cases: list[TestCase],
         allow_invalid_login_probe: bool,
+        policy: RequestPolicy | None = None,
     ) -> dict[str, Any] | None:
         """Inspect a single page and extract DOM context."""
+        mark = policy.mark() if policy else None
         try:
             await page.goto(url, wait_until="domcontentloaded", timeout=20000)
             await page.locator("body").wait_for(state="visible", timeout=5000)
         except Exception:
-            return self._error_page(url, "Navigation failed")
-        return await self._inspect_loaded_page(page, url, test_cases, allow_invalid_login_probe)
+            # The private reason only when a refused host is this address or a hop of its redirects.
+            reason = policy.failure_reason(mark, url) if policy else None
+            return self._error_page(url, reason or "Navigation failed")
+        return await self._inspect_loaded_page(page, url, test_cases, allow_invalid_login_probe, policy)
 
     async def _follow_step_links(
         self,
         page,
         target_url: str,
         test_cases: list[TestCase],
+        policy: RequestPolicy | None = None,
     ) -> list[dict[str, Any]]:
         """Inspect the pages reached by clicking links that the steps name.
 
@@ -503,14 +502,16 @@ class ApplicationReconnaissanceAgent(BaseAgent):
         clicks the visible link with that exact name and inspects the page it
         leads to, so the evidence matches what the script will see. Only
         links are followed (plain navigation, nothing is submitted), and the
-        browser's request filter still blocks other origins.
+        browser's request policy still keeps the page on the target origin.
+        A name that more than one visible link has is not followed, because
+        nothing may click the first of several matches (spec 0025).
         """
         steps = [
             step for test_case in test_cases
             for step in [*test_case.preconditions, *test_case.steps]
             if _NAVIGATION_STEP.search(step)
         ]
-        if not steps:
+        if not steps or not is_web_url(target_url):
             return []
         try:
             await page.goto(target_url, wait_until="domcontentloaded", timeout=20000)
@@ -537,14 +538,23 @@ class ApplicationReconnaissanceAgent(BaseAgent):
             )
             if not matches:
                 continue
-            link = page.get_by_role("link", name=matches[0], exact=True).first
+            link = page.get_by_role("link", name=matches[0], exact=True)
+            before = page.url
             try:
+                if await link.count() != 1:
+                    continue
                 await link.click(timeout=5000)
                 await page.wait_for_load_state("domcontentloaded", timeout=20000)
+                if page.url.startswith(("chrome-error:", "about:")):
+                    # The move was blocked or failed, so the tab shows the
+                    # browser's error page. It is no evidence, and the next
+                    # step's link is still on the page the flow was on.
+                    await page.goto(before, wait_until="domcontentloaded", timeout=20000)
+                    continue
                 await page.locator("body").wait_for(state="visible", timeout=5000)
             except Exception:
                 continue
-            page_info = await self._inspect_loaded_page(page, page.url, test_cases, False)
+            page_info = await self._inspect_loaded_page(page, page.url, test_cases, False, policy)
             if page_info and not page_info.get("error"):
                 page_info["reached_by"] = f"link {matches[0]!r}"
                 pages.append(page_info)
@@ -556,7 +566,12 @@ class ApplicationReconnaissanceAgent(BaseAgent):
         url: str,
         test_cases: list[TestCase],
         allow_invalid_login_probe: bool,
+        policy: RequestPolicy | None = None,
     ) -> dict[str, Any] | None:
+        # The final address of a redirect is checked before anything reads the page (AC-7).
+        problem = await policy.readable_problem(page) if policy else None
+        if problem:
+            return self._error_page(url, problem)
         # One page that can't be read must not fail the whole inspection or
         # scan; it is reported as an error page, which callers already skip.
         try:
@@ -572,7 +587,7 @@ class ApplicationReconnaissanceAgent(BaseAgent):
                 "url": self._safe_page_url(page.url),
                 "title": self._sanitize_text((await page.title())[:200], test_cases),
                 "forms": forms,
-                "elements": await self._extract_interactive_elements(page),
+                "elements": await self._extract_elements(page, test_cases),
                 "navigation": await self._extract_navigation(page),
                 "common_elements": await self._extract_common_elements(page),
                 "visible_text": await self._extract_visible_text(page, test_cases),
@@ -949,50 +964,37 @@ class ApplicationReconnaissanceAgent(BaseAgent):
                 continue
         return None
 
-    async def _extract_interactive_elements(self, page) -> list[dict]:
-        """Extract buttons, links, and other interactive elements."""
+    async def _extract_elements(self, page, test_cases: list[TestCase]) -> list[dict]:
+        """The page's elements from the step aware extractor (spec 0025, AC-8).
+
+        Ranked by the selected cases' titles, preconditions, and steps. Each has
+        a selector that matches only it, in its frame when it is in an iframe.
+        """
+        focus = "\n".join(
+            part
+            for test_case in test_cases
+            for part in [test_case.title, *test_case.preconditions, *test_case.steps]
+            if part
+        )
+        state = await extract_page(page, focus)
         elements = []
-
-        # Buttons
-        buttons = (await page.locator(
-            "button, input[type='button'], input[type='submit'], [role='button']"
-        ).all())[:50]
-        for btn in buttons:
-            if not await btn.is_visible():
-                continue
-            text = (
-                await btn.get_attribute("aria-label")
-                or await self._html_text(btn)
-                or await btn.get_attribute("value")
-                or ""
-            )
-            role = await btn.get_attribute("role") or "button"
-            selector = await self._get_best_selector(btn)
-            if selector and text.strip():
-                elements.append({
-                    "role": role,
-                    "name": " ".join(text.split())[:100],
-                    "selector": selector,
-                    "match_count": await page.locator(selector).count(),
-                })
-
-        # Links
-        links = (await page.locator("a[href]").all())[:50]
-        for link in links:
-            if not await link.is_visible():
-                continue
-            text = (await self._html_text(link)).strip()
-            href = await link.get_attribute("href") or ""
-            selector = await self._get_best_selector(link)
-            if selector and text:
-                elements.append({
-                    "role": "link",
-                    "name": " ".join(text.split())[:100],
-                    "selector": selector,
-                    "match_count": await page.locator(selector).count(),
-                    "href": self._safe_page_url(urljoin(page.url, href)),
-                })
-
+        for element in state.elements:
+            item: dict[str, Any] = {
+                "role": element.role,
+                "name": element.name,
+                "selector": element.selector,
+                "match_count": element.match_count,
+            }
+            for key in ("text", "label", "placeholder", "type", "options", "rules", "frame"):
+                value = getattr(element, key)
+                if value and not (key in ("text", "label") and value == element.name):
+                    item[key] = value
+            if element.frame:
+                # The exact locator to write, because a framed element needs its iframe path.
+                item["locator"] = locator_code(element.selector, element.frame)
+            if element.fragile:
+                item["fragile"] = True
+            elements.append(item)
         return elements
 
     async def _extract_navigation(self, page) -> list[dict]:

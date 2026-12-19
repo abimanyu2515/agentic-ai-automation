@@ -20,15 +20,6 @@ def test_safe_origin_excludes_credentials_paths_and_default_ports():
     ) == "https://example.test"
 
 
-def test_link_local_target_detection():
-    assert ApplicationReconnaissanceAgent._resolves_to_link_local(
-        "http://169.254.10.20/"
-    )
-    assert not ApplicationReconnaissanceAgent._resolves_to_link_local(
-        "http://127.0.0.1/"
-    )
-
-
 def test_reconnaissance_blocks_step_urls_outside_project_origin():
     test_case = TestCase(
         scenario_id=uuid4(),
@@ -389,10 +380,11 @@ def test_interactive_elements_and_navigation_skip_svg_nodes():
     agent = ApplicationReconnaissanceAgent()
 
     async def extract(page):
-        return await agent._extract_interactive_elements(page), await agent._extract_navigation(page)
+        return await agent._extract_elements(page, []), await agent._extract_navigation(page)
 
     elements, navigation = _with_page(_SVG_PAGE, extract)
-    assert [e["name"] for e in elements if e["role"] == "button"] == ["Login"]
+    # The icon with role="button" is listed too (spec 0025, AC-5); only one button is named Login.
+    assert [e["name"] for e in elements if e["role"] == "button" and e["name"]] == ["Login"]
     assert [item["name"] for item in navigation] == ["Home"]
 
 
@@ -463,6 +455,21 @@ def test_plain_form_has_no_steps():
     assert all("step" not in field for field in forms[0]["fields"])
 
 
+def _serve_folder(folder):
+    """Serve a folder over local HTTP: file: addresses are never opened (spec 0025)."""
+    import functools
+    import threading
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    class Quiet(SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(folder)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}"
+
+
 def test_steps_that_name_a_link_lead_reconnaissance_to_the_linked_page(tmp_path):
     """Seen live: a quote form opened directly showed every vehicle's fields;
     reached through the menu link, as the steps do, it showed only its own."""
@@ -489,18 +496,114 @@ def test_steps_that_name_a_link_lead_reconnaissance_to_the_linked_page(tmp_path)
             browser = await p.chromium.launch(headless=True)
             try:
                 page = await browser.new_page()
-                return await agent._follow_step_links(
-                    page, (tmp_path / "home.html").as_uri(), [test_case]
-                )
+                return await agent._follow_step_links(page, f"{base}/home.html", [test_case])
             finally:
                 await browser.close()
 
-    pages = asyncio.run(run())
+    server, base = _serve_folder(tmp_path)
+    try:
+        pages = asyncio.run(run())
+    finally:
+        server.shutdown()
 
     assert len(pages) == 1
     assert pages[0]["url"].endswith("/app.html") or pages[0]["url"] == "unknown"
     assert pages[0]["reached_by"] == "link 'Automobile'"
     assert [field["selector"] for field in pages[0]["forms"][0]["fields"]] == ["#make"]
+
+
+def test_a_link_name_shared_by_two_visible_links_is_never_followed(tmp_path):
+    """Spec 0025 key invariant: nothing clicks the first of several matches."""
+    (tmp_path / "home.html").write_text(
+        '<a href="one.html">Home</a> <a href="two.html">Home</a> <a href="about.html">About us</a>',
+        encoding="utf-8",
+    )
+    for name in ("one", "two", "about"):
+        (tmp_path / f"{name}.html").write_text(f"<button>{name} page</button>", encoding="utf-8")
+    agent = ApplicationReconnaissanceAgent()
+    test_case = TestCase(
+        scenario_id=uuid4(), title="Nav", steps=["Click Home", "Click About us"], expected_result="x"
+    )
+
+    async def run():
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            try:
+                page = await browser.new_page()
+                return await agent._follow_step_links(page, f"{base}/home.html", [test_case])
+            finally:
+                await browser.close()
+
+    server, base = _serve_folder(tmp_path)
+    try:
+        pages = asyncio.run(run())
+    finally:
+        server.shutdown()
+
+    assert [page["reached_by"] for page in pages] == ["link 'About us'"]
+
+
+def test_a_blocked_step_link_adds_no_page_and_later_links_are_still_followed():
+    """Seen live: a step naming a link to another site left the browser on its
+    error page. That page was kept as evidence, and later step links were
+    looked for on it, so none was followed."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from backend.services.browser_request_policy import CONTEXT_OPTIONS, RequestPolicy
+
+    pages_html = {
+        "/": '<a href="https://example.com/">Partners</a> <a href="/about">About us</a>',
+        "/about": "<button>Contact sales</button>",
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            body = pages_html.get(self.path)
+            self.send_response(200 if body else 404)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            if body:
+                self.wfile.write(body.encode())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    target = f"http://127.0.0.1:{server.server_address[1]}/"
+    agent = ApplicationReconnaissanceAgent()
+    test_case = TestCase(
+        scenario_id=uuid4(),
+        title="Contact",
+        steps=["Click Partners", "Click About us", "Click Contact sales"],
+        expected_result="The form opens",
+    )
+    policy = RequestPolicy(target, keep_origin=True)
+
+    async def run():
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            try:
+                context = await browser.new_context(**CONTEXT_OPTIONS)
+                await policy.attach(context)
+                page = await context.new_page()
+                return await agent._follow_step_links(page, target, [test_case], policy)
+            finally:
+                await browser.close()
+
+    try:
+        pages = asyncio.run(run())
+    finally:
+        server.shutdown()
+
+    assert [page["reached_by"] for page in pages] == ["link 'About us'"]
+    assert pages[0]["url"].endswith("/about")
+    assert policy.blocked_navigation == 1
 
 
 def test_steps_without_navigation_wording_follow_no_links():

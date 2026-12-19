@@ -22,6 +22,20 @@ class _FakeLocator:
         if self.selector not in self.page.valid_selectors:
             raise TimeoutError(f"Timeout waiting for {self.selector}")
         self.page.actions.append(("fill", self.selector, value))
+        self.page.values[self.selector] = value
+
+    async def clear(self, timeout):
+        if self.selector not in self.page.valid_selectors:
+            raise TimeoutError(f"Timeout waiting for {self.selector}")
+        self.page.values[self.selector] = ""
+
+    async def press_sequentially(self, value, timeout):
+        self.page.actions.append(("type", self.selector, value))
+        kept = self.page.keeps.get(self.selector, lambda text: text)(value)
+        self.page.values[self.selector] = self.page.values.get(self.selector, "") + kept
+
+    async def input_value(self, timeout):
+        return self.page.values.get(self.selector, "")
 
     async def click(self, timeout):
         if self.selector not in self.page.valid_selectors:
@@ -51,6 +65,9 @@ class _FakePage:
         self.actions = []
         self.visited = None
         self.match_counts = {}
+        # What each field holds, and what a field keeps of typed text (a number input drops letters).
+        self.values = {}
+        self.keeps = {}
         self.options = {
             "#cc_type": [["Select Credit Card Type", ""], ["VISA", "VISA"], ["Master Card", "MAST"]],
         }
@@ -73,8 +90,15 @@ class _FakeBrowser:
         self.page = page
         self.closed = False
 
-    async def new_context(self):
+    async def new_context(self, **options):
+        self.context_options = options
         return self
+
+    async def route(self, pattern, handler):
+        self.routed = pattern
+
+    def on(self, event, handler):
+        return None
 
     async def new_page(self):
         return self.page
@@ -94,7 +118,8 @@ class _FakePlaywright:
         self.chromium = self
         self.browser = browser
 
-    async def launch(self, headless):
+    async def launch(self, headless, **options):
+        self.launch_options = options
         return self.browser
 
     async def __aenter__(self):
@@ -192,7 +217,7 @@ def test_records_only_verified_actions_and_self_heals_failed_locator():
     assert script == "import { test, expect } from '@playwright/test';"
     assert page.visited == "https://app.example.test/"
     assert page.actions == [
-        ("fill", '[data-test="username"]', "standard_user"),
+        ("type", '[data-test="username"]', "standard_user"),
         ("click", "#login", None),
     ]
     assert browser.closed
@@ -338,6 +363,199 @@ def test_written_lines_use_the_locator_that_was_checked():
     )
 
 
+# ---------------------------------------------------------------- typing key by key (AC-27, AC-28)
+
+
+def _record(decisions, elements=None, steps=("Enter the value",), **kwargs):
+    """The recorded trace, the fake page, the LLM, and the activity notes. `elements` replaces the listed page."""
+    page = kwargs.pop("page", None) or _FakePage()
+    browser = _FakeBrowser(page)
+    llm = _ScriptedLLM(decisions, "")
+    notes = []
+
+    async def extract(page, focus_text, offset=0, first_ref=1, settle=True):
+        if elements is None:
+            return _state(_LISTED, first_ref)
+        listed = [element.model_copy(update={"ref": f"e{first_ref + i}"}) for i, element in enumerate(elements)]
+        return PageState(outline="- form", elements=listed, total=len(listed))
+
+    with mock.patch.object(agent, "async_playwright", lambda: _FakePlaywright(browser)), \
+         mock.patch.object(agent, "extract_page", extract), \
+         mock.patch.object(agent, "record_activity", lambda name, message, ai=False: notes.append(message)):
+        history = asyncio.run(agent._record_verified_trace(
+            "https://app.example.test/", list(steps), "Typing", llm, kwargs.get("username"), kwargs.get("password"),
+        ))
+    return history, page, llm, notes
+
+
+def _field(selector, type_=""):
+    return PageElement(ref="e1", role="textbox", name=selector, type=type_, selector=selector)
+
+
+def test_a_fill_types_the_value_and_the_saved_line_types_it_too():
+    history, page, _, _ = _record([_decision("fill", "#cc_type", "3000"), _decision("done")])
+
+    assert page.actions == [("type", "#cc_type", "3000")]
+    assert page.values["#cc_type"] == "3000"
+    assert history[0]["action"] == "fill" and history[0]["typed"] is True
+    assert history[0]["ts_playwright_code"] == (
+        "await page.locator('#cc_type').clear(); await page.locator('#cc_type').pressSequentially('3000');"
+    )
+
+
+def test_a_field_that_already_holds_text_ends_with_the_new_value_only():
+    page = _FakePage()
+    page.values["#cc_type"] = "old text"
+
+    _record([_decision("fill", "#cc_type", "3000"), _decision("done")], page=page)
+
+    assert page.values["#cc_type"] == "3000"
+
+
+def test_a_typed_password_reaches_the_page_but_never_the_trace_or_the_panel():
+    history, page, _, notes = _record(
+        [_decision("fill", "#login", agent.PASSWORD_PLACEHOLDER), _decision("done")],
+        username="real-user", password="s3cret!",
+    )
+
+    assert page.actions == [("type", "#login", "s3cret!")]
+    assert history[0]["ts_playwright_code"] == (
+        "await page.locator('#login').clear(); await page.locator('#login').pressSequentially(process.env.TARGET_PASSWORD);"
+    )
+    assert "s3cret!" not in json.dumps(history) + " ".join(notes)
+
+
+@pytest.mark.parametrize("type_", ["date", "time", "datetime-local", "month", "week", "color", "range"])
+def test_picker_inputs_are_filled_as_before(type_):
+    history, page, _, _ = _record(
+        [_decision("fill", "#cc_type", "2026-12-19"), _decision("done")], elements=[_field("#cc_type", type_)]
+    )
+
+    assert page.actions == [("fill", "#cc_type", "2026-12-19")]
+    assert "typed" not in history[0]
+    assert history[0]["ts_playwright_code"] == "await page.locator('#cc_type').fill('2026-12-19');"
+
+
+def test_a_value_longer_than_the_limit_is_filled_and_the_limit_is_a_setting():
+    long = "x" * 250
+    history, page, _, _ = _record([_decision("fill", "#cc_type", long), _decision("done")])
+
+    assert page.actions == [("fill", "#cc_type", long)] and "typed" not in history[0]
+    text = _field("#a")
+    assert agent.types_key_by_key(text, "x" * 200, 200) and not agent.types_key_by_key(text, "x" * 201, 200)
+    # 0 fills every value, without a release.
+    assert not agent.types_key_by_key(text, "abc", 0)
+
+
+def test_the_limit_counts_the_password_not_its_placeholder():
+    history, page, _, _ = _record(
+        [_decision("fill", "#login", agent.PASSWORD_PLACEHOLDER), _decision("done")], password="p" * 201,
+    )
+
+    assert page.actions == [("fill", "#login", "p" * 201)] and "typed" not in history[0]
+
+
+def test_letters_typed_into_a_number_field_fail_the_attempt():
+    page = _FakePage()
+    page.keeps["#cc_type"] = lambda text: "".join(char for char in text if char.isdigit())
+
+    history, _, llm, _ = _record(
+        [_decision("fill", "#cc_type", "abc"), _decision("fill", "#cc_type", "12"), _decision("done")], page=page,
+    )
+
+    ref = _ref(llm.prompts[0], "#cc_type")
+    assert f"{ref} took none of the typed text" in llm.prompts[1]
+    assert [entry["value"] for entry in history] == ["12"]
+
+
+def test_a_field_that_keeps_part_of_the_text_is_accepted():
+    page = _FakePage()
+    page.keeps["#cc_type"] = lambda text: text[:2]
+
+    history, _, _, _ = _record([_decision("fill", "#cc_type", "12345"), _decision("done")], page=page)
+
+    assert page.values["#cc_type"] == "12" and history[0]["typed"] is True
+
+
+def test_the_script_prompt_keeps_the_typed_calls():
+    llm = _ScriptedLLM(
+        [_decision("fill", "#cc_type", "3000"), _decision("done")], "import { test } from '@playwright/test';"
+    )
+
+    _run(llm, ["Enter 3000"])
+
+    assert "keeps both `clear()` and `pressSequentially(...)`" in llm.synthesis_prompt
+    assert "pressSequentially('3000')" in llm.synthesis_prompt
+
+
+def test_a_typed_line_rewritten_to_object_keys_uses_the_key_in_both_calls():
+    from backend.services.object_repository_script import use_object_keys
+
+    line = agent.playwright_line("fill", "#user", "bob", typed=True)
+
+    assert use_object_keys(line, {"#user": "home.user"}) == (
+        "await (await orx(page, 'home.user')).clear(); await (await orx(page, 'home.user')).pressSequentially('bob');"
+    )
+
+
+# ---------------------------------------------------------------- read only fields (AC-29, AC-30)
+
+
+def _read_only(selector, value):
+    return PageElement(
+        ref="e1", role="textbox", name=selector, selector=selector, read_only=True, value=value, field=True,
+    )
+
+
+def test_a_read_only_field_is_checked_by_value_and_saved_as_to_have_value():
+    page = _FakePage()
+    page.values["#cc_type"] = "Hotel Creek"
+
+    history, _, llm, _ = _record(
+        [_decision("assert_text", "#cc_type", "Hotel Creek"), _decision("done")],
+        elements=[_read_only("#cc_type", "Hotel Creek")], steps=["Verify Hotel Creek is listed"], page=page,
+    )
+
+    assert '"read_only":true' in llm.prompts[0] and '"value":"Hotel Creek"' in llm.prompts[0]
+    assert 'An element with "read_only":true shows text the app wrote' in llm.prompts[0]
+    assert history[0]["read_only"] is True
+    assert history[0]["ts_playwright_code"] == "await expect(page.locator('#cc_type')).toHaveValue('Hotel Creek');"
+
+
+def test_a_wrong_read_only_value_tells_the_model_what_the_field_holds():
+    page = _FakePage()
+    page.values["#cc_type"] = "Hotel Creek"
+
+    with mock.patch.object(agent, "ACTION_TIMEOUT_MS", 300):
+        history, _, llm, _ = _record(
+            [_decision("assert_text", "#cc_type", "Hotel"), _decision("done"), _decision("done")],
+            elements=[_read_only("#cc_type", "Hotel Creek")], steps=["Verify Hotel Creek is listed"], page=page,
+        )
+
+    assert history == []
+    assert f'{_ref(llm.prompts[0], "#cc_type")} holds "Hotel Creek"' in llm.prompts[1]
+
+
+def test_a_read_only_field_is_never_filled_and_an_editable_one_never_checked_by_text():
+    page = _FakePage()
+    page.values["#login"] = "typed secret"
+    editable = PageElement(ref="e2", role="textbox", name="#login", selector="#login", field=True)
+
+    history, _, llm, _ = _record(
+        [
+            _decision("fill", "#cc_type", "Other"), _decision("assert_text", "#login", "typed"),
+            _decision("assert_visible", "#login"), _decision("done"),
+        ],
+        elements=[_read_only("#cc_type", "Hotel Creek"), editable], page=page,
+    )
+
+    assert "is read only; it can be checked, not filled" in llm.prompts[1]
+    assert "is an editable field; check a message or a read only field instead" in llm.prompts[2]
+    assert "typed secret" not in " ".join(llm.prompts)
+    assert page.actions == [("assert_visible", "#login", None)]
+    assert [entry["action"] for entry in history] == ["assert_visible"]
+
+
 def test_single_llm_failure_retries_the_step():
     llm = _ScriptedLLM(
         [LLMServiceError("rate limited"), _decision("click", "#login"), _decision("done")],
@@ -370,7 +588,7 @@ def test_credentials_are_filled_live_but_never_sent_to_the_llm():
 
     _, page, _ = _run(llm, ["Enter username"], username="real-user", password="s3cret!")
 
-    assert page.actions == [("fill", '[data-test="username"]', "real-user")]
+    assert page.actions == [("type", '[data-test="username"]', "real-user")]
     assert agent.USERNAME_PLACEHOLDER in llm.prompts[0]
     assert "process.env.TARGET_USERNAME" in llm.synthesis_prompt
     for prompt in llm.prompts + [llm.synthesis_prompt]:
@@ -416,7 +634,7 @@ def test_data_driven_template_records_sample_values_and_asks_for_markers():
 
     assert script.startswith("import { test, expect }")
     # The steps run live with the sample values, then the expected result is verified live.
-    assert page.actions == [("fill", '[data-test="username"]', "locked_user")]
+    assert page.actions == [("type", '[data-test="username"]', "locked_user")]
     assert 'Test Data for this run' in llm.prompts[0]
     assert '"username": "locked_user"' in llm.prompts[0]
     assert "Verify the expected result: The message 'User is locked' is shown" in llm.prompts[2]
@@ -494,7 +712,7 @@ def test_data_driven_template_fills_vault_placeholders_and_passes_field_notes():
         )
 
     # The placeholder recorded from the dataset is filled with the vault credential.
-    assert page.actions == [("fill", '[data-test="username"]', "real-user")]
+    assert page.actions == [("type", '[data-test="username"]', "real-user")]
     assert "act on each of them" in llm.prompts[0]
     assert notes in llm.synthesis_prompt
     assert "list joined with '; '" in llm.synthesis_prompt
@@ -711,7 +929,7 @@ def test_a_failing_resolver_keeps_raw_selectors_and_recording_goes_on():
     script, page, _ = _run(llm, ["Log in"], object_resolver=broken)
 
     assert script == _LOGIN_SCRIPT
-    assert [action for action, _, _ in page.actions] == ["fill", "click"]
+    assert [action for action, _, _ in page.actions] == ["type", "click"]
 
 
 def test_a_failed_action_records_no_key():
@@ -812,3 +1030,22 @@ def test_live_script_records_its_prompt_versions():
     ]
     # The step prompt still carries the rules the LLM follows.
     assert agent._STEP_RULES in llm.prompts[0]
+
+
+def test_a_framed_element_is_proven_only_with_its_whole_frame_chain():
+    """Spec 0025, AC-4: the recorded frame path is part of the locator."""
+    from backend.agents.script_generator_agent import _invented_locators, playwright_line
+
+    history = [
+        {"selector": "#pay", "frame": ["#payment"], "action": "click"},
+        {"selector": "#top", "action": "click"},
+    ]
+    written = playwright_line("click", "#pay", frame=["#payment"])
+    assert written == "await page.frameLocator('#payment').locator('#pay').click();"
+
+    assert _invented_locators(f"{written}\nawait page.locator('#top').click();", history) == []
+    assert _invented_locators("await page.frameLocator('#other').locator('#pay').click();", history) == [
+        "frameLocator(#other)"
+    ]
+    # The framed selector alone, on the main page, was never proven.
+    assert _invented_locators("await page.locator('#pay').click();", history) == ["locator(#pay)"]

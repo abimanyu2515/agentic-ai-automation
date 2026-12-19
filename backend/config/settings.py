@@ -140,6 +140,8 @@ class PageExtractionConfig(BaseModel):
     max_outline_chars: int = Field(default=6000, ge=0)
     settle_timeout_ms: int = Field(default=10000, ge=0)
     min_message_visible_ms: int = Field(default=1000, ge=0)
+    # A longer text value is filled at once, not typed key by key (AC-27). 0 fills every value.
+    type_max_chars: int = Field(default=200, ge=0)
 
 
 class ScriptTrialConfig(BaseModel):

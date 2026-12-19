@@ -5,7 +5,14 @@ the current step first. Every listed element has a selector that matches exactly
 that one element, checked by Playwright itself, so the saved script and the
 recording agree. An element with no such selector is left out and counted.
 
-Raw page HTML and the current value of a field are never returned.
+Open shadow roots and same origin iframes are read too (AC-4). A frame from
+another origin is never read or acted on. Each iframe on the way to an element
+is named by a selector that matches only that iframe in its parent, and
+`locate` and `locator_code` build the live locator and the script line from
+the very same selectors.
+
+Raw page HTML and the value of an editable field are never returned. A read
+only or disabled field (one the app writes) is listed with its value (AC-29).
 """
 
 from __future__ import annotations
@@ -16,7 +23,8 @@ import re
 import time
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
+from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
 from pydantic import BaseModel, Field
@@ -35,6 +43,12 @@ _COUNT_JS = """() => document.readyState === 'loading' ? -1 : document.querySele
 
 # 1 only when the selector finds the element it was built for, and nothing else.
 _MATCH_JS = "(found, [page, index]) => found.length === 1 && found[0] !== page.nodes[index] ? 0 : found.length"
+_SAME_JS = "(found, el) => found.length === 1 && found[0] !== el ? 0 : found.length"
+_ORIGIN_JS = "() => self.origin"
+
+# Frames read per page, and how deep they may nest.
+MAX_FRAMES = 20
+MAX_FRAME_DEPTH = 3
 
 _WORD = re.compile(r"[^\W_]+")
 _CAMEL = re.compile(r"(?<=[a-z])(?=[A-Z])")
@@ -45,7 +59,9 @@ _STOP_WORDS = frozenset(
 )
 
 
-_SHOWN_FIELDS = ("role", "name", "text", "label", "placeholder", "type", "options", "rules", "near")
+_SHOWN_FIELDS = (
+    "role", "name", "text", "label", "placeholder", "type", "options", "rules", "near", "read_only", "value", "value_cut",
+)
 
 
 class PageElement(BaseModel):
@@ -62,6 +78,14 @@ class PageElement(BaseModel):
     rules: dict[str, Any] = Field(default_factory=dict)
     # Text around the element, only when another element has the same role and name.
     near: str = ""
+    # A read only or disabled input or textarea, with the value the app wrote in it, at most 200
+    # characters (AC-29). An editable, password, or hidden field never has a value here.
+    read_only: bool = False
+    value: str = ""
+    value_cut: bool = False
+    # An input, select, textarea, or editable region. Not shown: `assert_text` is refused on
+    # one that is not read only, because its text is what was typed (AC-30).
+    field: bool = False
     selector: str
     # Iframe selectors from the main page down to the element; empty for the main page.
     frame: list[str] = Field(default_factory=list)
@@ -74,7 +98,7 @@ class PageElement(BaseModel):
     def prompt_line(self) -> str:
         """One compact JSON line. The selector stays out, because our code writes the locator."""
         shown: dict[str, Any] = {"ref": self.ref, "role": self.role}
-        for key in ("name", "text", "label", "placeholder", "type", "options", "rules", "near"):
+        for key in _SHOWN_FIELDS[1:]:
             value = getattr(self, key)
             if value and not (key in ("text", "label") and value == self.name):
                 shown[key] = value
@@ -89,6 +113,8 @@ class PageState(BaseModel):
     total: int = 0
     not_shown: int = 0
     without_unique_selector: int = 0
+    # Iframes not read: another origin, or no selector that names only that iframe.
+    frames_left_out: int = 0
     # Where the next group starts, for extract_page(offset=...).
     next_offset: int = 0
 
@@ -96,6 +122,38 @@ class PageState(BaseModel):
 @lru_cache(maxsize=1)
 def extractor_source() -> str:
     return _SOURCE_PATH.read_text(encoding="utf-8")
+
+
+def ts_string(text: str) -> str:
+    """A TypeScript string literal, in single quotes as the scripts are written."""
+    escaped = json.dumps(text, ensure_ascii=False)[1:-1].replace('\\"', '"').replace("'", "\\'")
+    return f"'{escaped}'"
+
+
+def locator_code(selector: str, frame: Sequence[str] = ()) -> str:
+    """The script's locator for an element: `page.frameLocator(...).locator(...)` inside frames."""
+    chain = "page" + "".join(f".frameLocator({ts_string(step)})" for step in frame)
+    return f"{chain}.locator({ts_string(selector)})"
+
+
+def locate(page, selector: str, frame: Sequence[str] = ()):
+    """The live locator `locator_code` writes, so the recording runs what the script will run."""
+    scope = page
+    for step in frame:
+        scope = scope.frame_locator(step)
+    return scope.locator(selector)
+
+
+async def frame_problem(page, frame: Sequence[str]) -> str | None:
+    """Why the frame path no longer leads to one iframe at each level, or None when it does."""
+    scope = page
+    for depth, step in enumerate(frame):
+        count = await scope.locator(step).count()
+        if count != 1:
+            return f"the frame around it now matches {count} elements"
+        if depth < len(frame) - 1:
+            scope = scope.frame_locator(step)
+    return None
 
 
 def extraction_settings():
@@ -124,7 +182,8 @@ def shared_words(text: str, focus: set[str]) -> int:
 
 def score(item: dict, focus: set[str], focus_text: str) -> float:
     """How related an element is to the step. Higher comes first."""
-    name = " ".join(str(item.get(key) or "") for key in ("name", "label", "placeholder", "text"))
+    # A read only field's value counts, so a step that names "Hotel Creek" finds the field showing it (AC-29).
+    name = " ".join(str(item.get(key) or "") for key in ("name", "label", "placeholder", "text", "value"))
     named = _words(name) & focus
     attribute = (item.get("attribute") or "").lower()
     points = 3.0 * len(named)
@@ -217,10 +276,74 @@ async def _outline(page, max_chars: int) -> str:
         return "outline unavailable"
 
 
-async def _unique_selector(page, handle, index: int, candidates: list[dict]) -> dict | None:
+def _could_share_origin(url: str, origin: str) -> bool:
+    """Whether a frame's address allows its origin to be the page's, checked before the frame is touched."""
+    if url in ("", "about:blank", "about:srcdoc"):
+        return True  # these take the origin of the page that made them
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return False
+    return f"{parts.scheme}://{parts.netloc}".lower() == origin.lower()
+
+
+async def _frame_selector(parent, child) -> str | None:
+    """The first selector that matches the child's iframe, and only it, in the parent frame."""
+    element = await child.frame_element()
+    helper = await parent.evaluate_handle(extractor_source(), {"maxCandidates": 0, "focusWords": []})
+    try:
+        candidates = await helper.evaluate("(page, el) => page.selectorsOf(el)", element)
+        for candidate in candidates:
+            try:
+                if await parent.locator(candidate["selector"]).evaluate_all(_SAME_JS, element) == 1:
+                    return candidate["selector"]
+            except PlaywrightError as exc:
+                if "Execution context was destroyed" in str(exc):
+                    raise
+        return None
+    finally:
+        await helper.dispose()
+        await element.dispose()
+
+
+async def readable_frames(page) -> tuple[list[tuple[Any, list[str]]], int]:
+    """The main frame and every same origin frame under it, each with its iframe selector path.
+
+    Also returns how many frames were left out. A frame from another origin is
+    never evaluated: its address rules it out first, and its origin is checked
+    again before it is read.
+    """
+    origin = await page.main_frame.evaluate(_ORIGIN_JS)
+    frames: list[tuple[Any, list[str]]] = [(page.main_frame, [])]
+    left_out = 0
+    queue = [(page.main_frame, [])]
+    while queue:
+        parent, path = queue.pop(0)
+        for child in parent.child_frames:
+            if child.is_detached():
+                continue
+            if len(frames) > MAX_FRAMES or len(path) >= MAX_FRAME_DEPTH or not _could_share_origin(child.url, origin):
+                left_out += 1
+                continue
+            try:
+                if origin == "null" or await child.evaluate(_ORIGIN_JS) != origin:
+                    left_out += 1
+                    continue
+                selector = await _frame_selector(parent, child)
+            except PlaywrightError:
+                left_out += 1  # the frame changed while it was read
+                continue
+            if selector is None:
+                left_out += 1
+                continue
+            frames.append((child, [*path, selector]))
+            queue.append((child, [*path, selector]))
+    return frames, left_out
+
+
+async def _unique_selector(scope, handle, index: int, candidates: list[dict]) -> dict | None:
     for candidate in candidates:
         try:
-            if await page.locator(candidate["selector"]).evaluate_all(_MATCH_JS, [handle, index]) == 1:
+            if await scope.locator(candidate["selector"]).evaluate_all(_MATCH_JS, [handle, index]) == 1:
                 return candidate
         except PlaywrightError as exc:
             if "Execution context was destroyed" in str(exc):
@@ -228,14 +351,20 @@ async def _unique_selector(page, handle, index: int, candidates: list[dict]) -> 
     return None
 
 
-async def _with_selectors(page, handle, items: list[dict]) -> list[tuple[dict, dict | None]]:
-    """Each item with the first of its selectors that finds only that element, or None."""
-    indices = [item["index"] for item in items]
-    candidates = await handle.evaluate("(page, indices) => page.selectorsFor(indices)", indices)
-    found = await asyncio.gather(*(
-        _unique_selector(page, handle, index, options) for index, options in zip(indices, candidates)
-    ))
-    return list(zip(items, found))
+async def _with_selectors(frames: list[tuple[Any, Any]], items: list[dict]) -> list[tuple[dict, dict | None]]:
+    """Each item with the first of its selectors that finds only that element in its frame, or None."""
+    found: dict[int, dict | None] = {}
+    for number, (frame, handle) in enumerate(frames):
+        mine = [(position, item) for position, item in enumerate(items) if item["_frame"] == number]
+        if not mine:
+            continue
+        indices = [item["index"] for _, item in mine]
+        candidates = await handle.evaluate("(page, indices) => page.selectorsFor(indices)", indices)
+        results = await asyncio.gather(*(
+            _unique_selector(frame, handle, index, options) for index, options in zip(indices, candidates)
+        ))
+        found.update({position: result for (position, _), result in zip(mine, results)})
+    return [(item, found[position]) for position, item in enumerate(items)]
 
 
 async def extract_page(
@@ -259,11 +388,32 @@ async def extract_page(
     raise AssertionError("unreachable")
 
 
+async def _read_frame(frame, focus: set[str], number: int) -> tuple[Any, list[dict]]:
+    handle = await frame.evaluate_handle(extractor_source(), {"maxCandidates": MAX_CANDIDATES, "focusWords": sorted(focus)})
+    items = await handle.evaluate("page => page.items")
+    for item in items:
+        item["_frame"] = number
+    return handle, items
+
+
 async def _read(page, focus_text: str, offset: int, first_ref: int, settings) -> PageState:
     focus = focus_words(focus_text)
-    handle = await page.evaluate_handle(extractor_source(), {"maxCandidates": MAX_CANDIDATES, "focusWords": sorted(focus)})
+    paths, frames_left_out = await readable_frames(page)
+    frames: list[tuple[Any, Any]] = []
+    frame_paths: list[list[str]] = []
+    items: list[dict] = []
     try:
-        items = await handle.evaluate("page => page.items")
+        for frame, path in paths:
+            try:
+                handle, found = await _read_frame(frame, focus, len(frames))
+            except PlaywrightError:
+                if not path:
+                    raise  # the page itself changed; extract_page reads it again
+                frames_left_out += 1
+                continue
+            frames.append((frame, handle))
+            frame_paths.append(path)
+            items.extend(found)
         # sorted() is stable, so equal scores keep page order.
         ranked = sorted(items, key=lambda item: -score(item, focus, focus_text))
         elements: list[PageElement] = []
@@ -274,7 +424,7 @@ async def _read(page, focus_text: str, offset: int, first_ref: int, settings) ->
         while position < len(ranked) and not full:
             # Groups start at fixed places, so a later call orders them the same way.
             start = position // size * size
-            group = await _with_selectors(page, handle, ranked[start:start + size])
+            group = await _with_selectors(frames, ranked[start:start + size])
             # Among equal scores, an element found only by its position comes last.
             group.sort(key=lambda pair: (
                 -score(pair[0], focus, focus_text), bool(pair[1] and pair[1]["fragile"]),
@@ -286,7 +436,8 @@ async def _read(page, focus_text: str, offset: int, first_ref: int, settings) ->
                     continue
                 element = PageElement(
                     ref=f"e{first_ref + len(elements)}", selector=selector["selector"], fragile=selector["fragile"],
-                    **{key: item[key] for key in _SHOWN_FIELDS},
+                    frame=frame_paths[item["_frame"]], field=bool(item.get("field")),
+                    **{key: item[key] for key in _SHOWN_FIELDS if key in item},
                 )
                 length = len(element.prompt_line()) + 1
                 if elements and (len(elements) >= size or chars + length > settings.max_element_chars):
@@ -301,10 +452,12 @@ async def _read(page, focus_text: str, offset: int, first_ref: int, settings) ->
             total=len(items),
             not_shown=len(ranked) - position,
             without_unique_selector=left_out,
+            frames_left_out=frames_left_out,
             next_offset=position,
         )
     finally:
-        try:
-            await handle.dispose()
-        except PlaywrightError:
-            pass
+        for _, handle in frames:
+            try:
+                await handle.dispose()
+            except PlaywrightError:
+                pass

@@ -56,6 +56,29 @@ A third test showed a message for 1, 1.5, or 3 seconds before the page moved on.
 
 So the recording loses these messages, not the script. This was one local machine and a simple page. How many benchmark cases are affected has not been measured. The case "A product can be added to the cart" checks this kind of message.
 
+### Redirect hops, measured 2026-12-19
+
+Found while slice 2 was being verified. The first request policy was a Playwright route, which the docstring already noted sees only the first request of a redirect chain. The spec claimed that a later hop to a private address was "counted, never read". A local test with Chromium checked that claim.
+
+| Setup | Private server received the hop | Route saw the hop | Private script ran in the page |
+|---|---|---|---|
+| Route with `continue_()` (as built) | Yes | No | Yes |
+| Route that fetches with `max_redirects=0` and passes the 302 on | No | No | No, but the browser stopped following redirects at all |
+| Browser launched through a local proxy that refuses `127.0.0.1` | No (refused by the proxy) | (not used) | No |
+
+The proxy saw all three requests: the page, the public script, and the hop to `127.0.0.1`. That held whether or not `--proxy-bypass-list=<-loopback>` was passed, because Playwright's proxy option already sends loopback through the proxy.
+
+So the flaw went beyond our code reading a page. Requests reached internal hosts, and their answers reached the page. The accepted DNS risk ("the browser does its own lookup") was a second form of the same gap: the check and the connection happened in different places.
+
+### Two benchmark failures, 2026-12-19
+
+The final benchmark passed 7 of 9 cases with no ambiguous selector. Both failures happened at the last step, a check the recorder could not prove. Neither one came from the extractor's selectors.
+
+- **Tricentis, "Engine performance above the limit is rejected".** The recorder's `fill` sets the value with one input event and no key presses. Tricentis checks its ranges on key presses. After `fill("3000")` the field shows "This field is mandatory". Typed key by key, it shows "Must be a number between 1 and 2000", and the extractor lists that message first with a unique selector (checked by hand, no model involved).
+- **Adactin, "A hotel search lists matching hotels".** The results page very likely shows each hotel in read only text inputs (`<input readonly value="Hotel Creek">`). The extractor never reads a field's value, so the model sees an unnamed text box. `assert_text` reads `text_content`, which is always empty for an input, so even a correct pick fails. This was not confirmed live, because it needs a signed in session.
+
+The rule "never read a field's value" exists because typed values hold test data and credentials. A read only field holds what the app wrote, not what was typed.
+
 ## Options considered
 
 ### Option 1: Replace the DOM Distiller with TinyFetch only
@@ -139,4 +162,77 @@ Playwright can control the page's clock, so a message would never time out.
 
 **Chosen: option A.** The recorder must see what the saved script will see. Option C changes the app, and option B trades speed for partial coverage.
 
-The limits follow from one rule: a recorded check must also hold in the saved script. A message from before the last action could pass a check for the wrong reason, so the reach stops there. A message under 1 second could be missed by `expect`, so it is not offered. A check that moves behind other lines could start too late, so code enforces its place and does not leave it to the prompt.
+The limits follow from one rule: a recorded check must also hold in the saved script.
+
+## Private address rule: options and reasoning
+
+### Option P1: Local egress proxy (chosen)
+
+Every connection of the two browsers goes through a proxy in the backend that resolves the host, checks the address, and connects to that address.
+
+**Pros**: covers every redirect hop, page files, fetches, and WebSockets, because it sits where the connection is made. Closes the DNS change risk the spec had accepted. Tested to see loopback hops. No new dependency.
+**Cons**: about 200 lines of security code on the hot path of every request, owned by this team. HTTPS is a tunnel, so the proxy sees only host and port, never the path.
+
+### Option P2: Follow redirects in Python inside the route
+
+The route fetches each hop with `max_redirects=0`, checks every `Location`, and serves the final answer to the browser.
+
+**Pros**: no proxy, stays inside Playwright's API.
+**Cons**: the browser then thinks the final answer came from the first address, so after a main page redirect the page has the wrong address and origin, which breaks relative links, cookies, and single sign on. The DNS change risk stays. The route still misses requests it never sees, such as those after a fulfilled redirect.
+
+### Option P3: Correct the spec, keep the code
+
+**Pros**: no work.
+**Cons**: private requests still go out, and their content still reaches the page. The spec would describe a known hole.
+
+**Chosen: option P1.** The rule has to hold at the place where the connection is made, or a redirect, a page file, or a changed DNS answer can get around it. P2 moves the check without moving it there, and breaks real sites. The engineer chose to fail closed: if the proxy is not up, nothing is read or recorded. A message from before the last action could pass a check for the wrong reason, so the reach stops there. A message under 1 second could be missed by `expect`, so it is not offered. A check that moves behind other lines could start too late, so code enforces its place and does not leave it to the prompt.
+
+## Typing and read only fields: options and reasoning
+
+Added 2026-12-19, for the two failures in *Two benchmark failures*.
+
+### How the recorder types
+
+**Option T1: Type key by key by default (chosen).** Clear the field, then press each character, while recording and in the script. Date, time, color, and range inputs, and values over 200 characters, keep `fill`.
+**Pros**: behaves like a person, so every check that runs on a key event fires. The model makes no new choice. Recording and script use the same method.
+**Cons**: longer script lines and slightly slower runs. Suggestion lists can open while typing, which `fill` never caused. The typed action is two statements, so the order check has to find it by its last one.
+
+**Option T2: Keep `fill`, add a `type` action.** The model retries with `type` when the page does not react.
+**Pros**: no change for sites that work today. Short lines.
+**Cons**: it works only if the model notices that "This field is mandatory" is the wrong message, and it spends attempts on that. On Tricentis the model would have to know the range check exists.
+
+**Option T3: `fill`, then press End.** One key event after the value is set.
+**Pros**: one extra line, fast.
+**Cons**: it fires one `keyup` with the whole value. Checks that run on `keydown`, on each character, or on `input` events per key still miss.
+
+**Chosen: T1.** The failure is a difference between how the recorder enters text and how a person does. T1 removes that difference without asking the model to detect it. The 200 character limit keeps long free text fast, and range and format checks live on short values. Only the recorder changes, because its trial run proves the result. The other writers have no such proof.
+
+### Which field values the model sees
+
+**Option V1: Read only and disabled fields only (chosen).**
+**Pros**: fixes the Adactin case. Keeps the rule against reading typed values for every editable field, so no new test data or credentials reach prompts.
+**Cons**: a prefilled editable field (such as a saved email address) still cannot be checked.
+
+**Option V2: Also editable fields not typed into yet.**
+**Pros**: covers prefilled values.
+**Cons**: the recorder would have to track which fields it typed into across page changes. Prefilled values can hold personal data from the test account.
+
+**Option V3: Every field but passwords.**
+**Pros**: simplest.
+**Cons**: typed test data reaches every prompt. That undoes a rule the spec made on purpose.
+
+### How a field value is checked
+
+**Option C1: `assert_text`, exact value, saved as `toHaveValue('...')` (chosen).**
+**Pros**: the model keeps one check action. The saved line is easy to read. The model can copy the exact value from the list.
+**Cons**: a partial value fails, unlike text checks, which use "contains". A value over 200 characters cannot be checked whole.
+
+**Option C2: `assert_text`, "contains", saved as a regular expression.**
+**Pros**: same rule as text checks.
+**Cons**: `toHaveValue(/.../)` needs every special character escaped, which is easy to get wrong, and it is harder to read.
+
+**Option C3: New `assert_value` action.**
+**Pros**: clearer in the trace.
+**Cons**: one more action for the model to learn, and for the order check and the step counters to handle.
+
+**Chosen: C1.** `assert_text` on an editable field is refused rather than compared without showing the value, because a check the model cannot see failing would spend all 6 attempts with no way to recover. Saved scripts keep their `fill` lines until generated again. Editing approved scripts without a person would reset their approvals (spec 0015) and break the rule that a saved script changes only through generation, hand edits, or self healing.

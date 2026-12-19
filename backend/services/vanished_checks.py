@@ -6,7 +6,9 @@ from the recorded trace and can move or drop such a check. These pure functions
 find that, and put the recorded line in place.
 
 Between the action and its check there may be only comments, `console.log`
-lines, and other vanished checks.
+lines, and other vanished checks. An action written as several statements (a
+typed value: `clear()`, then `pressSequentially(...)`) is found by its last one,
+so its check goes after the typing, and a `clear()` is never a misplaced line.
 """
 
 from __future__ import annotations
@@ -190,6 +192,13 @@ def _normal(line: str, values: ScriptValues) -> str:
     return "".join(statement.code for statement in _statements(line, values))
 
 
+def _last(line: str, values: ScriptValues) -> str:
+    """An action's last statement. A typed value is `clear()` then `pressSequentially(...)`,
+    and the script is matched on the second, whether the two share a line or not (AC-28)."""
+    statements = _statements(line, values)
+    return statements[-1].code if statements else ""
+
+
 @dataclass
 class _Group:
     """One action and the vanished checks that belong directly after it."""
@@ -203,7 +212,7 @@ class _Group:
 def _groups(history: list[dict], values: ScriptValues) -> list[_Group]:
     groups: list[_Group] = []
     current = _Group(None, 1, 1)
-    codes = [None if entry.get("vanished") else _normal(entry["ts_playwright_code"], values) for entry in history]
+    codes = [None if entry.get("vanished") else _last(entry["ts_playwright_code"], values) for entry in history]
     for index, entry in enumerate(history):
         if entry.get("vanished"):
             if not current.checks:
@@ -234,7 +243,7 @@ class VanishedChecks:
         }
         vanished = set(self._codes.values())
         ordinary = [
-            _normal(entry["ts_playwright_code"], self._values) for entry in history if not entry.get("vanished")
+            _last(entry["ts_playwright_code"], self._values) for entry in history if not entry.get("vanished")
         ]
         # Copies of the same line the script may also hold, because the trace has an ordinary check like it.
         self._ordinary = {code: ordinary.count(code) for code in vanished}
@@ -259,7 +268,7 @@ class VanishedChecks:
                 and re.match(r"/?(?:'|\)|,)", statement.code[len(self._goto):])
             ]
         else:
-            code = _normal(group.action["ts_playwright_code"], self._values).rstrip(";")
+            code = _last(group.action["ts_playwright_code"], self._values)
             found = [index for index, statement in enumerate(statements) if statement.code == code]
         return found[group.occurrence - 1] if len(found) == group.total else None
 

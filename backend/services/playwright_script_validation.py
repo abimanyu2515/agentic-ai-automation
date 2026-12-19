@@ -86,6 +86,29 @@ def _literal_value(match: re.Match, first_group: int) -> str:
     )
 
 
+_FRAME_START = re.compile(r"\bpage(?=\s*\.\s*frameLocator\s*\()")
+_FRAME_STEP = re.compile(r"\s*\.\s*frameLocator\(\s*" + _LITERAL + r"\s*\)")
+_CHAIN_LOCATOR = re.compile(r"\s*\.\s*locator\(\s*" + _LITERAL + r"\s*\)")
+
+
+def _frame_chains(script: str) -> list[tuple[int, tuple[str, ...], str]]:
+    """Each `page.frameLocator(...)...locator(...)` chain of literals, as (locator position, frames, selector).
+
+    The position is where the chain's `.locator(` starts, so the plain locator
+    check can tell a framed locator from one on the main page.
+    """
+    chains = []
+    for start in _FRAME_START.finditer(script):
+        position, frames = start.end(), []
+        while step := _FRAME_STEP.match(script, position):
+            frames.append(_literal_value(step, 0))
+            position = step.end()
+        locator = _CHAIN_LOCATOR.match(script, position)
+        if frames and locator:
+            chains.append((script.index(".", locator.start()), tuple(frames), _literal_value(locator, 0)))
+    return chains
+
+
 def validate_step_order(script: str, dom_context: dict[str, Any] | None) -> list[str]:
     """Flags a script that goes back to a multi-step form step it already left.
 
@@ -284,6 +307,19 @@ def _validate_locators(script: str, dom_context: dict[str, Any]) -> list[str]:
         for page in pages
         for element in page.get("elements", [])
     ]
+    # A framed element is observed only with its whole iframe path (spec 0025, AC-4).
+    chains = _frame_chains(script)
+    framed_positions = {position for position, _, _ in chains}
+    if len(re.findall(r"\.frameLocator\s*\(", script)) != sum(len(frames) for _, frames, _ in chains):
+        issues.append("A frame locator is not a literal path ending in a literal locator")
+    for _, frames, value in chains:
+        count = sum(
+            selector == value and frame == frames and match_count == 1
+            for selector, match_count, frame in set(_observed_selectors(dom_context))
+        )
+        if count != 1:
+            issues.append(f"Locator {value!r} in frame {' > '.join(frames)!r} is not uniquely observed")
+
     method_names = {
         "label": "getByLabel",
         "placeholder": "getByPlaceholder",
@@ -300,6 +336,8 @@ def _validate_locators(script: str, dom_context: dict[str, Any]) -> list[str]:
             issues.append(f"A {kind} locator is not a literal value")
 
         for match in matches:
+            if kind == "selector" and match.start() in framed_positions:
+                continue
             value = match.group(2).strip()
             if kind == "label":
                 count = sum(
@@ -324,14 +362,14 @@ def _validate_locators(script: str, dom_context: dict[str, Any]) -> list[str]:
                 )
             elif kind == "selector":
                 count = sum(
-                    selector == value and match_count == 1
-                    for selector, match_count in set(_observed_selectors(dom_context))
+                    selector == value and match_count == 1 and not frame
+                    for selector, match_count, frame in set(_observed_selectors(dom_context))
                 )
             else:
                 selector = f'[data-testid="{value}"]'
                 count = sum(
-                    selector == observed and match_count == 1
-                    for observed, match_count in set(_observed_selectors(dom_context))
+                    selector == observed and match_count == 1 and not frame
+                    for observed, match_count, frame in set(_observed_selectors(dom_context))
                 )
             if count != 1:
                 issues.append(f"{kind.title()} locator {value!r} is not uniquely observed")
@@ -369,13 +407,15 @@ def _validate_assertions(
     return issues
 
 
-def _observed_selectors(dom_context: dict[str, Any]) -> list[tuple[str, int]]:
-    selectors: list[tuple[str, int]] = []
+def _observed_selectors(dom_context: dict[str, Any]) -> list[tuple[str, int, tuple[str, ...]]]:
+    """Every observed selector with its match count and its iframe path, empty for the main page."""
+    selectors: list[tuple[str, int, tuple[str, ...]]] = []
     for page in dom_context.get("pages", []):
         for element in page.get("elements", []) + page.get("navigation", []):
             selector = element.get("selector")
             if selector:
-                selectors.append((str(selector), int(element.get("match_count", 0))))
+                frame = tuple(str(step) for step in element.get("frame") or [])
+                selectors.append((str(selector), int(element.get("match_count", 0)), frame))
         for form in page.get("forms", []):
             for selector, match_count in [
                 (form.get("selector"), form.get("match_count", 0)),
@@ -385,12 +425,12 @@ def _observed_selectors(dom_context: dict[str, Any]) -> list[tuple[str, int]]:
                 ),
             ]:
                 if selector:
-                    selectors.append((str(selector), int(match_count)))
+                    selectors.append((str(selector), int(match_count), ()))
             for field in [*form.get("fields", []), *form.get("hidden_buttons", [])]:
                 selector = field.get("selector")
                 if selector:
-                    selectors.append((str(selector), int(field.get("match_count", 0))))
+                    selectors.append((str(selector), int(field.get("match_count", 0)), ()))
                 # Reconnaissance keeps a label click selector only when it is unique.
                 if field.get("click_selector"):
-                    selectors.append((str(field["click_selector"]), 1))
+                    selectors.append((str(field["click_selector"]), 1, ()))
     return selectors

@@ -455,6 +455,60 @@ def test_a_template_reads_a_vault_login_as_its_marker():
         assert checks.problems(_script(f"await page.locator('#user').fill({value});", _CHECK)) == []
 
 
+# ---------------------------------------------------------------- typed actions (AC-28)
+
+
+def _typed(selector, value):
+    return {
+        **_entry("fill", selector, value), "typed": True,
+        "ts_playwright_code": agent.playwright_line("fill", selector, value, typed=True),
+    }
+
+
+_ENGINE = _typed("#engine", "3000")
+_RANGE = _entry("assert_text", ".error", "Must be a number", vanished=True, message_started_at=1)
+_RANGE_CHECK = "await expect(page.locator('.error')).toContainText('Must be a number');"
+_CLEAR = "await page.locator('#engine').clear();"
+_TYPE = "await page.locator('#engine').pressSequentially('3000');"
+_NEXT_LINE = "await page.locator('#next').click();"
+
+
+def test_a_typed_action_is_found_by_its_typing_statement_on_one_line_or_two():
+    checks = _checks([_ENGINE, _RANGE, _NEXT])
+    split = _script(_CLEAR, _TYPE, _RANGE_CHECK, _NEXT_LINE)
+
+    assert _ENGINE["ts_playwright_code"] == f"{_CLEAR} {_TYPE}"
+    assert checks.problems(_script(f"{_CLEAR} {_TYPE}", _RANGE_CHECK, _NEXT_LINE)) == []
+    assert checks.problems(split) == []
+    # After a later click, or between the clear and the typing, the check is moved behind the typing.
+    assert checks.place(_script(_CLEAR, _TYPE, _NEXT_LINE, _RANGE_CHECK)) == split
+    assert checks.problems(_script(_CLEAR, _RANGE_CHECK, _TYPE, _NEXT_LINE))
+    assert checks.place(_script(_CLEAR, _RANGE_CHECK, _TYPE, _NEXT_LINE)) == split
+
+
+def test_a_clear_is_never_taken_for_a_copy_or_a_misplaced_line():
+    checks = _checks([_ENGINE, _RANGE, _typed("#engine", "12"), _NEXT])
+    script = _script(_CLEAR, _TYPE, _RANGE_CHECK, _CLEAR, "await page.locator('#engine').pressSequentially('12');", _NEXT_LINE)
+
+    assert checks.problems(script) == []
+    assert checks.place(script) == script
+
+
+def test_a_template_types_its_marker_and_keeps_the_check_after_it():
+    values = ScriptValues.of({"engine": "3000"}, {"engine": "__TEST_DATA_01__"})
+    checks = _checks([_ENGINE, _RANGE, _NEXT], "await page.goto(BASE_URL", values)
+    goto = "await page.goto(BASE_URL);"
+    typed = (
+        "await page.locator('#engine').clear(); "
+        "await page.locator('#engine').pressSequentially('__TEST_DATA_01__');"
+    )
+
+    assert checks.problems(_script(typed, _RANGE_CHECK, _NEXT_LINE, goto=goto)) == []
+    assert checks.place(_script(typed, _NEXT_LINE, _RANGE_CHECK, goto=goto)) == _script(
+        typed, _RANGE_CHECK, _NEXT_LINE, goto=goto
+    )
+
+
 # ---------------------------------------------------------------- both writers use the check
 
 

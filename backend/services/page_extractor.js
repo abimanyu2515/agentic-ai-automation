@@ -1,5 +1,6 @@
 // Reads the controls, headings, messages, and step related text of one page (spec 0025).
-// Runs in the page through page_extractor.py. Returns { items, nodes, selectorsFor }:
+// Runs in one frame through page_extractor.py, which calls it once per same origin frame.
+// Open shadow roots are read too, in page order. Returns { items, nodes, selectorsFor }:
 // `items` is plain data for ranking, and `nodes` stays in the page, so a selector can
 // be checked against the very element it was built for. The other values it returns are
 // its own rules, which message_watcher.js shares. With maxCandidates 0 it reads nothing.
@@ -44,28 +45,62 @@
   const words = (text) => (text || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
   const focus = new Set(focusWords);
 
+  // ---------------------------------------------------------------- shadow DOM
+  // Playwright's CSS reaches into open shadow roots, so a selector is unique only when
+  // it is unique across all of them. Closed roots can't be read, by the page or by us.
+  const parentOf = (node) => node.parentElement || (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null);
+  const closest = (el, selector) => {
+    for (let node = el; node; node = node.getRootNode().host || null) {
+      const match = node.closest(selector);
+      if (match) return match;
+    }
+    return null;
+  };
+  // Every element in page order, with a shadow root's elements right after their host.
+  const walk = (visit) => {
+    const roots = [document];
+    const go = (root) => {
+      for (const el of root.querySelectorAll('*')) {
+        visit(el);
+        if (el.shadowRoot) {
+          roots.push(el.shadowRoot);
+          go(el.shadowRoot);
+        }
+      }
+    };
+    go(document);
+    return roots;
+  };
+  let shadowRoots = null;
+  const roots = () => shadowRoots || walk(() => {});
+  const queryAll = (selector) => roots().flatMap((root) => Array.from(root.querySelectorAll(selector)));
+
   // ---------------------------------------------------------------- collect
+  const ordered = [];
+  if (maxCandidates > 0) shadowRoots = walk((el) => ordered.push(el));
+  const order = new Map(ordered.map((el, index) => [el, index]));
+  const matching = (selector) => ordered.filter((el) => el.matches(selector));
   const found = new Map();
-  for (const el of document.querySelectorAll(CONTROLS)) {
+  for (const el of matching(CONTROLS)) {
     if (found.size >= maxCandidates) break;
     // A label is a control only for a checkbox or radio, because styled forms hide the input.
     if (el.tagName === 'LABEL' && !choiceOf(el) && !el.matches('[data-testid],[data-test],[data-qa]')) continue;
     if (visible(el)) found.set(el, 'control');
   }
   const insideFound = (el) => {
-    for (let node = el; node; node = node.parentElement) {
+    for (let node = el; node; node = parentOf(node)) {
       if (found.has(node) && node.matches('a, button, label, h1, h2, h3, option, [role]')) return true;
     }
     return false;
   };
-  for (const el of document.querySelectorAll(MESSAGES)) {
+  for (const el of matching(MESSAGES)) {
     if (found.size >= maxCandidates) break;
     if (found.has(el) || !visible(el) || !ownText(el) || insideFound(el)) continue;
     if (clean(el.textContent, 301).length <= 300) found.set(el, 'message');
   }
   // Plain text is listed only when the step talks about it, so a step can check it.
   if (focus.size) {
-    for (const el of document.querySelectorAll(TEXT)) {
+    for (const el of matching(TEXT)) {
       if (found.size >= maxCandidates) break;
       if (found.has(el) || !ownText(el)) continue;
       const text = clean(el.textContent, 201);
@@ -73,14 +108,14 @@
       if (visible(el) && !insideFound(el)) found.set(el, 'text');
     }
   }
-  const nodes = Array.from(found.keys())
-    .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  const nodes = Array.from(found.keys()).sort((a, b) => order.get(a) - order.get(b));
 
   // ---------------------------------------------------------------- describe
   const labelOf = (el) => {
     const ids = el.getAttribute('aria-labelledby');
     if (ids) {
-      const text = ids.split(/\s+/).map((id) => document.getElementById(id)?.textContent || '').join(' ');
+      const root = el.getRootNode();
+      const text = ids.split(/\s+/).map((id) => root.getElementById?.(id)?.textContent || '').join(' ');
       if (text.trim()) return clean(text, 120);
     }
     let label = el.labels && el.labels[0];
@@ -95,7 +130,7 @@
     copy.querySelectorAll('select, textarea, script, style').forEach((node) => node.remove());
     return clean(copy.textContent, 120);
   };
-  const headings = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6,legend,[role="heading"]'));
+  const headings = matching('h1,h2,h3,h4,h5,h6,legend,[role="heading"]');
   let nextHeading = 0;
   // What surrounds an element whose own name does not tell it apart, such as one of many "Add to cart" links.
   const surroundings = (el, own) => {
@@ -108,8 +143,7 @@
   const items = nodes.map((el, index) => {
     while (
       nextHeading < headings.length
-      && (headings[nextHeading] === el
-        || headings[nextHeading].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && order.get(headings[nextHeading]) <= order.get(el)
     ) nextHeading += 1;
     const heading = nextHeading ? clean(headings[nextHeading - 1].textContent, 80) : '';
     const tag = el.tagName.toLowerCase();
@@ -119,7 +153,7 @@
     const field = ['input', 'select', 'textarea'].includes(tag) && !pressable;
     const editable = el.isContentEditable && !field;
     const label = field || editable ? labelOf(el) : '';
-    // The typed value of a field is never read. A button input's value is its caption.
+    // The typed value of a field is never read here. A button input's value is its caption.
     const text = pressable ? clean(el.value, 80)
       : field || editable ? '' : clean(el.textContent, kind === 'control' ? 80 : 200);
     const role = el.getAttribute('role')
@@ -138,12 +172,25 @@
       options: [],
       rules: {},
       field: field || editable,
-      in_form: Boolean(el.closest('form')),
-      in_dialog: Boolean(el.closest('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]')),
-      in_navigation: Boolean(el.closest('nav, footer, [role="navigation"], [role="contentinfo"]')),
+      in_form: Boolean(closest(el, 'form')),
+      in_dialog: Boolean(closest(el, 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]')),
+      in_navigation: Boolean(closest(el, 'nav, footer, [role="navigation"], [role="contentinfo"]')),
     };
+    // A field the app writes (read only or disabled) shows its value, so a step can check it (AC-29).
+    // Never an editable field's value, and never a password or hidden input's, read only or not.
+    if (
+      (tag === 'input' || tag === 'textarea')
+      && !['password', 'hidden'].includes(type)
+      && el.matches('[readonly], [aria-readonly="true"], :disabled')
+      && el.value
+    ) {
+      item.read_only = true;
+      // As is, not trimmed or collapsed, so the model can copy it exactly. Cut here, so value and value_cut agree.
+      item.value = el.value.slice(0, 200);
+      if (el.value.length > 200) item.value_cut = true;
+    }
     if (tag === 'select') {
-      item.options = Array.from(el.options).slice(0, 50).map((option) => clean(option.label || option.text, 80)).filter(Boolean);
+      item.options =Array.from(el.options).slice(0, 50).map((option) => clean(option.label || option.text, 80)).filter(Boolean);
     }
     if (field) {
       if (el.required || el.getAttribute('aria-required') === 'true') item.rules.required = true;
@@ -163,9 +210,11 @@
 
   // ---------------------------------------------------------------- selectors
   const quote = (value) => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\a ')}"`;
-  const only = (selector, el, scope) => {
+  // A quick filter only: across a shadow boundary Playwright can find more than this does,
+  // so page_extractor.py counts every selector again with Playwright before using it.
+  const only = (selector, el) => {
     try {
-      const matches = (scope || document).querySelectorAll(selector);
+      const matches = queryAll(selector);
       return matches.length === 1 && matches[0] === el;
     } catch (e) {
       return false;
@@ -203,6 +252,10 @@
     add('aria-label');
     add('placeholder');
     add('href');
+    if (tag === 'iframe') {
+      add('title');
+      add('src');
+    }
     return list;
   };
   const caption = (el) => {
@@ -217,7 +270,7 @@
   };
   // The text selector is Playwright's own, so the caller counts it, not this page.
   const containerOf = (el) => {
-    for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
+    for (let node = parentOf(el); node && node !== document.body; node = parentOf(node)) {
       const selector = plain(node).find((candidate) => only(candidate, node));
       if (selector) return { node, selector };
       const tag = node.tagName.toLowerCase();
@@ -231,16 +284,27 @@
   };
   const position = (el, container) => {
     const path = [];
-    for (let node = el; node !== container.node; node = node.parentElement) {
+    for (let node = el; node !== container.node; node = parentOf(node)) {
       if (!node) return null;
       const tag = CSS.escape(node.tagName.toLowerCase());
-      const same = Array.from(node.parentElement ? node.parentElement.children : []).filter((c) => c.tagName === node.tagName);
+      const parent = node.parentElement || node.parentNode;
+      const same = Array.from(parent ? parent.children : []).filter((c) => c.tagName === node.tagName);
       path.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(node) + 1})` : tag);
     }
     return `${container.selector} > ${path.join(' > ')}`;
   };
   // Possible selectors for each element, best first. The caller keeps the first that matches only it.
   const selectorsOf = (el) => {
+    // message_watcher.js calls this without a read, so find the shadow roots once for this call.
+    if (shadowRoots) return selectorsFrom(el);
+    shadowRoots = walk(() => {});
+    try {
+      return selectorsFrom(el);
+    } finally {
+      shadowRoots = null;
+    }
+  };
+  const selectorsFrom = (el) => {
     const own = plain(el);
     const list = own.filter((selector) => only(selector, el)).map((selector) => ({ selector, fragile: false }));
     const text = caption(el);

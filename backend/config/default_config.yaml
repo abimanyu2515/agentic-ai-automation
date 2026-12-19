@@ -71,6 +71,7 @@ page_extraction:
   max_outline_chars: 6000
   settle_timeout_ms: 10000     # longest wait for a page to stop adding elements
   min_message_visible_ms: 1000 # a message shown for less time is too brief to check in a script
+  type_max_chars: 200          # a longer text value is filled at once instead of typed key by key
 
 script_trial:
   # Run each new script once on a safe test project, and repair it once if it fails (spec 0025).

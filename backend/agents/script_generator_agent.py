@@ -21,7 +21,8 @@ import os
 import re
 import time
 from collections import Counter
-from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Union
+from contextlib import AsyncExitStack
+from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Sequence, Union
 
 from playwright.async_api import Page, async_playwright
 from pydantic import BaseModel, Field
@@ -31,7 +32,12 @@ from backend.services.ai_provenance import note_prompt
 from backend.services.llm import DEFAULT_LLM_TIMEOUT, LLMService, LLMServiceError
 from backend.services.message_watcher import MessageWatcher, Sighting, now_ms
 from backend.services.object_repository_script import use_object_keys
-from backend.services.page_extractor import PageElement, PageState, extract_page
+from backend.services.browser_egress_proxy import GUARD_UNAVAILABLE, NetworkGuardUnavailable, guarded_browser
+from backend.services.browser_request_policy import CONTEXT_OPTIONS, RequestPolicy, is_web_url
+from backend.services.page_extractor import (
+    PageElement, PageState, extract_page, extraction_settings, frame_problem, locate, locator_code,
+    ts_string as _ts_string,
+)
 from backend.services.vanished_checks import ScriptValues, VanishedChecks
 
 logger = logging.getLogger(__name__)
@@ -56,6 +62,7 @@ _STEP_RULES = """Rules:
 4. For multi-box PIN/OTP inputs (e.g., 5 separate inputs with maxlength="1"), fill each box sequentially.
 5. For a check, use assert_visible, or assert_text with `value` set to text the element shows. Prefer the element that shows the result itself, such as a message or heading.
 5a. Elements with "gone":true are messages that were shown after the last action and have disappeared. When the step expects such a message, check it with assert_visible or assert_text on its ref. They can only be checked, never clicked or filled.
+5b. An element with "read_only":true shows text the app wrote; check it with assert_text and its whole `value`.
 """
 
 # This agent's name in the "What the agents are doing" panel. Its steps give step
@@ -160,11 +167,11 @@ _ELEMENT_FACTS_JS = """el => {
 }"""
 
 
-async def _element_facts(page: Page, selector: Optional[str]) -> Dict[str, str]:
+async def _element_facts(page: Page, selector: Optional[str], frame: Sequence[str] = ()) -> Dict[str, str]:
     if not selector:
         return {}
     try:
-        facts = await page.locator(selector).evaluate(_ELEMENT_FACTS_JS, timeout=2000)
+        facts = await locate(page, selector, frame).evaluate(_ELEMENT_FACTS_JS, timeout=2000)
     except Exception:
         return {}
     return {key: value for key, value in (facts or {}).items() if value}
@@ -201,16 +208,36 @@ _SCRIPT_LOCATOR = re.compile(
 )
 
 
+_SCRIPT_FRAME_CHAIN = re.compile(
+    r"""\bpage((?:\s*\.\s*frameLocator\(\s*'(?:[^'\\\n]|\\.)*'\s*\))+)\s*\.\s*locator\(\s*'((?:[^'\\\n]|\\.)*)'\s*\)"""
+)
+_SCRIPT_FRAME_STEP = re.compile(r"""frameLocator\(\s*'((?:[^'\\\n]|\\.)*)'\s*\)""")
+
+
 def _invented_locators(script: str, history: List[Dict[str, Any]]) -> List[str]:
-    """Locators in the script that the recording never proved (spec 0025, AC-2)."""
+    """Locators in the script that the recording never proved (spec 0025, AC-2).
+
+    A framed element is proven only as its whole recorded chain, every iframe
+    selector and then the element's own.
+    """
     def normal(text: str) -> str:
         return text.replace("\\", "").replace('"', "'")
 
-    proven = {normal(entry["selector"]) for entry in history if entry.get("selector")}
+    proven = {normal(entry["selector"]) for entry in history if entry.get("selector") and not entry.get("frame")}
+    proven_chains = {
+        (tuple(normal(step) for step in entry["frame"]), normal(entry["selector"]))
+        for entry in history if entry.get("selector") and entry.get("frame")
+    }
+    chains = {
+        match.start(): (tuple(normal(step) for step in _SCRIPT_FRAME_STEP.findall(match.group(1))), normal(match.group(2)))
+        for match in _SCRIPT_FRAME_CHAIN.finditer(script)
+    }
     found = []
     for match in _SCRIPT_LOCATOR.finditer(script):
         selector = next((group for group in match.groups()[1:] if group is not None), "")
         if match.group(1) == "locator" and normal(selector) in proven:
+            continue
+        if match.group(1) == "frameLocator" and chains.get(match.start()) in proven_chains:
             continue
         call = f"{match.group(1)}({selector})"
         if call not in found:
@@ -311,6 +338,11 @@ class _ElementList:
 
     def prompt(self) -> str:
         notes = []
+        if self.state.frames_left_out:
+            notes.append(
+                f"{self.state.frames_left_out} frame(s) were not read: they come from another site, or nothing "
+                "identifies them uniquely."
+            )
         if self.state.not_shown:
             notes.append(f'{self.state.not_shown} more element(s) are not shown; return action="show_more" to see the next group.')
         if self._left_out:
@@ -322,12 +354,6 @@ class _ElementList:
         return "\n".join([*lines, *notes, *gone])
 
 
-def _ts_string(text: str) -> str:
-    """A TypeScript string literal, in single quotes as the scripts are written."""
-    escaped = json.dumps(text, ensure_ascii=False)[1:-1].replace('\\"', '"').replace("'", "\\'")
-    return f"'{escaped}'"
-
-
 def _ts_value(value: Optional[str]) -> str:
     """A value as TypeScript, with login placeholders read from the environment."""
     parts = re.split(f"({re.escape(USERNAME_PLACEHOLDER)}|{re.escape(PASSWORD_PLACEHOLDER)})", value or "")
@@ -336,19 +362,54 @@ def _ts_value(value: Optional[str]) -> str:
 
 
 def playwright_line(
-    action: str, selector: str, value: Optional[str] = None, timeout_ms: Optional[int] = None
+    action: str, selector: str, value: Optional[str] = None, timeout_ms: Optional[int] = None,
+    frame: Sequence[str] = (), typed: bool = False, read_only: bool = False,
 ) -> str:
-    """The TypeScript line that does what `execute_live_playwright_action` did."""
-    locator = f"page.locator({_ts_string(selector)})"
+    """The TypeScript line that does what `execute_live_playwright_action` did.
+
+    `typed` and `read_only` come from the trace entry, as the live call ran it, and
+    are never worked out again here, so the saved line always does what was proven
+    (AC-27, AC-30).
+    """
+    locator = locator_code(selector, frame)
     options = f"{{ timeout: {timeout_ms} }}" if timeout_ms else ""
     if action == "assert_visible":
         return f"await expect({locator}).toBeVisible({options});"
+    if action == "assert_text" and read_only:
+        # An exact match, like the live check (AC-30).
+        return f"await expect({locator}).toHaveValue({_ts_string(value or '')});"
     if action == "assert_text":
         return f"await expect({locator}).toContainText({_ts_value(value)}{', ' + options if options else ''});"
     if action == "click":
         return f"await {locator}.click();"
+    if action == "fill" and typed:
+        # One action on one line: the order check finds it by its last statement (AC-28).
+        return f"await {locator}.clear(); await {locator}.pressSequentially({_ts_value(value)});"
     method, default = {"fill": ("fill", ""), "select_option": ("selectOption", ""), "press": ("press", "Enter")}[action]
     return f"await {locator}.{method}({_ts_value(value or default)});"
+
+
+# Inputs the browser fills through its own picker. Key presses would not land in them as text.
+_FILLED_TYPES = frozenset({"date", "time", "datetime-local", "month", "week", "color", "range"})
+
+
+def types_key_by_key(element: PageElement, value: str, max_chars: Optional[int] = None) -> bool:
+    """Whether a fill types the value one key at a time, as a person does (AC-27).
+
+    `value` is the value after credential placeholders are resolved. A value longer
+    than `page_extraction.type_max_chars` is filled at once; 0 fills every value.
+    """
+    if max_chars is None:
+        max_chars = extraction_settings().type_max_chars
+    return element.type.lower() not in _FILLED_TYPES and 0 < max_chars and len(value) <= max_chars
+
+
+async def _field_text(locator) -> str:
+    """What a field holds now: its value, or the text of an editable region."""
+    try:
+        return await locator.input_value(timeout=ACTION_TIMEOUT_MS)
+    except Exception:
+        return await locator.inner_text(timeout=ACTION_TIMEOUT_MS)
 
 
 def _resolve_credential_placeholders(
@@ -376,15 +437,40 @@ async def _expect_text(locator, expected: str, label: str) -> None:
         await asyncio.sleep(0.2)
 
 
+async def _expect_value(locator, expected: str, ref: str) -> None:
+    """The check `toHaveValue` with a string makes: the whole value, exactly, until it matches (AC-30).
+
+    The field is read only, so its value is text the app wrote, which the model may already see.
+    """
+    deadline = time.monotonic() + ACTION_TIMEOUT_MS / 1000
+    while True:
+        actual = await locator.input_value(timeout=ACTION_TIMEOUT_MS)
+        if actual == expected:
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"{ref} holds {json.dumps(actual[:200], ensure_ascii=False)}")
+        await asyncio.sleep(0.2)
+
+
 async def execute_live_playwright_action(
     page: Page, action: str, element: PageElement, value: Optional[str] = None,
     on_sent: Optional[Callable[[], None]] = None,
-) -> None:
+) -> bool:
     """Runs the decided action on the live page, only when its element is still the only match.
 
     Calls on_sent once that is checked, just before the page gets the action.
+    Returns True when a fill typed its value key by key, so the recorder writes
+    the same method in the saved line. The choice is made here only (AC-27).
     """
-    locator = page.locator(element.selector)
+    # Refused before anything runs or is read (AC-29, AC-30).
+    if action == "fill" and element.read_only:
+        raise ValueError(f"{element.ref} is read only; it can be checked, not filled")
+    if action == "assert_text" and element.field and not element.read_only:
+        raise ValueError(f"{element.ref} is an editable field; check a message or a read only field instead")
+    problem = await frame_problem(page, element.frame)
+    if problem:
+        raise ValueError(f"{element.ref}: {problem}")
+    locator = locate(page, element.selector, element.frame)
     count = await locator.count()
     if count != 1:
         raise ValueError(f"{element.ref} now matches {count} elements")
@@ -394,7 +480,17 @@ async def execute_live_playwright_action(
     if action == "click":
         await locator.click(timeout=ACTION_TIMEOUT_MS)
     elif action == "fill":
-        await locator.fill(value or "", timeout=ACTION_TIMEOUT_MS)
+        text = value or ""
+        if not types_key_by_key(element, text):
+            await locator.fill(text, timeout=ACTION_TIMEOUT_MS)
+            return False
+        # Sites that check a field on each key press only see a value that is typed (AC-27).
+        # A clear that works and typing that fails is one failed attempt; the page is not reset.
+        await locator.clear(timeout=ACTION_TIMEOUT_MS)
+        await locator.press_sequentially(text, timeout=ACTION_TIMEOUT_MS)
+        if text and not await _field_text(locator):
+            raise ValueError(f"{element.ref} took none of the typed text")
+        return True
     elif action == "select_option":
         await locator.select_option(value or "", timeout=ACTION_TIMEOUT_MS)
     elif action == "press":
@@ -405,9 +501,13 @@ async def execute_live_playwright_action(
         await locator.wait_for(state="visible", timeout=ACTION_TIMEOUT_MS)
         if not (value or "").strip():
             raise ValueError("assert_text needs the expected text in value")
-        await _expect_text(locator, value, element.ref)
+        if element.read_only:
+            await _expect_value(locator, value, element.ref)
+        else:
+            await _expect_text(locator, value, element.ref)
     else:
         raise ValueError(f"Unsupported action: {action}")
+    return False
 
 
 def _prove_gone(ref: str, action: str, value: Optional[str], sighting: Sighting, min_visible_ms: int) -> None:
@@ -435,6 +535,11 @@ async def _run_check(
     `gone` is set when the model picked a message listed as gone. A message that
     disappears between the list and the check is proven the same way.
     """
+    if gone is None and (element.frame or element.field):
+        # The watcher follows the main page only, and messages and text, never fields. So a framed
+        # element or a field (a read only one included) is checked live, before the vanished path.
+        await execute_live_playwright_action(page, action, element, value)
+        return None
     if gone is None:
         seen = watcher.find(element.selector, element.text)
         if seen is None or not seen.gone or await page.locator(element.selector).count() == 1:
@@ -554,13 +659,13 @@ def _credentials_script_rule(
     return rule
 
 
-async def _option_labels(page: Page, selector: Optional[str]) -> List[str]:
+async def _option_labels(page: Page, selector: Optional[str], frame: Sequence[str] = ()) -> List[str]:
     """A dropdown's option labels, then their values (selectOption accepts
     either), without repeats; [] when they cannot be read."""
     if not selector:
         return []
     try:
-        pairs = await page.locator(selector).evaluate(
+        pairs = await locate(page, selector, frame).evaluate(
             "el => Array.from(el.options || []).map(o => [o.label || o.text, o.value])"
         )
     except Exception:
@@ -682,7 +787,7 @@ Live Verified Execution Trace (Selectors proven on live DOM):
 
 Strict Requirements:
 1. Output MUST be written in TypeScript using `import {{ test, expect }} from '@playwright/test';`.
-2. Use ONLY the verified selectors from `Live Verified Execution Trace`. Never invent or hallucinate selectors.
+2. Use ONLY the verified selectors from `Live Verified Execution Trace`. Never invent or hallucinate selectors. Write each action with the call its `ts_playwright_code` uses: a value the trace typed keeps both `clear()` and `pressSequentially(...)`, never `fill`.
 3. Group the code with clear step comments (`// --- Step 1: ... ---`).
 4. Include proper Playwright Web-First Assertions (`await expect(...).toBeVisible()`, `await expect(...).toHaveText(...)`, `await expect(page).toHaveURL(...)`) for all verification steps, plus dynamic sorting/math checks if required by a step. {_ASSERTION_PAGE_RULE}
 5. Return ONLY valid TypeScript code with no markdown fences or explanations.
@@ -832,8 +937,8 @@ Strict Requirements:
 1. Import with `import {{ test, expect }} from '@playwright/test';`, declare `const BASE_URL = process.env.TARGET_URL || {json.dumps(target_url)};` with exactly this URL, and start the test with `await page.goto(BASE_URL);`. Never replace it with a URL the trace reached later.
 2. Write exactly ONE test(...) block, titled with the Test Title verbatim.
 3. Use ONLY the verified selectors from the trace. Never invent or hallucinate selectors. Keep every trace action, in trace order, including navigation clicks before a form (such as a menu link): the trace started at BASE_URL, and the application can record a choice when a link is clicked, so skipping it changes the page.
-4. Wherever the trace typed, selected, or checked a recorded test data value, use that field's marker as a string literal instead, for example fill('__TEST_DATA_01__'). Every marker listed above must appear in the script. A marker may hold an empty string; still apply it.
-5. When the trace typed a value one character per input box (such as a PIN or OTP), loop over the marker's characters and fill box i with character i, for example `const boxes = [<the verified box selectors in order>]; for (const [i, ch] of [...'__TEST_DATA_01__'].entries()) {{ await page.locator(boxes[i]).fill(ch); }}`. When a field is a list joined with '; ', the trace acted on each recorded item; write one loop over the marker instead, for example `for (const item of '__TEST_DATA_03__'.split('; ')) {{ await page.locator(<verified repeated container>).filter({{ hasText: item }}).locator(<verified control>).click(); }}`, deriving the container and control from the trace's selectors so the loop works for any item. Never keep a selector that hard-codes one item's name.
+4. Wherever the trace typed, selected, or checked a recorded test data value, use that field's marker as a string literal instead, in the call the trace used: for example `await page.locator('#x').clear(); await page.locator('#x').pressSequentially('__TEST_DATA_01__');` where its `ts_playwright_code` typed the value, or fill('__TEST_DATA_01__') where it filled it. Keep that call even when another dataset's value is longer. Every marker listed above must appear in the script. A marker may hold an empty string; still apply it.
+5. When the trace typed a value one character per input box (such as a PIN or OTP), loop over the marker's characters and type character i into box i with the call the trace used, for example `const boxes = [<the verified box selectors in order>]; for (const [i, ch] of [...'__TEST_DATA_01__'].entries()) {{ await page.locator(boxes[i]).clear(); await page.locator(boxes[i]).pressSequentially(ch); }}`. When a field is a list joined with '; ', the trace acted on each recorded item; write one loop over the marker instead, for example `for (const item of '__TEST_DATA_03__'.split('; ')) {{ await page.locator(<verified repeated container>).filter({{ hasText: item }}).locator(<verified control>).click(); }}`, deriving the container and control from the trace's selectors so the loop works for any item. Never keep a selector that hard-codes one item's name.
 5a. When a clicked choice stands for a test data value (a radio, checkbox, option card, or list item), build its selector from what the trace's `element` facts show carries that value: if `control_value` equals the recorded value, use the control's value attribute, for example `label:has(input[value='__TEST_DATA_04__'])`; use `hasText`/`:has-text()` with a marker only when the element's recorded `text` contains the recorded value. A control with empty `text` has no text to match, so never select it by text.
 5b. In a multi-step form or wizard, after each click that moves to the next step, assert that the first control the next step uses is visible before acting on it, with a message naming both steps, for example `await expect(page.locator('<that control>'), 'The "<next step>" step did not show its controls after "<previous step>"; the application may have rejected data entered earlier').toBeVisible();`. Assert the exact locator the next action uses. When that action clicks a label for a radio or checkbox (for example `label:has(...)` or `label[for=...]`), assert that label: styled choices hide their native input, so `toBeVisible()` on the input itself never passes, however long it waits.
 6. Assert the Expected Result with web-first assertions (`await expect(...).toBeVisible()`, `toHaveText(...)`, `await expect(page).toHaveURL(...)`), based on what the trace verified. Never branch on marker values. {_ASSERTION_PAGE_RULE}
@@ -973,16 +1078,35 @@ async def _record_verified_trace(
     ))
     trace = _Trace(_step_text(steps[0]), watcher, selector_keys)
 
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=headless)
-        context = await browser.new_context()
-        await watcher.attach(context)
-        page = await context.new_page()
-        watcher.watch(page)
+    if not is_web_url(target_url):
+        raise ValueError("Only http and https target URLs are opened")
+    # No private network addresses, except the target's own host, on every connection and
+    # redirect hop. The page may move to another site, so single sign on keeps working (AC-7).
+    policy = RequestPolicy(target_url, keep_origin=False)
+    async with async_playwright() as p, AsyncExitStack() as guard:
+        try:
+            browser = await guard.enter_async_context(guarded_browser(p, policy, headless=headless))
+        except NetworkGuardUnavailable:
+            # Recording never starts without the private address rule (AC-26).
+            record_activity(ACTIVITY_NAME, f"{label}: {GUARD_UNAVAILABLE}")
+            raise
 
         try:
+            context = await browser.new_context(**CONTEXT_OPTIONS)
+            await policy.attach(context)
+            await watcher.attach(context)
+            page = await context.new_page()
+            watcher.watch(page)
+
             opened_at = now_ms()
-            await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+            nav_mark = policy.mark()
+            try:
+                await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+            except Exception as err:
+                reason = policy.failure_reason(nav_mark, target_url)
+                if reason:
+                    raise RuntimeError(f"Recording stopped at step 1: {reason}") from err
+                raise
             watcher.action_recorded(opened_at, now_ms())
             page_list = _ElementList()
             fragile_picks = 0
@@ -1009,6 +1133,13 @@ async def _record_verified_trace(
 
                 while not step_completed and sub_attempts < MAX_STEP_ATTEMPTS:
                     sub_attempts += 1
+                    # The final address of a redirect is checked before the page is read. A move
+                    # that ended on the error page because a hop was refused stops recording too.
+                    blocked = await policy.readable_problem(page) or (
+                        policy.failure_reason(nav_mark) if page.url.startswith("chrome-error:") else None
+                    )
+                    if blocked:
+                        raise RuntimeError(f"Recording stopped at step {idx}: {blocked}")
                     # A page read after every action, so references to the old page stop working.
                     await page_list.read(page, step_description, watcher, more=show_more)
                     show_more = False
@@ -1083,6 +1214,7 @@ Page Elements (one JSON object per line, most related to the step first):
 
                     is_check = decision.action in _ASSERT_ACTIONS
                     sent_at: List[float] = []
+                    nav_mark = policy.mark()
                     try:
                         element = page_list.pick(decision.element_ref)
                         selector = element.selector
@@ -1093,25 +1225,31 @@ Page Elements (one JSON object per line, most related to the step first):
                             )
                         # Read before acting: a click can navigate away from the element.
                         facts = (
-                            await _element_facts(page, selector)
+                            await _element_facts(page, selector, element.frame)
                             if decision.action in ("click", "select_option")
                             else {}
                         )
-                        object_key = None if element.gone else await _object_key(object_resolver, page, selector)
+                        # A framed element gets no object repository key (spec 0025).
+                        object_key = (
+                            None if element.gone or element.frame else await _object_key(object_resolver, page, selector)
+                        )
                         await watcher.refresh()
                         gone: Optional[Sighting] = None
                         ended: List[tuple] = []
+                        typed = False
                         if is_check:
                             gone = await _run_check(
                                 page, decision.action, element, action_value, page_list.gone.get(element.ref), watcher
                             )
                         else:
                             ended = trace.ended_checks()
-                            await execute_live_playwright_action(
+                            typed = await execute_live_playwright_action(
                                 page, decision.action, element, action_value,
                                 on_sent=lambda: sent_at.append(now_ms()),
                             )
                         finished_at = now_ms()
+                        # Checked by its whole value, so the saved line is `toHaveValue` (AC-30).
+                        read_only = decision.action == "assert_text" and element.read_only
                         await page.wait_for_timeout(600)  # Allow SPA state transitions
 
                         entry = {
@@ -1121,8 +1259,17 @@ Page Elements (one JSON object per line, most related to the step first):
                             "action": decision.action,
                             "selector": selector,
                             "value": decision.value,
-                            "ts_playwright_code": playwright_line(decision.action, selector, decision.value),
+                            "ts_playwright_code": playwright_line(
+                                decision.action, selector, decision.value, frame=element.frame, typed=typed,
+                                read_only=read_only,
+                            ),
                         }
+                        if typed:
+                            entry["typed"] = True
+                        if read_only:
+                            entry["read_only"] = True
+                        if element.frame:
+                            entry["frame"] = list(element.frame)
                         fragile_picks += element.fragile
                         if facts:
                             entry["element"] = facts
@@ -1132,7 +1279,7 @@ Page Elements (one JSON object per line, most related to the step first):
                             trace.add_vanished(entry, gone)
                         elif is_check:
                             await watcher.refresh()
-                            trace.add_check(entry, watcher.shown_by(selector, element.text))
+                            trace.add_check(entry, None if element.frame else watcher.shown_by(selector, element.text))
                         else:
                             trace.add_action(entry, ended)
                             watcher.action_recorded(sent_at[0], finished_at)
@@ -1140,11 +1287,15 @@ Page Elements (one JSON object per line, most related to the step first):
                         if is_check:
                             step_asserted = True
                         if decision.action == "select_option" and select_options is not None:
-                            labels = await _option_labels(page, selector)
+                            labels = await _option_labels(page, selector, element.frame)
                             if labels:
                                 select_options[selector] = labels
                         last_error = ""
                     except Exception as err:
+                        # An action whose navigation failed on a refused private hop ends the recording.
+                        reason = policy.failure_reason(nav_mark)
+                        if reason:
+                            raise RuntimeError(f"Recording stopped at step {idx}: {reason}") from err
                         last_error = str(err)
                         failed_actions += 1
                         if sent_at:
@@ -1204,6 +1355,8 @@ Page Elements (one JSON object per line, most related to the step first):
             await watcher.refresh()
             trace.move_ended(trace.ended_checks())
 
+            if policy.summary():
+                record_activity(ACTIVITY_NAME, f"{label}: {policy.summary()}")
             if fragile_picks:
                 record_activity(
                     ACTIVITY_NAME,
