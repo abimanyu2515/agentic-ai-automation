@@ -9,12 +9,19 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, Field
 
 OWNER_EXECUTION = "execution"
+OWNER_VISUAL_REPORT = "visual_report"
+OWNER_VISUAL_BASELINE = "visual_baseline"
+OWNER_ACCESSIBILITY_REPORT = "accessibility_report"
 KIND_SCREENSHOT = "screenshot"
 KIND_VIDEO = "video"
 KIND_TRACE = "trace"
 KIND_REPORT_HTML = "report_html"
 KIND_REPORT_PDF = "report_pdf"
 KIND_REPORT_JUNIT = "report_junit"
+KIND_VISUAL_CURRENT = "visual_current"
+KIND_VISUAL_DIFF = "visual_diff"
+KIND_VISUAL_BASELINE = "visual_baseline"
+KIND_A11Y_SHOT = "a11y_shot"
 REPORT_KINDS = frozenset({KIND_REPORT_HTML, KIND_REPORT_PDF, KIND_REPORT_JUNIT})
 
 # A run has one video and one trace, so each has a fixed name.

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Iterable, Iterator
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -107,6 +107,24 @@ class RunFileRepository:
             .values(status=RunFileStatus.EXPIRED.value, deleted_at=deleted_at)
         )
 
+    def set_expiry(self, file_id: UUID, expires_at: datetime | None, now: datetime) -> bool:
+        """None means never. False, and no change, when the file's time has
+        already passed: it is gone, even before the hourly check removes it."""
+        return self._update(
+            update(RunFileDB).where(
+                RunFileDB.id == file_id, RunFileDB.status != RunFileStatus.EXPIRED.value,
+                or_(RunFileDB.expires_at.is_(None), RunFileDB.expires_at > now),
+            ).values(expires_at=expires_at)
+        ) > 0
+
+    def expire_project(self, project_id: UUID, now: datetime) -> None:
+        """Every file of the project expires now, active baselines included."""
+        self._update(
+            update(RunFileDB).where(
+                RunFileDB.project_id == project_id, or_(RunFileDB.expires_at.is_(None), RunFileDB.expires_at > now),
+            ).values(expires_at=now)
+        )
+
     def change_owner(self, owner_type: str, old_id: UUID, new_id: UUID) -> None:
         self._update(
             update(RunFileDB).where(RunFileDB.owner_type == owner_type, RunFileDB.owner_id == old_id)
@@ -125,9 +143,11 @@ class RunFileRepository:
             return [_to_model(row) for row in session.execute(query).scalars()]
 
     @staticmethod
-    def _update(statement) -> None:
+    def _update(statement) -> int:
+        """How many rows changed."""
         with _session() as session:
-            session.execute(statement.execution_options(synchronize_session=False))
+            changed = session.execute(statement.execution_options(synchronize_session=False)).rowcount
             session.commit()
             # A request reuses its session, so a later read must not see old rows.
             session.expire_all()
+            return changed

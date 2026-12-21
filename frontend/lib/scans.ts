@@ -213,6 +213,8 @@ export const VISUAL_PAGE_ERROR: Record<string, string> = {
   capture_error: 'the screenshot failed',
   missing_file: 'the screenshot file is missing',
   baseline_missing: 'the baseline image is missing',
+  baseline_unavailable: 'the baseline image could not be downloaded',
+  baseline_not_saved: 'the first screenshot could not be saved as the baseline',
 };
 
 /** "1.25%", and "<0.01%" for a change too small to show. */

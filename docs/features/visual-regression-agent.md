@@ -34,7 +34,7 @@ Open an execution and find the **Visual Regression** section. Each page shows it
 
 ## Baselines
 
-The project dashboard's **Visual regression** card lists each page's active baseline with its version. **Show** displays the image. **Revert** makes the previous version active again, for example after approving a change by mistake. Older versions are kept.
+The project dashboard's **Visual regression** card lists each page's active baseline with its version. **Show** displays the image. **Revert** makes the previous version active again, for example after approving a change by mistake. Older versions are kept, but the image of a replaced version is removed 7 days after it was replaced. After that you can't go back to it.
 
 ## Standalone checks
 
@@ -76,7 +76,9 @@ The JUnit download rebuilds the visual suite from the live report each time, so 
 
 ## Storage
 
-Images are kept under `visual.storage_dir` (default `frontend/artifacts/visual`), as `<project>/baselines/` and `<project>/reports/<report>/{current,diff}/`. They are served only through the authenticated image routes, and only for files a report or baseline records. Reports and baselines are stored in `backend/database/visual_store.json`, or in the `visual_reports` and `visual_baselines` tables with PostgreSQL. Deleting a project removes its reports, baselines, and images.
+Images are run files (spec 0026): on this machine under `data/run_files/`, or in Supabase Storage. Captures and diffs are removed after `storage.retention_days` (7 days). An active baseline never expires. When its image can't be read, the page shows an error and keeps its baseline. You can't approve a change after its capture was removed, so review changes within those days. Images from before this change are still read from `visual.storage_dir` (default `frontend/artifacts/visual`).
+
+Images are served only through the authenticated image routes, and only for files a report or baseline records. Reports and baselines are stored in `backend/database/visual_store.json`, or in the `visual_reports` and `visual_baselines` tables with PostgreSQL. Deleting a project removes its reports, baselines, and images.
 
 ## Configuration
 

@@ -149,7 +149,7 @@ visual:
   ai_triage: true
   max_llm_pages: 10
   llm_timeout_seconds: 60
-  storage_dir: frontend/artifacts/visual
+  storage_dir: frontend/artifacts/visual   # images from before spec 0026 only; new ones follow `storage`
   webhook_payload_max_bytes: 200000
   scan_stale_after_seconds: 900
 

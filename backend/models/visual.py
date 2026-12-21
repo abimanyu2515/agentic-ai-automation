@@ -107,7 +107,7 @@ class VisualBaseline(BaseModel):
     url: str = ""
     viewport: str
     version: int = 1
-    # File name relative to `<storage>/<project>/baselines/`
+    # Name of the run file of this baseline (spec 0026)
     image_file: str
     width: int = 0
     height: int = 0
@@ -130,7 +130,7 @@ class VisualPageResult(BaseModel):
     height: int = 0
     baseline_id: UUID | None = None
     baseline_version: int | None = None
-    # File names relative to the report folder (`current/`, `diff/`)
+    # Names of the run files of this report (spec 0026)
     current_file: str | None = None
     diff_file: str | None = None
     ai_verdict: VisualVerdict | None = None
@@ -138,7 +138,8 @@ class VisualPageResult(BaseModel):
     review: VisualReview | None = None
     reviewed_by: UUID | None = None
     reviewed_at: datetime | None = None
-    # budget, navigation_failed, requires_login, capture_error, missing_file
+    # budget, navigation_failed, requires_login, capture_error, missing_file,
+    # baseline_missing, baseline_unavailable, baseline_not_saved
     error: str | None = None
 
     def model_post_init(self, __context) -> None:

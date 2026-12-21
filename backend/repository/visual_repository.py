@@ -9,7 +9,7 @@ writes through a temp file plus an atomic rename. `PostgresVisualRepository`
 follows the same provider setting as `get_project_repository()`.
 
 Image bytes never live here: reports and baselines hold file names only, and
-`VisualRegressionService` keeps the files under `visual.storage_dir`.
+`VisualRegressionService` keeps the images as run files (spec 0026).
 """
 
 import json

@@ -3145,6 +3145,7 @@ def _send_run_file(
         return JSONResponse(status_code=410, headers=_ARTIFACT_HEADERS, content={
             "code": "FILE_EXPIRED",
             "reason": "space" if state == RunFileState.REMOVED_SPACE else "age",
+            "retention_days": run_files.retention_days,
             "removed_at": file.removed_at.isoformat() if file.removed_at else None,
         })
     # Short, so a removed file does not live on in the browser.
@@ -3162,6 +3163,12 @@ def _send_run_file(
     return StreamingResponse(
         stored.chunks, status_code=stored.status_code, media_type=file.content_type, headers={**headers, **stored.headers},
     )
+
+
+def _send_image(image: RunFile | Path | None, request: Request, missing: str) -> Response:
+    """A visual or accessibility image. A `Path` is one from before run files had rows."""
+    untracked = image if isinstance(image, Path) else None
+    return _send_run_file(None if untracked else image, untracked, request, missing)
 
 
 def _send_screenshot(execution_id: UUID, filename: str, request: Request) -> Response:
@@ -4827,15 +4834,13 @@ def get_accessibility_screenshot(
     project_id: UUID,
     report_id: UUID,
     name: str,
+    request: Request,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
     service: AccessibilityService = Depends(get_accessibility_service),
 ):
     """An element screenshot of a finding (AC-7, AC-12). A name with a path in
     it, or one no finding records, is a 404."""
-    path = service.screenshot(project_id, report_id, name)
-    if path is None:
-        raise HTTPException(status_code=404, detail="Screenshot not found")
-    return FileResponse(path, media_type="image/png")
+    return _send_image(service.screenshot(project_id, report_id, name), request, "Screenshot not found")
 
 
 @app.get("/api/v1/projects/{project_id}/accessibility/gate", response_model=AccessibilityGateResponse)
@@ -4966,7 +4971,8 @@ def get_visual_capture_settings(
 
 
 def _visual_review_error(exc: VisualReviewError) -> HTTPException:
-    return HTTPException(status_code=exc.status_code, detail=str(exc))
+    detail = {"code": exc.code, "message": str(exc)} if exc.code else str(exc)
+    return HTTPException(status_code=exc.status_code, detail=detail)
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/visual")
@@ -5030,14 +5036,12 @@ def get_visual_image(
     report_id: UUID,
     kind: Literal["current", "diff", "baseline"],
     page_id: str,
+    request: Request,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
     service: VisualRegressionService = Depends(get_visual_service),
 ):
     """AC-13: a page's current, diff, or baseline image. Only files the report records are served."""
-    path = service.image(project_id, report_id, kind, page_id)
-    if path is None:
-        raise HTTPException(status_code=404, detail="Image not found")
-    return FileResponse(path, media_type="image/png")
+    return _send_image(service.image(project_id, report_id, kind, page_id), request, "Image not found")
 
 
 @app.post("/api/v1/projects/{project_id}/visual/reports/{report_id}/pages/{page_id}/approve")
@@ -5102,13 +5106,11 @@ def list_visual_baselines(
 def get_visual_baseline_image(
     project_id: UUID,
     baseline_id: UUID,
+    request: Request,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
     service: VisualRegressionService = Depends(get_visual_service),
 ):
-    path = service.baseline_image(project_id, baseline_id)
-    if path is None:
-        raise HTTPException(status_code=404, detail="Image not found")
-    return FileResponse(path, media_type="image/png")
+    return _send_image(service.baseline_image(project_id, baseline_id), request, "Image not found")
 
 
 @app.post("/api/v1/projects/{project_id}/visual/baselines/{baseline_id}/revert")
