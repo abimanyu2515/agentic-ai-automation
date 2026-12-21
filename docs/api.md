@@ -1697,11 +1697,29 @@ The report addresses (`/html`, `/pdf`, `/junit`) give the same `503`, but never 
 GET /api/v1/settings/storage
 ```
 
-Where the app keeps its data (spec 0026). The browser tests read it and refuse to run when `database` is `supabase`.
+Where the app keeps its data, and how full run file storage is (spec 0026). The Storage card in Settings, Admin Controls, shows it. The browser tests read it and refuse to run when `database` is `supabase`. It never returns an address or a key.
 
-**Access**: a signed in Admin or Superadmin (`401` without a login, `403` for every other role).
+**Access**: a signed in Admin or Superadmin, whatever the permission matrix says (`401` without a login, `403` for every other role).
 
-**Response**: `200` — `{"provider": "local", "database": "local"}`. `provider` is where run files are stored and `database` is where the tables are. Each is `local` or `supabase`.
+**Response**: `200`
+
+```json
+{
+  "provider": "supabase",
+  "database": "supabase",
+  "used_bytes": 52428800,
+  "quota_bytes": 1073741824,
+  "pending": 2,
+  "failed": 0,
+  "last_cleanup_at": "2026-12-21T09:00:30+00:00",
+  "last_cleanup_error": null
+}
+```
+
+* `provider` is where run files are stored and `database` is where the tables are. Each is `local` or `supabase`. `database` is `supabase` when the host of `DATABASE_URL` ends in `supabase.co` or `supabase.com`.
+* `used_bytes` is the size of every stored run file. `quota_bytes` is `storage.quota_mb`. Above 80 percent a warning is logged, and above 90 percent the oldest files are deleted early.
+* `pending` counts files waiting to upload, and `failed` counts files that failed 5 times and wait for the hourly check.
+* `last_cleanup_at` and `last_cleanup_error` describe the last hourly check since the backend started, and are `null` before the first one (30 seconds after startup). `last_cleanup_error` names the steps that failed, such as `"Failed: expire"`.
 
 ### Save Settings
 

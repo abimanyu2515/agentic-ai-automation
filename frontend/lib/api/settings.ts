@@ -126,6 +126,21 @@ export interface AuditLog {
 /** The latest 100. */
 export const listAuditLogs = () => api<AuditLog[]>('/api/v1/admin/audit-logs');
 
+/** `GET /settings/storage` (spec 0026, AC-19): Admin and Superadmin only. */
+export interface StorageStatus {
+  provider: 'local' | 'supabase';
+  database: 'local' | 'supabase';
+  used_bytes: number;
+  quota_bytes: number;
+  pending: number;
+  failed: number;
+  /** Null until the first hourly check after a restart. */
+  last_cleanup_at: string | null;
+  last_cleanup_error: string | null;
+}
+
+export const getStorageStatus = () => api<StorageStatus>('/api/v1/settings/storage');
+
 export const resetDemoData = () => api<{ detail?: string }>('/api/v1/admin/reset-demo-data', { method: 'POST' });
 
 /** The LangSmith page: the LLM in use, and the project's recorded token usage per agent. */

@@ -2541,12 +2541,19 @@ def read_settings(user: UserDB | None = Depends(workspace_or_permission("Setting
 
 @app.get("/api/v1/settings/storage")
 def read_storage_status(user: UserDB = Depends(require_admin)):
-    """Where the app keeps its data (spec 0026). Never an address or a key."""
+    """Where the app keeps its data, and how full run file storage is (spec 0026,
+    AC-19). Never an address or a key."""
     from backend.database.db import engine, is_supabase_url
+    from backend.services.run_file_service import RunFileService
+    from backend.services.run_file_worker import last_cleanup
 
+    cleanup_at, cleanup_error = last_cleanup()
     return {
         "provider": get_settings().storage.provider,
         "database": "supabase" if is_supabase_url(engine.url) else "local",
+        **RunFileService().storage_usage(),
+        "last_cleanup_at": cleanup_at.isoformat() if cleanup_at else None,
+        "last_cleanup_error": cleanup_error,
     }
 
 

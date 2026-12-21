@@ -62,6 +62,7 @@ The platform is built on a **LangGraph state machine** where each agent owns a s
 - **Dashboard Analytics** — Pass rates, coverage, trends, defect tracking, priority distribution
 - **RBAC** — Admin, Manager, Engineer, Viewer roles with permission-based access
 - **Encrypted Vault** — Secure credential storage for target application logins
+- **Run File Storage** — Screenshots, videos, traces, and reports of runs kept on this machine or in private Supabase Storage, deleted after 7 days or earlier when space runs out; admins see usage on the Storage card in Settings (spec 0026)
 - **RAG Support** — Optional RAGFlow / Chroma knowledge base for context-aware processing
 - **LangSmith Tracing** — Full observability of LLM calls, agent decisions, and execution paths
 - **AI Transparency** — AI-written scenarios, test cases, scripts, bug drafts and analyses are labelled with the model and prompt that wrote them, and the chat says it is an AI (spec 0017)
@@ -201,7 +202,8 @@ Key environment variables (`.env`):
 | `REPOSITORY_PROVIDER` | Database provider (json or postgresql) | json |
 | `DATABASE_URL` | PostgreSQL connection string. For Supabase use the session pooler address (port 5432) with `?sslmode=require` | — |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | Most connections of one backend process. Use 5 and 5 with Supabase | 10 / 20 |
-| `STORAGE_PROVIDER` | Where run files are stored. Only `local` works for now | local |
+| `STORAGE_PROVIDER` | Where run files (screenshots, videos, traces, reports, visual and accessibility images) are stored: `local` (`data/run_files/`) or `supabase` (a private Supabase Storage bucket). Either way they are deleted after 7 days, or earlier above 90 percent of `storage.quota_mb`. Limits live under `storage:` in `backend/config/default_config.yaml` | local |
+| `SUPABASE_URL` / `SUPABASE_SECRET_KEY` | Your Supabase project address and secret key, needed when `STORAGE_PROVIDER` is `supabase`. The backend does not start without them then. Keep them in `.env`; they never reach the browser or a test script | — |
 | `TEST_DATABASE_URL` | Optional local PostgreSQL for pytest. Without it the tests use a temporary SQLite file. A Supabase address is refused | — |
 | `SCHEMA_REFERENCE_URL` | Only for `python -m backend.scripts.compare_schemas`: a fresh local database to compare `DATABASE_URL` with | — |
 | `JIRA_BASE_URL` | JIRA instance URL | — |
