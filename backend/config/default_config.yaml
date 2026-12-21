@@ -96,6 +96,10 @@ repository:
 storage:
   provider: local          # local | supabase
   retention_days: 7        # a run file is deleted after this many days
+  local_copy_hours: 24     # a stored file's local copy and the run folders go after this many hours
+  quota_mb: 1024           # the space run files may use (the Supabase Free plan has 1 GB)
+  warn_percent: 80         # above this share of the quota a warning is logged
+  free_percent: 90         # above this, the oldest files go early until use is back at warn_percent
   max_file_mb: 50          # a larger file is never uploaded, only kept on this machine
   cleanup_interval_minutes: 60
   bucket: run-files        # private, created at startup when it is missing
@@ -171,7 +175,7 @@ visual:
   ai_triage: true
   max_llm_pages: 10
   llm_timeout_seconds: 60
-  storage_dir: frontend/artifacts/visual
+  storage_dir: frontend/artifacts/visual   # images from before spec 0026 only; new ones follow `storage`
   webhook_payload_max_bytes: 200000
   scan_stale_after_seconds: 900
 

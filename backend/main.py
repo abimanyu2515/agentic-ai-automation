@@ -251,7 +251,7 @@ from backend.schemas.visual_dto import (
 )
 from backend.services.visual_regression_service import VisualRegressionService, VisualReviewError
 from backend.services.visual_scan_service import VisualScanService
-from backend.utils.crypto import encrypt_value
+from backend.utils.crypto import encrypt_value, vault_key
 from backend.database.db_models import UserDB, RoleDB, PermissionDB, RolePermissionDB, ProjectUserDB, RefreshTokenDB, AuditLogDB
 
 # Apply LOG_LEVEL to the app's own loggers. Uvicorn only configures `uvicorn.*`,
@@ -425,6 +425,7 @@ def on_startup():
     import backend.database.db_models  # Ensure models are loaded and registered with Base metadata
     from backend.database.db_seeder import seed_database
     signing_key()  # stops startup when JWT_SECRET_KEY is missing or unsafe
+    vault_key()  # stops startup when VAULT_ENCRYPTION_KEY is missing, invalid, or the old key
     if provider == "json":
         # Spec 0019: create_all never adds columns, so this creates the tables
         # and brings an older SQLite fallback up to the model. SchemaSyncError
@@ -2570,12 +2571,19 @@ def read_settings(user: UserDB | None = Depends(workspace_or_permission("Setting
 
 @app.get("/api/v1/settings/storage")
 def read_storage_status(user: UserDB = Depends(require_admin)):
-    """Where the app keeps its data (spec 0026). Never an address or a key."""
+    """Where the app keeps its data, and how full run file storage is (spec 0026,
+    AC-19). Never an address or a key."""
     from backend.database.db import engine, is_supabase_url
+    from backend.services.run_file_service import RunFileService
+    from backend.services.run_file_worker import last_cleanup
 
+    cleanup_at, cleanup_error = last_cleanup()
     return {
         "provider": get_settings().storage.provider,
         "database": "supabase" if is_supabase_url(engine.url) else "local",
+        **RunFileService().storage_usage(),
+        "last_cleanup_at": cleanup_at.isoformat() if cleanup_at else None,
+        "last_cleanup_error": cleanup_error,
     }
 
 
@@ -3174,6 +3182,7 @@ def _send_run_file(
         return JSONResponse(status_code=410, headers=_ARTIFACT_HEADERS, content={
             "code": "FILE_EXPIRED",
             "reason": "space" if state == RunFileState.REMOVED_SPACE else "age",
+            "retention_days": run_files.retention_days,
             "removed_at": file.removed_at.isoformat() if file.removed_at else None,
         })
     # Short, so a removed file does not live on in the browser.
@@ -3191,6 +3200,12 @@ def _send_run_file(
     return StreamingResponse(
         stored.chunks, status_code=stored.status_code, media_type=file.content_type, headers={**headers, **stored.headers},
     )
+
+
+def _send_image(image: RunFile | Path | None, request: Request, missing: str) -> Response:
+    """A visual or accessibility image. A `Path` is one from before run files had rows."""
+    untracked = image if isinstance(image, Path) else None
+    return _send_run_file(None if untracked else image, untracked, request, missing)
 
 
 def _send_screenshot(execution_id: UUID, filename: str, request: Request) -> Response:
@@ -3418,6 +3433,9 @@ def get_batch_html_report(
 ):
     from backend.services.report_service import ReportService
     from fastapi.responses import HTMLResponse
+    # Spec 0026: screenshots whose local copy is gone are fetched from storage,
+    # so no connection is held meanwhile (spec 0022). Later reads get short sessions.
+    end_request_session()
     # Spec 0012, AC-8: only "no runs" is a 404. Anything else is logged and is a
     # 500 that never carries the exception text.
     try:
@@ -4856,15 +4874,13 @@ def get_accessibility_screenshot(
     project_id: UUID,
     report_id: UUID,
     name: str,
+    request: Request,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
     service: AccessibilityService = Depends(get_accessibility_service),
 ):
     """An element screenshot of a finding (AC-7, AC-12). A name with a path in
     it, or one no finding records, is a 404."""
-    path = service.screenshot(project_id, report_id, name)
-    if path is None:
-        raise HTTPException(status_code=404, detail="Screenshot not found")
-    return FileResponse(path, media_type="image/png")
+    return _send_image(service.screenshot(project_id, report_id, name), request, "Screenshot not found")
 
 
 @app.get("/api/v1/projects/{project_id}/accessibility/gate", response_model=AccessibilityGateResponse)
@@ -4995,7 +5011,8 @@ def get_visual_capture_settings(
 
 
 def _visual_review_error(exc: VisualReviewError) -> HTTPException:
-    return HTTPException(status_code=exc.status_code, detail=str(exc))
+    detail = {"code": exc.code, "message": str(exc)} if exc.code else str(exc)
+    return HTTPException(status_code=exc.status_code, detail=detail)
 
 
 @app.get("/api/v1/projects/{project_id}/executions/{execution_id}/visual")
@@ -5059,14 +5076,12 @@ def get_visual_image(
     report_id: UUID,
     kind: Literal["current", "diff", "baseline"],
     page_id: str,
+    request: Request,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
     service: VisualRegressionService = Depends(get_visual_service),
 ):
     """AC-13: a page's current, diff, or baseline image. Only files the report records are served."""
-    path = service.image(project_id, report_id, kind, page_id)
-    if path is None:
-        raise HTTPException(status_code=404, detail="Image not found")
-    return FileResponse(path, media_type="image/png")
+    return _send_image(service.image(project_id, report_id, kind, page_id), request, "Image not found")
 
 
 @app.post("/api/v1/projects/{project_id}/visual/reports/{report_id}/pages/{page_id}/approve")
@@ -5131,13 +5146,11 @@ def list_visual_baselines(
 def get_visual_baseline_image(
     project_id: UUID,
     baseline_id: UUID,
+    request: Request,
     user: UserDB = Depends(require_project_permission("Executions", "view")),
     service: VisualRegressionService = Depends(get_visual_service),
 ):
-    path = service.baseline_image(project_id, baseline_id)
-    if path is None:
-        raise HTTPException(status_code=404, detail="Image not found")
-    return FileResponse(path, media_type="image/png")
+    return _send_image(service.baseline_image(project_id, baseline_id), request, "Image not found")
 
 
 @app.post("/api/v1/projects/{project_id}/visual/baselines/{baseline_id}/revert")
@@ -5227,8 +5240,8 @@ def reset_demo_data(
 
     try:
         repo = get_project_repository()
-        repo.reset_demo_data()
-        
+        project_service.reset_demo_data()
+
         # Clean up files and folders from disk
         import shutil
         from pathlib import Path

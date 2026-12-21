@@ -62,7 +62,7 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/knowledge_service.py` | Per project knowledge base upload and search (spec 0006) |
 | `backend/services/knowledge_indexer.py` | Background worker that indexes project knowledge into RAGFlow |
 | `backend/services/retrieval/` | Retriever interface, RAGFlow implementation, and test doubles |
-| `backend/services/visual_regression_service.py` | Visual regression (spec 0013): baselines, diffs, review, live gate, guarded image reads |
+| `backend/services/visual_regression_service.py` | Visual regression (spec 0013): baselines, diffs, review, live gate, guarded image reads. Images are run files (spec 0026) |
 | `backend/services/visual_diff.py` | Pure pixel diff and triage crops (Pillow and numpy) |
 | `backend/services/visual_scan_service.py` | Standalone visual checks, mirroring `AccessibilityScanService` |
 | `backend/services/accessibility_service.py` | Turns raw axe results into a stored accessibility report and release gate (spec 0021); `process` never raises |
@@ -73,7 +73,7 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/jira_service.py` / `jira_sync_service.py` | Jira REST client, and scenario and execution result sync to Jira |
 | `backend/services/knowledge_sources.py` | Reads a project source again when an index job runs and builds the text to index (spec 0006) |
 | `backend/services/artifact_manager.py` | Safe lookup of run artifacts on disk, and of the screenshots of runs from before spec 0026 |
-| `backend/services/run_file_service.py` | Run files (spec 0026): capture, upload, read, and expiry of screenshots, videos, traces, and reports. Visual and accessibility images are not included yet |
+| `backend/services/run_file_service.py` | Run files (spec 0026): capture, upload, read, and expiry of screenshots, videos, traces, reports, visual images, and accessibility element screenshots |
 | `backend/services/run_file_worker.py` | The upload threads and the hourly check that deletes expired run files |
 | `backend/services/file_storage.py` | Local disk or Supabase Storage. The only code that calls Supabase Storage |
 
@@ -95,6 +95,7 @@ Services contain backend business behavior that supports API routes and workflow
 * `script-safety.js` holds a hash of `_JS_HELPER` from `object_repository_script.py`. Update both together; `test_script_safety.py` fails otherwise.
 * The Python runner's folder is per test case and the next run overwrites it. `RunFileService.capture` copies each run's screenshots, video, and trace as its test case ends and returns the screenshot names for `ExecutionResult.screenshots`. Call `queue_uploads` only after the result is saved. A result that takes the caller's execution id needs `relink`. Read run files through the service, never through a saved path such as `screenshot_path` or `video_path`.
 * Reports are run files too. `ReportService` builds them in a temporary folder and saves no path. `rebuild_report` makes an expired one again: it must not call an LLM, capture the file, or write to the run folder.
+* Only an active visual baseline has no `expires_at`. Store its image before you save the baseline, call `keep_forever` before you revert to it, and expire the version it replaces after that. A baseline whose image can't be read is a page error. Never adopt a new one in its place.
 * Spec 0026, task 8, before you remove local copies: with the local provider a `stored` file has only its local copy, in `data/run_files/`. Skip the removal for `LocalFileStorage`, or every run file is lost. Add a test for it.
 * Spec 0026, task 8, before you remove local copies: `RunFileService.screenshot_paths` fetches a missing copy from storage, and the report routes call it with the request's database session open. Read the rows, end the session, then fetch (spec 0022), or a few reports at once can use up the pool.
 * Hand edits and review decisions go through `ProjectService.update_test_case`, `update_test_case_script`, or `update_scenario`, which reset approvals and write the audit entry. Code that loads a test case, works for minutes, and saves it calls `keep_current_approval` first, so it can't restore a withdrawn approval.

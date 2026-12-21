@@ -10,6 +10,9 @@ from pathlib import Path
 
 # Set before the app loads its settings, so tests never use the key in .env.
 os.environ["JWT_SECRET_KEY"] = "test-only-signing-key-0123456789abcdef"
+# A fresh vault key each run, so no Fernet key is written in the source.
+from cryptography.fernet import Fernet
+os.environ["VAULT_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
 
 import pytest
 from dotenv import load_dotenv

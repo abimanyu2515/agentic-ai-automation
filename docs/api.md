@@ -1215,7 +1215,7 @@ Project settings (`PUT /api/v1/projects/{project_id}`) accept `bug_auto_submit` 
 
 **Accessibility bugs (spec 0021).** After a run is scanned, each violation at or above the project's `a11y_block_severity` becomes a draft with `failure_category: "Accessibility Issue"` (critical maps to severity `critical`, serious to `major`). One open bug covers one finding signature per project, across runs and scans: a repeat adds an occurrence (and a Jira comment once filed). A `dismissed` bug ignores repeats, and a `resolved` bug gets a new draft. `needs_review` findings never create bugs. Accessibility bugs follow `bug_auto_submit` (there is no confidence threshold), carry the Jira labels `accessibility`, `a11y_<rule_id>`, and `wcag_<criterion>`, attach the element screenshot when one was captured, and never change the run's `bug_report_id` or `jira_bug_id`. The run's own `bug-report` route only returns its functional bug.
 
-Element screenshots: `GET /api/v1/projects/{project_id}/accessibility/reports/{report_id}/screenshots/{name}` (`Executions.view` and project access) returns the PNG a finding's `screenshot_path` names. A name with a path in it, a name no finding of that report records, a missing file, or a report from another project is `404`. The scan captures critical and serious violation nodes only, up to `accessibility.max_element_screenshots` (default 10) per run.
+Element screenshots: `GET /api/v1/projects/{project_id}/accessibility/reports/{report_id}/screenshots/{name}` (`Executions.view` and project access) returns the PNG a finding's `screenshot_path` names. A name with a path in it, a name no finding of that report records, a missing file, or a report from another project is `404`. The image is kept for 7 days like the other run files, with the same `410` and `503` answers (see [List Run Files](#list-run-files)). The scan captures critical and serious violation nodes only, up to `accessibility.max_element_screenshots` (default 10) per run.
 
 Project settings also accept the Accessibility Agent settings (spec 0021): `a11y_enabled` (boolean, default `true`), `a11y_gate_mode` (`off`, `warn`, or `block`, default `warn`), and `a11y_block_severity` (`critical` or `serious`, default `serious`). Any other value is `422`, and a `null` leaves the value unchanged. All three are returned on the project and copied into each run's `project_config_snapshot` when it starts, so the run's accessibility gate always uses the settings it started with.
 
@@ -1664,7 +1664,7 @@ Returns all configuration sections (LLM, Workflow, Browser, RAG, Generation, Eva
 GET /api/v1/projects/{project_id}/executions/{execution_id}/files
 ```
 
-The files a run captured, and whether they still exist (spec 0026). `kind` is `screenshot`, `video`, `trace`, `report_html`, `report_pdf`, or `report_junit`. A file that is not listed was never captured. A run from before this route lists the screenshots still on disk, with `expires_at` as `null`, because they never expire. A removed report has no `url` here, but its own address still works, as described below.
+The files a run captured, and whether they still exist (spec 0026). Visual and accessibility images belong to their own reports, so they are not in this list. `kind` is `screenshot`, `video`, `trace`, `report_html`, `report_pdf`, or `report_junit`. A file that is not listed was never captured. A run from before this route lists the screenshots still on disk, with `expires_at` as `null`, because they never expire. A removed report has no `url` here, but its own address still works, as described below.
 
 **Access**: `Executions.view` and project access. `404` when the run is not in the project.
 
@@ -1688,10 +1688,10 @@ The files a run captured, and whether they still exist (spec 0026). `kind` is `s
 
 The screenshot, `/video`, and `/trace` addresses, and their `/api/artifacts/{eid}/...` versions in the Next.js app, accept a `Range` header, so you can move a video forward and back. They have two more answers:
 
-* `410` `{"code": "FILE_EXPIRED", "reason": "age" | "space", "removed_at": "..."}` for a file that was deleted.
+* `410` `{"code": "FILE_EXPIRED", "reason": "age" | "space", "retention_days": 7, "removed_at": "..."}` for a file that was deleted.
 * `503` `{"code": "STORAGE_UNAVAILABLE"}` when file storage can't be reached.
 
-The report addresses (`/html`, `/pdf`, `/junit`) give the same `503`, but never `410`. They answer `500` when a report can't be built. When a report was removed, the backend builds it again from the database on each request, without an LLM call, and doesn't store it. The HTML and PDF reports then say "Screenshots were removed after 7 days" (with the days you set), or "Screenshots were removed early to free space".
+The report addresses (`/html`, `/pdf`, `/junit`) give the same `503`, but never `410`. They answer `500` when a report can't be built. When a report was removed, the backend builds it again from the database on each request, without an LLM call, and doesn't store it. The HTML and PDF reports then say "Screenshots were removed after 7 days" (with the days you set), or "Screenshots were removed early to free space". When the images of the visual section are gone, it says "Visual images were removed after 7 days."
 
 ### Read Storage Status
 
@@ -1699,11 +1699,29 @@ The report addresses (`/html`, `/pdf`, `/junit`) give the same `503`, but never 
 GET /api/v1/settings/storage
 ```
 
-Where the app keeps its data (spec 0026). The browser tests read it and refuse to run when `database` is `supabase`.
+Where the app keeps its data, and how full run file storage is (spec 0026). The Storage card in Settings, Admin Controls, shows it. The browser tests read it and refuse to run when `database` is `supabase`. It never returns an address or a key.
 
-**Access**: a signed in Admin or Superadmin (`401` without a login, `403` for every other role).
+**Access**: a signed in Admin or Superadmin, whatever the permission matrix says (`401` without a login, `403` for every other role).
 
-**Response**: `200` — `{"provider": "local", "database": "local"}`. `provider` is where run files are stored and `database` is where the tables are. Each is `local` or `supabase`.
+**Response**: `200`
+
+```json
+{
+  "provider": "supabase",
+  "database": "supabase",
+  "used_bytes": 52428800,
+  "quota_bytes": 1073741824,
+  "pending": 2,
+  "failed": 0,
+  "last_cleanup_at": "2026-12-21T09:00:30+00:00",
+  "last_cleanup_error": null
+}
+```
+
+* `provider` is where run files are stored and `database` is where the tables are. Each is `local` or `supabase`. `database` is `supabase` when the host of `DATABASE_URL` ends in `supabase.co` or `supabase.com`.
+* `used_bytes` is the size of every stored run file. `quota_bytes` is `storage.quota_mb`. Above 80 percent a warning is logged, and above 90 percent the oldest files are deleted early.
+* `pending` counts files waiting to upload, and `failed` counts files that failed 5 times and wait for the hourly check.
+* `last_cleanup_at` and `last_cleanup_error` describe the last hourly check since the backend started, and are `null` before the first one (30 seconds after startup). `last_cleanup_error` names the steps that failed, such as `"Failed: expire"`.
 
 ### Save Settings
 
@@ -1940,7 +1958,7 @@ A report has these fields:
   - `ai_summary`
   - `review`: `pending`, `approved`, `rejected`, or `null`
   - `reviewed_by` and `reviewed_at`
-  - `error`: `budget`, `requires_login`, `navigation_failed`, `capture_error`, `missing_file`, `baseline_missing`, or `null`
+  - `error`: `budget`, `requires_login`, `navigation_failed`, `capture_error`, `missing_file`, `baseline_missing` (the baseline image no longer exists), `baseline_unavailable` (file storage can't be reached), `baseline_not_saved` (the first capture could not be kept), or `null`. A page with a baseline error never gets a new baseline by itself
 
 ### Run report
 
@@ -1966,7 +1984,9 @@ GET /api/v1/projects/{project_id}/visual/reports/{report_id}/images/{kind}/{page
 GET /api/v1/projects/{project_id}/visual/baselines/{baseline_id}/image
 ```
 
-`kind` is `current`, `diff`, or `baseline` (`422` otherwise). Returns `image/png`. Only files the report or baseline records are served, from the project's own folder. Anything else is `404`.
+`kind` is `current`, `diff`, or `baseline` (`422` otherwise). Returns `image/png`. Only files the report or baseline records are served. Anything else is `404`.
+
+Captures and diffs are kept for 7 days (`storage.retention_days`). An active baseline image never expires. A baseline that was replaced keeps its image for 7 more days. A removed image answers `410` with `FILE_EXPIRED`, and `503` with `STORAGE_UNAVAILABLE` means file storage can't be reached (see [List Run Files](#list-run-files)).
 
 ### Review
 
@@ -1980,7 +2000,7 @@ Each returns the updated report.
 - **Approve:** on a `changed` page, the capture becomes the next active baseline version. On a `new` page, it only marks the review.
 - **Reject:** only applies to a `changed` page.
 - **Approve all:** approves every `changed` page that is still `pending`.
-- **Errors:** an unknown page is `404`. A report that has not succeeded, or a page that cannot take this action, is `409`.
+- **Errors:** an unknown page is `404`. A report that has not succeeded, or a page that cannot take this action, is `409`. When the capture of a `changed` page was removed, approve and approve all answer `409` with `detail` `{"code": "IMAGE_EXPIRED", "message": "..."}`. When file storage can't be reached they answer `503` with the code `STORAGE_UNAVAILABLE`. Approve all then approves nothing.
 
 ### Baselines
 
@@ -1989,7 +2009,7 @@ GET  /api/v1/projects/{project_id}/visual/baselines?include_history=false
 POST /api/v1/projects/{project_id}/visual/baselines/{baseline_id}/revert
 ```
 
-The list holds active baselines (or every version, with `include_history=true`), as `{items: [{id, path_key, url, viewport, version, image_file, width, height, active, source_report_id, approved_by, approved_at}]}`. `approved_by` is `null` for a page's automatically adopted first capture. Revert takes the active baseline and makes the newest older version active (`409` when there is none or the baseline is not active).
+The list holds active baselines (or every version, with `include_history=true`), as `{items: [{id, path_key, url, viewport, version, image_file, width, height, active, source_report_id, approved_by, approved_at}]}`. `approved_by` is `null` for a page's automatically adopted first capture. Revert takes the active baseline and makes the newest older version active (`409` when there is none or the baseline is not active). When the image of that older version was removed, the answer is `409` with `detail` `{"code": "IMAGE_EXPIRED", "message": "..."}`, and nothing changes.
 
 ### Release gate (for CI)
 

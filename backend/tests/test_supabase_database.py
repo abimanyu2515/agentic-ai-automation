@@ -204,7 +204,12 @@ def test_only_admins_read_the_storage_route(sign_in, role, status):
     response = TestClient(app).get("/api/v1/settings/storage", headers=sign_in(role).headers)
     assert response.status_code == status
     if status == 200:
-        assert response.json() == {"provider": "local", "database": "local"}
+        answer = response.json()
+        assert (answer["provider"], answer["database"]) == ("local", "local")
+        assert set(answer) == {
+            "provider", "database", "used_bytes", "quota_bytes", "pending", "failed",
+            "last_cleanup_at", "last_cleanup_error",
+        }
 
 
 # ---------------------------------------------------------------- AC-6: row level security

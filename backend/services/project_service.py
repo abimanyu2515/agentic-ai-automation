@@ -15,6 +15,20 @@ from backend.services.approval_service import approve, clear_approval, normalize
 logger = logging.getLogger(__name__)
 
 
+def expire_run_files(execution_ids: list[UUID]) -> None:
+    """Spec 0026, AC-18: a deleted run's files are refused from now on and
+    removed by the hourly check. Never raises: the run is already deleted.
+    Every path that deletes a run calls it, the chat assistant included."""
+    from backend.services.run_file_service import RunFileService
+
+    run_files = RunFileService()
+    for execution_id in execution_ids:
+        try:
+            run_files.expire_run(execution_id)
+        except Exception:
+            logger.exception("Run files were not expired: execution_id=%s", execution_id)
+
+
 def _content_text(value) -> str:
     """Text as compared for an approval reset (spec 0015, AC-8): without blank lines and
     outer spaces, because the edit form sends every field back on each save."""
@@ -223,10 +237,20 @@ class ProjectService:
         return self.repo.get_test_case(test_case_id)
 
     def delete_execution(self, execution_id: UUID, deleted_by: UUID | None = None) -> bool:
-        return self.repo.delete_execution(execution_id, deleted_by)
+        deleted = self.repo.delete_execution(execution_id, deleted_by)
+        if deleted:
+            expire_run_files([execution_id])
+        return deleted
 
     def delete_failed_executions(self, project_id: UUID, deleted_by: UUID | None = None) -> int:
-        return self.repo.delete_failed_executions(project_id, deleted_by)
+        failed = [
+            ex.id for ex in self.repo.get_execution_results(project_id)
+            if getattr(ex.status, "value", ex.status) in {"failed", "error"}
+        ]
+        count = self.repo.delete_failed_executions(project_id, deleted_by)
+        if count:
+            expire_run_files(failed)
+        return count
 
     def update_test_case(
         self,
@@ -376,6 +400,14 @@ class ProjectService:
             except Exception:
                 logger.exception("Visual regression data was not removed: project_id=%s", project_id)
 
+            # Spec 0026: its files are refused from now on and removed by the hourly check.
+            from backend.services.run_file_service import RunFileService
+
+            try:
+                RunFileService().expire_project(project_id)
+            except Exception:
+                logger.exception("Run files were not expired: project_id=%s", project_id)
+
             # The target application login goes with the project (docs/compliance/retention.md).
             from backend.services.vault_service import VaultService
 
@@ -384,6 +416,21 @@ class ProjectService:
             except Exception:
                 logger.exception("Project credentials were not removed: project_id=%s", project_id)
         return deleted
+
+    def reset_demo_data(self) -> None:
+        """Remove the sample projects. Their run files, active baselines
+        included, are refused from now on and removed by the hourly check
+        (spec 0026, AC-18)."""
+        before = {project.id for project in self.repo.list_projects()}
+        self.repo.reset_demo_data()
+        removed = before - {project.id for project in self.repo.list_projects()}
+        from backend.services.run_file_service import RunFileService
+
+        for project_id in removed:
+            try:
+                RunFileService().expire_project(project_id)
+            except Exception:
+                logger.exception("Run files were not expired: project_id=%s", project_id)
 
     def get_documents(self, project_id: UUID) -> list[Document]:
         return self.repo.get_documents(project_id)

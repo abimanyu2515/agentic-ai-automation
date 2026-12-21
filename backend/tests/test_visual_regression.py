@@ -25,6 +25,7 @@ from backend.models.visual import (
 )
 from backend.repository.project_repository import JSONProjectRepository
 from backend.repository.visual_repository import InMemoryVisualRepository, JsonVisualRepository
+from backend.services.run_file_service import RunFileService
 from backend.services.visual_regression_service import VisualRegressionService, VisualReviewError
 
 ON = {"target_url": "https://shop.example.test", "visual_enabled": "true", "visual_gate_mode": "warn",
@@ -133,9 +134,9 @@ def test_a_changed_page_keeps_its_diff_and_warns_the_gate(visual, world, tmp_pat
     page = report.pages[0]
     assert page.status == VisualPageStatus.CHANGED and page.review == VisualReview.PENDING
     assert page.regions and page.changed_ratio > 0.1
-    assert visual.image(world.project.id, report.id, "diff", page.page_id).is_file()
-    assert visual.image(world.project.id, report.id, "current", page.page_id).is_file()
-    assert visual.image(world.project.id, report.id, "baseline", page.page_id).is_file()
+    assert visual.image(world.project.id, report.id, "diff", page.page_id) is not None
+    assert visual.image(world.project.id, report.id, "current", page.page_id) is not None
+    assert visual.image(world.project.id, report.id, "baseline", page.page_id) is not None
     assert compute_gate(report) == (GateStatus.WARN, "unreviewed_changes")
 
 
@@ -283,15 +284,16 @@ def test_a_run_that_loses_the_adopt_race_compares_with_the_winner(world, tmp_pat
     page = loser.pages[0]
     assert page.status == VisualPageStatus.CHANGED and page.baseline_version == 1
     assert len(visual.baselines(world.project.id, active_only=False)) == 1
-    # The loser's candidate image was removed, so only the winner's file is left.
-    assert len(list((store / str(world.project.id) / "baselines").iterdir())) == 1
+    # The loser's candidate image expires at once, so only the winner's is left.
+    RunFileService().expire_due()
+    assert len(list((RunFileService().root / str(world.project.id)).iterdir())) == 4  # two captures, a diff, a baseline
 
 
 def test_a_missing_baseline_file_marks_only_that_page(visual, world, tmp_path):
     # covers: AC-2 (a one page failure only sets that page's error)
     _run(visual, world, tmp_path, {"/a": png(), "/b": png()})
     lost = next(b for b in visual.baselines(world.project.id) if b.path_key == "/a")
-    visual.baseline_path(lost).unlink()
+    visual.run_files.local_copy(visual.baseline_image(world.project.id, lost.id)).unlink()
 
     report = _run(visual, world, tmp_path, {"/a": png(), "/b": png()})
 

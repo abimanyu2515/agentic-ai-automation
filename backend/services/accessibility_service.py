@@ -37,7 +37,9 @@ from backend.models.accessibility import (
     GateStatus,
     empty_counts,
 )
+from backend.models.run_file import KIND_A11Y_SHOT, OWNER_ACCESSIBILITY_REPORT, RunFile, RunFileSource
 from backend.services.redaction import clean, clean_html, secret_patterns
+from backend.services.run_file_service import RunFileService
 from backend.utils.prompts import load_prompt
 
 logger = logging.getLogger(__name__)
@@ -293,7 +295,23 @@ class AccessibilityService:
             self._mark_failed(report)
 
         report.finished_at = _utc_now()
-        return self._upsert(report)
+        report = self._upsert(report)
+        self._keep_screenshots(report)
+        return report
+
+    @staticmethod
+    def _keep_screenshots(report: AccessibilityReport) -> None:
+        """Spec 0026: the next run of the same test case reuses the run folder.
+        Only here, not in `_upsert`: `enrich_saved` runs later, when the folder
+        can already hold another run's images. Never raises."""
+        names = dict.fromkeys(f.screenshot_path for f in report.findings if f.screenshot_path)
+        files = {name: screenshot_file(report, name) for name in names}
+        sources = [RunFileSource(KIND_A11Y_SHOT, path, name) for name, path in files.items() if path]
+        if not sources:
+            return
+        run_files = RunFileService()
+        run_files.capture(report.project_id, report.id, sources, OWNER_ACCESSIBILITY_REPORT)
+        run_files.queue_uploads(report.id, OWNER_ACCESSIBILITY_REPORT)
 
     @staticmethod
     def _mark_failed(report: AccessibilityReport) -> None:
@@ -510,13 +528,17 @@ class AccessibilityService:
         report = self.repo.get(report_id)
         return report if report is not None and report.project_id == project_id else None
 
-    def screenshot(self, project_id: UUID, report_id: UUID, name: str) -> Path | None:
+    def screenshot(self, project_id: UUID, report_id: UUID, name: str) -> RunFile | Path | None:
         """An element screenshot of one of the report's findings (AC-12). Only a
-        name a finding records is served, and only from the report's folder."""
+        name a finding records is served. A `Path` is an image from before spec
+        0026, from the report's folder."""
         report = self.report(project_id, report_id)
         if report is None or not any(f.screenshot_path == name for f in report.findings):
             return None
-        return screenshot_file(report, name)
+        kept = RunFileService().list_for(OWNER_ACCESSIBILITY_REPORT, report.id)
+        if not kept:
+            return screenshot_file(report, name)
+        return next((file for file in kept if file.file_name == name), None)
 
     def gate_for_execution(self, project_id: UUID, execution_id: UUID) -> dict:
         report = self.report_for_execution(project_id, execution_id)

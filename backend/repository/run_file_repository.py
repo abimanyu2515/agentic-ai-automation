@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Iterable, Iterator
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -95,16 +95,130 @@ class RunFileRepository:
             .values(status=RunFileStatus.STORED.value, attempts=RunFileDB.attempts + 1, last_error=None)
         )
 
-    def record_upload_error(self, file_id: UUID, error: str) -> None:
+    def record_upload_error(self, file_id: UUID, error: str, fail_after: int) -> None:
+        """One more failed attempt. At `fail_after` attempts the file is `failed`."""
         self._update(
-            update(RunFileDB).where(RunFileDB.id == file_id)
-            .values(attempts=RunFileDB.attempts + 1, last_error=error)
+            update(RunFileDB).where(RunFileDB.id == file_id, RunFileDB.status == RunFileStatus.PENDING.value)
+            .values(
+                attempts=RunFileDB.attempts + 1, last_error=error,
+                status=case(
+                    (RunFileDB.attempts + 1 >= fail_after, RunFileStatus.FAILED.value), else_=RunFileDB.status,
+                ),
+            )
+        )
+
+    def mark_skipped(self, file_id: UUID) -> None:
+        self._update(
+            update(RunFileDB).where(RunFileDB.id == file_id, RunFileDB.status == RunFileStatus.PENDING.value)
+            .values(status=RunFileStatus.SKIPPED.value)
+        )
+
+    def requeue(self, file_id: UUID) -> bool:
+        """A `failed` file, or a `skipped` baseline, is tried again. False when it changed meanwhile."""
+        return self._update(
+            update(RunFileDB).where(
+                RunFileDB.id == file_id,
+                RunFileDB.status.in_([RunFileStatus.FAILED.value, RunFileStatus.SKIPPED.value]),
+            ).values(status=RunFileStatus.PENDING.value)
+        ) > 0
+
+    def list_by_status(self, *statuses: RunFileStatus) -> list[RunFile]:
+        return self._all(
+            select(RunFileDB).where(RunFileDB.status.in_([status.value for status in statuses]))
+            .order_by(RunFileDB.created_at, RunFileDB.id)
+        )
+
+    def list_retryable(self, max_bytes: int) -> list[RunFile]:
+        """`failed` files, and `skipped` baselines that now fit within the size limit."""
+        return self._all(
+            select(RunFileDB).where(or_(
+                RunFileDB.status == RunFileStatus.FAILED.value,
+                and_(
+                    RunFileDB.status == RunFileStatus.SKIPPED.value, RunFileDB.expires_at.is_(None),
+                    RunFileDB.size_bytes <= max_bytes,
+                ),
+            )).order_by(RunFileDB.created_at, RunFileDB.id)
+        )
+
+    def stored_bytes(self, *, baselines_only: bool = False) -> int:
+        """The space `stored` files use. With `baselines_only`, the files that never expire."""
+        query = select(func.coalesce(func.sum(RunFileDB.size_bytes), 0)).where(
+            RunFileDB.status == RunFileStatus.STORED.value,
+        )
+        if baselines_only:
+            query = query.where(RunFileDB.expires_at.is_(None))
+        with _session() as session:
+            return int(session.execute(query).scalar_one())
+
+    def count_by_status(self, *statuses: RunFileStatus) -> int:
+        with _session() as session:
+            return int(session.execute(
+                select(func.count(RunFileDB.id)).where(RunFileDB.status.in_([status.value for status in statuses]))
+            ).scalar_one())
+
+    def oldest_stored_with_expiry(self, now: datetime, limit: int) -> list[RunFile]:
+        """The files to delete first when space runs out. Active baselines never are."""
+        return self._all(
+            select(RunFileDB).where(
+                RunFileDB.status == RunFileStatus.STORED.value, RunFileDB.expires_at > now,
+            ).order_by(RunFileDB.created_at, RunFileDB.id).limit(limit)
+        )
+
+    def list_stored_before(self, cutoff: datetime) -> list[RunFile]:
+        return self._all(
+            select(RunFileDB).where(RunFileDB.status == RunFileStatus.STORED.value, RunFileDB.created_at < cutoff)
+            .order_by(RunFileDB.created_at, RunFileDB.id)
+        )
+
+    def known_object_paths(self, object_paths: Iterable[str]) -> set[str]:
+        paths = list(object_paths)
+        known: set[str] = set()
+        with _session() as session:
+            for start in range(0, len(paths), 500):
+                known.update(session.execute(
+                    select(RunFileDB.object_path).where(RunFileDB.object_path.in_(paths[start:start + 500]))
+                ).scalars())
+        return known
+
+    def delete_rows(self, file_ids: Iterable[UUID]) -> None:
+        """Only for `expired` rows: their object is already gone."""
+        self._update(
+            delete(RunFileDB).where(
+                RunFileDB.id.in_(list(file_ids)), RunFileDB.status == RunFileStatus.EXPIRED.value,
+            )
         )
 
     def mark_expired(self, file_ids: Iterable[UUID], deleted_at: datetime) -> None:
         self._update(
             update(RunFileDB).where(RunFileDB.id.in_(list(file_ids)))
             .values(status=RunFileStatus.EXPIRED.value, deleted_at=deleted_at)
+        )
+
+    def set_expiry(self, file_id: UUID, expires_at: datetime | None, now: datetime) -> bool:
+        """None means never. False, and no change, when the file's time has
+        already passed: it is gone, even before the hourly check removes it."""
+        return self._update(
+            update(RunFileDB).where(
+                RunFileDB.id == file_id, RunFileDB.status != RunFileStatus.EXPIRED.value,
+                or_(RunFileDB.expires_at.is_(None), RunFileDB.expires_at > now),
+            ).values(expires_at=expires_at)
+        ) > 0
+
+    def expire_owner(self, owner_type: str, owner_id: UUID, now: datetime) -> None:
+        """Every file of a deleted run or report expires now."""
+        self._update(
+            update(RunFileDB).where(
+                RunFileDB.owner_type == owner_type, RunFileDB.owner_id == owner_id,
+                or_(RunFileDB.expires_at.is_(None), RunFileDB.expires_at > now),
+            ).values(expires_at=now)
+        )
+
+    def expire_project(self, project_id: UUID, now: datetime) -> None:
+        """Every file of the project expires now, active baselines included."""
+        self._update(
+            update(RunFileDB).where(
+                RunFileDB.project_id == project_id, or_(RunFileDB.expires_at.is_(None), RunFileDB.expires_at > now),
+            ).values(expires_at=now)
         )
 
     def change_owner(self, owner_type: str, old_id: UUID, new_id: UUID) -> None:
@@ -125,9 +239,11 @@ class RunFileRepository:
             return [_to_model(row) for row in session.execute(query).scalars()]
 
     @staticmethod
-    def _update(statement) -> None:
+    def _update(statement) -> int:
+        """How many rows changed."""
         with _session() as session:
-            session.execute(statement.execution_options(synchronize_session=False))
+            changed = session.execute(statement.execution_options(synchronize_session=False)).rowcount
             session.commit()
             # A request reuses its session, so a later read must not see old rows.
             session.expire_all()
+            return changed

@@ -404,14 +404,14 @@ Move the app from local PostgreSQL to Supabase, starting with empty tables, and 
 - [x] Design it (spec): `/architect supabase database and storage`
 - Spec: [0026](../specs/0026-supabase-database-and-storage/index.md)
 - Code: `backend/database/db.py`, `backend/database/alembic/`, `backend/services/artifact_manager.py`, `backend/services/report_service.py`, `backend/services/visual_regression_service.py`, `backend/services/accessibility_service.py`, `backend/services/bug_report_service.py`, `backend/main.py`, `backend/tests/conftest.py`, `frontend/app/api/artifacts/`, `frontend/components/evidence.tsx`, `frontend/components/settings/`, `docs/compliance/`
-- [ ] Build it: `/develop supabase database and run file storage`
-  - [ ] Keep tests local, then switch the database: connection helper, schema check, backup command, and cutover (tasks 1 to 4), covering AC-1 to AC-6, AC-20, and AC-21
+- [x] Build it: `/develop supabase database and run file storage`
+  - [x] Keep tests local, then switch the database: connection helper, schema check, backup command, and cutover (tasks 1 to 4), covering AC-1 to AC-6, AC-20, and AC-21
   - [x] Screenshots end to end: capture, upload, reading, expiry, and the removed message (task 5), covering AC-7 to AC-10, AC-13, AC-16, and AC-22
-  - [ ] Videos, traces, reports, visual images, baselines, and accessibility shots (tasks 6 and 7), covering AC-7, AC-10, AC-14, and AC-17
-  - [ ] Retries, local cleanup, the space limit, deletions, and bug and Jira evidence (task 8), covering AC-11, AC-12, AC-15, AC-16, and AC-18
-  - [ ] Storage card and documents (tasks 9 and 10), covering AC-19 and AC-23
+  - [x] Videos, traces, reports, visual images, baselines, and accessibility shots (tasks 6 and 7), covering AC-7, AC-10, AC-14, and AC-17
+  - [x] Retries, local cleanup, the space limit, deletions, and bug and Jira evidence (task 8), covering AC-11, AC-12, AC-15, AC-16, and AC-18
+  - [x] Storage card and documents (tasks 9 and 10), covering AC-19 and AC-23
 - [ ] Verify it: `/check verify supabase database and run file storage`
-- [ ] Test it: `/test supabase database and run file storage`
+- [x] Test it: `/test supabase database and run file storage`
 
 ## Deferred
 

@@ -3,8 +3,8 @@ import type { Project } from '../lib/api/projects';
 import type { Settings } from '../lib/api/settings';
 import type { BreakdownRow, PriceRow, Timeseries } from '../lib/api/token-usage';
 import {
-  SETTINGS_TABS, auditProject, auditTone, canOpenTab, confirmsDelete, generalSchema, generalValues, matrixModules, permissionIdsOf, projectSettings,
-  projectSettingsSchema, projectSettingsValues, settingsUpdate,
+  NO_CLEANUP_YET, SETTINGS_TABS, auditProject, auditTone, canOpenTab, confirmsDelete, generalSchema, generalValues, matrixModules, permissionIdsOf, projectSettings,
+  lastCleanup, projectSettingsSchema, projectSettingsValues, settingsUpdate, storageSummary,
 } from '../lib/settings';
 import {
   BUCKETS, DEFAULT_PREFS, NO_FILTERS, budgetProblem, colorOf, defaultBucket, deltaOf, formatCost, formatMs, formatTokens, labelFor, nextCallSort,
@@ -22,7 +22,8 @@ describe('settings tabs', () => {
     expect(shown(role('Superadmin', []))).toEqual(['general', 'external-tools', 'project', 'rbac', 'users', 'audit', 'admin']);
     // Admin: view only on Settings and Users, everything on Roles and Permissions.
     const admin = role('Admin', ['Settings.view', 'Users.view', 'Roles.view', 'Permissions.view', 'Permissions.edit']);
-    expect(shown(admin)).toEqual(['general', 'external-tools', 'project', 'rbac', 'users', 'audit']);
+    // Admin opens Admin Controls for the storage card only (spec 0026, AC-19).
+    expect(shown(admin)).toEqual(['general', 'external-tools', 'project', 'rbac', 'users', 'audit', 'admin']);
     expect(shown(role('Project Manager', ['Settings.view', 'TokenUsage.view']))).toEqual(['general', 'external-tools', 'project', 'audit']);
   });
 
@@ -296,5 +297,53 @@ describe('deltas, budget, and prices', () => {
     expect(priceOverrides(custom, rows, typed)).toEqual({ b: { input_per_1m: 9, output_per_1m: 4 }, c: { input_per_1m: 5, output_per_1m: 7 } });
     expect(priceOverrides({}, rows, { a: { input_per_1m: -1, output_per_1m: 2 } })).toBeNull();
     expect(priceOverrides({}, rows, { a: { input_per_1m: Number.NaN, output_per_1m: 2 } })).toBeNull();
+  });
+});
+
+// Spec 0026, AC-19: the storage card.
+describe('storage card', () => {
+  const MB = 1024 * 1024;
+
+  test('space used against the quota, with the tone of the cleanup limits', () => {
+    expect(storageSummary({ used_bytes: 0, quota_bytes: 1024 * MB })).toEqual({ used: '0 B of 1 GB', percent: 0, label: '0%', tone: 'ok' });
+    expect(storageSummary({ used_bytes: 850 * MB, quota_bytes: 1000 * MB }).tone).toBe('warn');
+    const over = storageSummary({ used_bytes: 1100 * MB, quota_bytes: 1000 * MB });
+    expect([over.percent, over.label, over.tone]).toEqual([100, '110%', 'full']);
+    expect(storageSummary({ used_bytes: 5, quota_bytes: 0 }).percent).toBe(0);
+  });
+
+  test('the last cleanup, or the note that none ran since the restart', () => {
+    expect(lastCleanup({ last_cleanup_at: null, last_cleanup_error: null })).toBe(NO_CLEANUP_YET);
+    expect(lastCleanup({ last_cleanup_at: '2026-12-21T10:00:00Z', last_cleanup_error: 'Failed: expire' })).toMatch(/\. Failed: expire$/);
+  });
+
+  test('the tone changes only above 80 and above 90 percent, matching the cleanup limits (AC-15)', () => {
+    const at = (percent: number) => storageSummary({ used_bytes: percent * MB, quota_bytes: 100 * MB }).tone;
+    expect([at(80), at(81), at(90), at(91)]).toEqual(['ok', 'warn', 'warn', 'full']);
+  });
+
+  test('the label rounds, while the bar keeps the exact share', () => {
+    const summary = storageSummary({ used_bytes: 2 * MB, quota_bytes: 3 * MB });
+    expect(summary.label).toBe('67%');
+    expect(summary.percent).toBeCloseTo(66.67, 1);
+    expect(summary.used).toBe('2 MB of 3 MB');
+  });
+
+  test('a successful cleanup shows only its time, and an unreadable time is shown as sent', () => {
+    expect(lastCleanup({ last_cleanup_at: '2026-12-21T10:00:00Z', last_cleanup_error: null })).toBe(new Date('2026-12-21T10:00:00Z').toLocaleString());
+    expect(lastCleanup({ last_cleanup_at: 'soon', last_cleanup_error: null })).toBe('soon');
+  });
+
+  test('Superadmin, and anyone with Settings.edit, open the tab too', () => {
+    const tab = SETTINGS_TABS.find(({ id }) => id === 'admin')!;
+    expect(canOpenTab(role('Superadmin', []), tab)).toBe(true);
+    expect(canOpenTab(role('Project Manager', ['Settings.edit']), tab)).toBe(true);
+  });
+
+  test('only Admin and Superadmin open the tab without Settings.edit', () => {
+    const tab = SETTINGS_TABS.find(({ id }) => id === 'admin')!;
+    expect(canOpenTab(role('Tester', ['Settings.view']), tab)).toBe(false);
+    expect(canOpenTab(role('Project Manager', ['Settings.view']), tab)).toBe(false);
+    expect(canOpenTab(role('Admin', []), tab)).toBe(true);
   });
 });

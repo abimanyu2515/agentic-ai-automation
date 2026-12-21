@@ -274,3 +274,28 @@ for (const theme of ['dark', 'light']) {
     expect(violations.map(({ id, nodes }) => [id, nodes.map(({ html }) => html)])).toEqual([]);
   });
 }
+
+test('removed visual and accessibility images say why they are gone (spec 0026, AC-16)', async ({ page }) => {
+  await fakeBackend(page);
+  const gone = (reason: string) => ({ status: 410, json: { code: 'FILE_EXPIRED', reason, retention_days: 7, removed_at: '2026-12-14T08:00:00Z' } });
+  await page.route('**/visual/reports/v1/images/current/*', (route) => route.fulfill(gone('age')));
+  await page.route('**/accessibility/reports/a1/screenshots/*', (route) => route.fulfill(gone('space')));
+  await page.route('**/visual/reports/v1/pages/p-cart/approve', (route) => route.fulfill({
+    status: 409, json: { detail: { code: 'IMAGE_EXPIRED', message: 'The capture of this page is no longer available' } },
+  }));
+  await page.goto(at('dashboard'));
+  const card = (name: string) => page.locator('[data-slot="card"]').filter({ has: page.getByRole('heading', { name, exact: true }) });
+
+  const visual = card('Visual regression');
+  await visual.getByRole('button', { name: /^View/ }).click();
+  await visual.getByRole('button', { name: 'Review /cart' }).click();
+  await expect(visual.getByText('Removed after 7 days')).toBeVisible();
+  await expect(visual.getByRole('img', { name: 'Approved baseline of /cart' })).toBeVisible();
+  await visual.getByRole('button', { name: 'Approve as new baseline' }).click();
+  await expect(page.getByText('The capture of this page is no longer available')).toBeVisible();
+
+  const accessibility = card('Accessibility scans');
+  await accessibility.getByRole('button', { name: /^View/ }).click();
+  await accessibility.getByText('Text needs more contrast').click();
+  await expect(accessibility.getByText('Removed early to free space')).toBeVisible();
+});

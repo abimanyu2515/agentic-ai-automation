@@ -473,7 +473,7 @@ def test_a_removed_file_answers_410_before_the_hourly_check(world):
     for address in world.addresses:
         response = world.client.get(address)
         assert response.status_code == 410
-        assert response.json() == {"code": "FILE_EXPIRED", "reason": "age", "removed_at": past.isoformat()}
+        assert response.json() == {"code": "FILE_EXPIRED", "reason": "age", "retention_days": 7, "removed_at": past.isoformat()}
     assert world.client.get(world.base).status_code == 200
 
 

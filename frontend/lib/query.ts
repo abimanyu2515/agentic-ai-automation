@@ -50,6 +50,7 @@ export const keys = {
   permissionMatrix: ['permission-matrix'],
   users: ['users'],
   auditLogs: ['audit-logs'],
+  storageStatus: ['storage-status'],
   /** Every request of the Token utilization page starts with this. */
   tokenUsage: ['token-usage'],
   tokenUsageView: (view: string, ...params: unknown[]) => ['token-usage', view, ...params],

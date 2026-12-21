@@ -229,13 +229,13 @@ Ordered as a Tracer Bullet: first the app on Supabase, then one file kind throug
 1. [x] Keep tests local: `conftest.py` sets the database, storage provider, and empty Supabase keys before settings load, and refuses a Supabase host. Add `/api/v1/settings/storage` with `provider` and `database` only. The browser test setup signs in as an admin, reads it, and stops when `database` is `supabase`. Do this before any Supabase address goes into `.env`, satisfies **AC-20**
 2. [x] Connection helper for the app and Alembic, encryption for both drivers, masked log lines, 503 on lost connections, and the startup message, satisfies **AC-1**, **AC-4**, **AC-5**
 3. [x] `compare_schemas.py`, the migration test for row level security, and the `run_files` migration, which also switches row level security on for `alembic_version`, satisfies **AC-2**, **AC-6**
-4. The backup command and the cutover in the *Migration plan*, satisfies **AC-1**, **AC-2**, **AC-3**, **AC-6**, **AC-21**
+4. [x] The backup command and the cutover in the *Migration plan*, satisfies **AC-1**, **AC-2**, **AC-3**, **AC-6**, **AC-21**
 5. [x] Thin thread with screenshots only: settings, both storage versions, the bucket, the repository, capture, background upload, reading through FastAPI and Next.js, the files route, and expiry with its message on the run page, satisfies **AC-7**, **AC-8**, **AC-9**, **AC-10**, **AC-13**, **AC-16**, **AC-22**
 6. [x] Videos and traces with range reads, then reports with rebuild after expiry, satisfies **AC-7**, **AC-10**, **AC-17**
-7. Visual images, baselines, and accessibility shots, including approve, revert, and the baseline download error, satisfies **AC-7**, **AC-14**
-8. Retries and the startup sweep, local copy removal, the space limit, the daily bucket check, deletion of runs and projects, bug draft references, and Jira uploads, satisfies **AC-11**, **AC-12**, **AC-15**, **AC-16**, **AC-18**
-9. The remaining fields of the storage route and the card in the settings Admin tab, satisfies **AC-19**
-10. Documents: `providers.md` (a Supabase row with a new `hosting` kind in `test_compliance_docs.py`), `data-flow.md`, `retention.md` (files move from Gaps to a limit that cites `config:storage.retention_days`, active baselines stay as a gap), `system-description.md`, `docs/api.md`, and the README, satisfies **AC-23**
+7. [x] Visual images, baselines, and accessibility shots, including approve, revert, and the baseline download error, satisfies **AC-7**, **AC-14**
+8. [x] Retries and the startup sweep, local copy removal, the space limit, the daily bucket check, deletion of runs and projects, bug draft references, and Jira uploads, satisfies **AC-11**, **AC-12**, **AC-15**, **AC-16**, **AC-18**
+9. [x] The remaining fields of the storage route and the card in the settings Admin tab, satisfies **AC-19**
+10. [x] Documents: `providers.md` (a Supabase row with a new `hosting` kind in `test_compliance_docs.py`), `data-flow.md`, `retention.md` (files move from Gaps to a limit that cites `config:storage.retention_days`, active baselines stay as a gap), `system-description.md`, `docs/api.md`, and the README, satisfies **AC-23**
 
 ## Migration plan
 
