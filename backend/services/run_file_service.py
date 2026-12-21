@@ -23,12 +23,14 @@ from typing import Callable, Iterable
 from uuid import UUID, uuid4
 
 from backend.models.run_file import (
-    KIND_SCREENSHOT, KIND_TRACE, KIND_VIDEO, OWNER_EXECUTION, REPORT_KINDS, TRACE_FILE, VIDEO_FILE,
-    RunFile, RunFileSource, RunFileState, RunFileStatus,
+    KIND_SCREENSHOT, KIND_TRACE, KIND_VIDEO, OWNER_ACCESSIBILITY_REPORT, OWNER_EXECUTION, OWNER_VISUAL_BASELINE,
+    OWNER_VISUAL_REPORT, REPORT_KINDS, TRACE_FILE, VIDEO_FILE, RunFile, RunFileSource, RunFileState, RunFileStatus,
 )
 from backend.repository.run_file_repository import RunFileRepository
 from backend.services import workspace_paths
-from backend.services.file_storage import FileStorage, StorageObjectMissing, StorageUnavailable, get_file_storage
+from backend.services.file_storage import (
+    FileStorage, LocalFileStorage, StorageObjectMissing, StorageUnavailable, get_file_storage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +40,9 @@ _CONTENT_TYPES = {
     ".html": "text/html", ".pdf": "application/pdf", ".xml": "application/xml",
 }
 _EXPIRE_GROUP = 100
+# AC-11: the waits after the 1st to 4th failed upload. The 5th makes the file `failed`.
+UPLOAD_WAITS_SECONDS = (60, 5 * 60, 15 * 60, 60 * 60)
+MAX_UPLOAD_ATTEMPTS = len(UPLOAD_WAITS_SECONDS) + 1
 
 # One lock per file covers capture, upload, and removal, so content captured
 # during an upload is never marked stored. An unused lock disappears.
@@ -52,6 +57,33 @@ def _lock(file_id: UUID) -> threading.Lock:
             lock = threading.Lock()
             _locks[file_id] = lock
         return lock
+
+
+def _owner_exists(file: RunFile) -> bool:
+    """Whether the run, report, or baseline a file belongs to, and its project,
+    still exist. True when that can't be read, so nothing is lost by mistake."""
+    try:
+        from backend.repository.accessibility_repository import get_accessibility_repository
+        from backend.repository.project_repository import get_project_repository
+        from backend.repository.visual_repository import get_visual_repository
+
+        projects = get_project_repository()
+        if projects.get_project(file.project_id) is None:
+            return False
+        if file.owner_type == OWNER_EXECUTION:
+            return (
+                projects.get_execution_result(file.project_id, file.owner_id) is not None
+                and not projects.is_execution_deleted(file.project_id, file.owner_id)
+            )
+        if file.owner_type == OWNER_VISUAL_REPORT:
+            return get_visual_repository().get(file.owner_id) is not None
+        if file.owner_type == OWNER_VISUAL_BASELINE:
+            return get_visual_repository().get_baseline(file.owner_id) is not None
+        if file.owner_type == OWNER_ACCESSIBILITY_REPORT:
+            return get_accessibility_repository().get(file.owner_id) is not None
+    except Exception as exc:
+        logger.warning("Could not check a run file's owner: file_id=%s error=%s", file.id, type(exc).__name__)
+    return True
 
 
 def backend_run_sources(artifacts: dict) -> list[RunFileSource]:
@@ -210,20 +242,146 @@ class RunFileService:
 
     # ------------------------------------------------------------ upload and removal
 
-    def upload(self, file_id: UUID) -> None:
-        """One attempt. After a failure the file stays `pending` and is served locally."""
+    def upload(self, file_id: UUID) -> float | None:
+        """One attempt. A failed file stays `pending`, is served locally, and the
+        answer is the seconds to wait before the next attempt (AC-11). After
+        `MAX_UPLOAD_ATTEMPTS` it is `failed`, and the hourly check tries again."""
+        file = self.repo.get(file_id)
+        if file is None or file.status != RunFileStatus.PENDING:
+            return None
+        # Before the file's lock: freeing space takes the locks of other files.
+        if not self._make_room(file):
+            return None
         with _lock(file_id):
             file = self.repo.get(file_id)
             if file is None or file.status != RunFileStatus.PENDING or self.state(file) != RunFileState.AVAILABLE:
-                return
+                return None
             try:
                 self.storage.upload(file.object_path, self.root / file.object_path, file.content_type)
             except (StorageUnavailable, OSError) as exc:
                 error = str(exc) if isinstance(exc, StorageUnavailable) else type(exc).__name__
-                self.repo.record_upload_error(file_id, error)
-                logger.warning("Run file upload failed: file_id=%s error=%s", file_id, error)
-                return
+                self.repo.record_upload_error(file_id, error, MAX_UPLOAD_ATTEMPTS)
+                logger.warning("Run file upload failed: file_id=%s attempt=%s error=%s", file_id, file.attempts + 1, error)
+                if file.attempts + 1 >= MAX_UPLOAD_ATTEMPTS:
+                    return None
+                return UPLOAD_WAITS_SECONDS[file.attempts]
             self.repo.mark_stored(file_id)
+        return None
+
+    def retry_uploads(self, *, with_pending: bool = False) -> list[UUID]:
+        """The files to upload again: `failed` ones, and `skipped` baselines that
+        now fit, set back to `pending`. At startup, every `pending` one as well."""
+        waiting = [file.id for file in self.repo.list_by_status(RunFileStatus.PENDING)] if with_pending else []
+        max_bytes = self._config.max_file_mb * 1024 * 1024
+        return waiting + [file.id for file in self.repo.list_retryable(max_bytes) if self.repo.requeue(file.id)]
+
+    # ------------------------------------------------------------ space (AC-15)
+
+    @property
+    def quota_bytes(self) -> int:
+        return self._config.quota_mb * 1024 * 1024
+
+    def _percent_of_quota(self, percent: int) -> int:
+        return self.quota_bytes * percent // 100
+
+    def _make_room(self, file: RunFile) -> bool:
+        """Free space when this file would take use above the limit. False, and
+        the file `skipped`, when active baselines alone are above it."""
+        limit = self._percent_of_quota(self._config.free_percent)
+        if self.repo.stored_bytes() + file.size_bytes <= limit:
+            return True
+        self.free_space(force=True)
+        if self.repo.stored_bytes(baselines_only=True) > limit:
+            self.repo.mark_skipped(file.id)
+            logger.warning("Run file not uploaded: active baselines fill the storage quota, file_id=%s", file.id)
+            return False
+        return True
+
+    def free_space(self, *, force: bool = False) -> int:
+        """Above `warn_percent` of the quota, log a warning. Above `free_percent`
+        (or when an upload needs room), delete the oldest files that expire, one
+        at a time, until use is back at `warn_percent`. Active baselines stay."""
+        used = self.repo.stored_bytes()
+        target = self._percent_of_quota(self._config.warn_percent)
+        if used > target:
+            logger.warning(
+                "Run files use %s%% of the storage quota", round(used * 100 / self.quota_bytes),
+            )
+        if used <= target or (not force and used <= self._percent_of_quota(self._config.free_percent)):
+            return 0
+        removed = 0
+        while used > target:
+            oldest = self.repo.oldest_stored_with_expiry(self._clock(), _EXPIRE_GROUP)
+            progress = False
+            for file in oldest:
+                if used <= target:
+                    break
+                with _lock(file.id):
+                    current = self.repo.get(file.id)
+                    if (
+                        current is None or current.status != RunFileStatus.STORED
+                        or self.state(current) != RunFileState.AVAILABLE
+                    ):
+                        continue
+                    self.storage.delete([current.object_path])
+                    (self.root / current.object_path).unlink(missing_ok=True)
+                    # Before `expires_at`, so readers say it was removed to free space.
+                    self.repo.mark_expired([current.id], self._clock())
+                used -= current.size_bytes
+                removed += 1
+                progress = True
+            if not progress:
+                break
+        if removed:
+            logger.info("Run file cleanup removed %s file(s) early to free space", removed)
+        return removed
+
+    # ------------------------------------------------------------ local copies (AC-12)
+
+    def remove_local_copies(self) -> int:
+        """Delete the local copy of each file stored longer than `local_copy_hours`.
+        Not with local storage: there the local copy is the stored file."""
+        if isinstance(self.storage, LocalFileStorage):
+            return 0
+        cutoff = self._clock() - timedelta(hours=self._config.local_copy_hours)
+        removed = 0
+        for file in self.repo.list_stored_before(cutoff):
+            with _lock(file.id):
+                current = self.repo.get(file.id)
+                local = self.root / file.object_path
+                if current is not None and current.status == RunFileStatus.STORED and local.is_file():
+                    local.unlink(missing_ok=True)
+                    removed += 1
+        return removed
+
+    def remove_old_run_folders(self) -> int:
+        """The folders runs left behind, once they are `local_copy_hours` old."""
+        from backend.services.artifact_manager import remove_old_run_folders
+
+        return remove_old_run_folders(self._clock() - timedelta(hours=self._config.local_copy_hours))
+
+    # ------------------------------------------------------------ daily check
+
+    def remove_orphans(self) -> int:
+        """Delete stored objects older than a day that have no row, and `expired`
+        rows whose run, report, baseline, or project is gone."""
+        cutoff = self._clock() - timedelta(hours=24)
+        old = [item.object_path for item in self.storage.list() if item.created_at < cutoff]
+        known = self.repo.known_object_paths(old)
+        orphans = [path for path in old if path not in known]
+        for start in range(0, len(orphans), _EXPIRE_GROUP):
+            self.storage.delete(orphans[start:start + _EXPIRE_GROUP])
+        owners: dict[tuple[str, UUID], bool] = {}
+        gone = []
+        for file in self.repo.list_by_status(RunFileStatus.EXPIRED):
+            key = (file.owner_type, file.owner_id)
+            if key not in owners:
+                owners[key] = _owner_exists(file)
+            if not owners[key]:
+                gone.append(file.id)
+        for start in range(0, len(gone), _EXPIRE_GROUP):
+            self.repo.delete_rows(gone[start:start + _EXPIRE_GROUP])
+        return len(orphans) + len(gone)
 
     def keep_forever(self, file: RunFile) -> bool:
         """A baseline is active again. False when its image is already removed."""
@@ -245,6 +403,23 @@ class RunFileService:
     def expire_project(self, project_id: UUID) -> None:
         """The same for every file of a deleted project, active baselines included."""
         self.repo.expire_project(project_id, self._clock())
+
+    def expire_run(self, execution_id: UUID) -> None:
+        """A run was deleted (AC-18): its files, and those of its visual and
+        accessibility reports, are refused from now on."""
+        from backend.repository.accessibility_repository import get_accessibility_repository
+        from backend.repository.visual_repository import get_visual_repository
+
+        now = self._clock()
+        owners = [(OWNER_EXECUTION, execution_id)]
+        for owner_type, repository in (
+            (OWNER_VISUAL_REPORT, get_visual_repository()), (OWNER_ACCESSIBILITY_REPORT, get_accessibility_repository()),
+        ):
+            report = repository.get_by_execution(execution_id)
+            if report is not None:
+                owners.append((owner_type, report.id))
+        for owner_type, owner_id in owners:
+            self.repo.expire_owner(owner_type, owner_id, now)
 
     def expire_due(self) -> int:
         """Delete every file whose time has passed (AC-13), in groups. When a

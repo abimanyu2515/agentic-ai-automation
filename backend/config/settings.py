@@ -161,6 +161,10 @@ class StorageConfig(BaseModel):
     provider. SUPABASE_URL and SUPABASE_SECRET_KEY come from .env only."""
     provider: Literal["local", "supabase"] = "local"
     retention_days: int = Field(default=7, ge=1)
+    local_copy_hours: int = Field(default=24, ge=1)
+    quota_mb: int = Field(default=1024, ge=1)
+    warn_percent: int = Field(default=80, ge=1, le=100)
+    free_percent: int = Field(default=90, ge=1, le=100)
     max_file_mb: int = Field(default=50, ge=1)
     cleanup_interval_minutes: int = Field(default=60, ge=1)
     bucket: str = "run-files"

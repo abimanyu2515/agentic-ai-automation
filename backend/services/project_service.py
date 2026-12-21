@@ -15,6 +15,19 @@ from backend.services.approval_service import approve, clear_approval, normalize
 logger = logging.getLogger(__name__)
 
 
+def _expire_run_files(execution_ids: list[UUID]) -> None:
+    """Spec 0026, AC-18: a deleted run's files are refused from now on and
+    removed by the hourly check. Never raises: the run is already deleted."""
+    from backend.services.run_file_service import RunFileService
+
+    run_files = RunFileService()
+    for execution_id in execution_ids:
+        try:
+            run_files.expire_run(execution_id)
+        except Exception:
+            logger.exception("Run files were not expired: execution_id=%s", execution_id)
+
+
 def _content_text(value) -> str:
     """Text as compared for an approval reset (spec 0015, AC-8): without blank lines and
     outer spaces, because the edit form sends every field back on each save."""
@@ -223,10 +236,20 @@ class ProjectService:
         return self.repo.get_test_case(test_case_id)
 
     def delete_execution(self, execution_id: UUID, deleted_by: UUID | None = None) -> bool:
-        return self.repo.delete_execution(execution_id, deleted_by)
+        deleted = self.repo.delete_execution(execution_id, deleted_by)
+        if deleted:
+            _expire_run_files([execution_id])
+        return deleted
 
     def delete_failed_executions(self, project_id: UUID, deleted_by: UUID | None = None) -> int:
-        return self.repo.delete_failed_executions(project_id, deleted_by)
+        failed = [
+            ex.id for ex in self.repo.get_execution_results(project_id)
+            if getattr(ex.status, "value", ex.status) in {"failed", "error"}
+        ]
+        count = self.repo.delete_failed_executions(project_id, deleted_by)
+        if count:
+            _expire_run_files(failed)
+        return count
 
     def update_test_case(
         self,

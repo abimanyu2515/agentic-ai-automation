@@ -3396,6 +3396,9 @@ def get_batch_html_report(
 ):
     from backend.services.report_service import ReportService
     from fastapi.responses import HTMLResponse
+    # Spec 0026: screenshots whose local copy is gone are fetched from storage,
+    # so no connection is held meanwhile (spec 0022). Later reads get short sessions.
+    end_request_session()
     # Spec 0012, AC-8: only "no runs" is a 404. Anything else is logged and is a
     # 500 that never carries the exception text.
     try:

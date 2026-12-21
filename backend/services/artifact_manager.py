@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 from uuid import UUID
@@ -153,6 +154,52 @@ def remove_orphaned_run_folders(execution_ids: set[str], test_case_ids: set[str]
     else:
         _remove_folders_except(PUBLIC_ARTIFACTS_ROOT, {"default"} | execution_ids | workspace_ids)
     _remove_folders_except(ARTIFACTS_ROOT, _KEPT_RUN_FOLDERS | test_case_ids)
+
+
+def remove_old_run_folders(cutoff: datetime) -> int:
+    """Spec 0026, AC-12: delete run folders nothing has written to since
+    `cutoff`. Their files were captured when each run ended. A workspace run in
+    progress, saved browser sessions, and baselines stay. When the workspace's
+    run list can't be read, every folder stays."""
+    from backend.services.playwright_runner import ARTIFACTS_ROOT
+
+    workspace_ids = _workspace_run_ids(PUBLIC_ARTIFACTS_ROOT)
+    if workspace_ids is None:
+        logger.warning("The workspace run list can't be read, so no run folder was removed")
+        return 0
+    return (
+        _remove_folders_older(PUBLIC_ARTIFACTS_ROOT, {"default"} | workspace_ids, cutoff)
+        + _remove_folders_older(ARTIFACTS_ROOT, _KEPT_RUN_FOLDERS, cutoff)
+    )
+
+
+def _last_written(folder: Path) -> datetime:
+    """The newest time anything in the folder changed, the folder itself included."""
+    newest = folder.stat().st_mtime
+    for path in folder.rglob("*"):
+        try:
+            newest = max(newest, path.stat().st_mtime)
+        except OSError:
+            continue
+    return datetime.fromtimestamp(newest, timezone.utc)
+
+
+def _remove_folders_older(root: Path, keep: set[str] | frozenset[str], cutoff: datetime) -> int:
+    if not root.exists():
+        return 0
+    removed = 0
+    for folder in root.iterdir():
+        if not folder.is_dir() or folder.name in keep:
+            continue
+        try:
+            # A run that started a moment ago writes to its folder: it stays.
+            if _last_written(folder) >= cutoff:
+                continue
+            shutil.rmtree(folder)
+            removed += 1
+        except OSError as exc:
+            logger.warning("Failed to remove old run folder %s: %s", folder.name, type(exc).__name__)
+    return removed
 
 
 def _remove_folders_except(root: Path, keep: set[str] | frozenset[str]) -> None:
