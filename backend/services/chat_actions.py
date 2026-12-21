@@ -31,6 +31,7 @@ from backend.schemas.scenario_dto import ScenarioUpdate
 from backend.schemas.testcase_dto import TestCaseUpdate
 from backend.services.approval_service import ApprovalRequiredError, has_script, require_approved, reviewer_name_for_id
 from backend.services.knowledge_indexer import queue_defect_keys, queue_knowledge_source, queue_test_case_removals
+from backend.services.project_service import expire_run_files
 
 from backend.models.chat import utc_now
 
@@ -1018,6 +1019,7 @@ class ChatActionExecutor:
         execution_id = UUID(action["params"]["execution_id"])
         if not self.repo.delete_execution(execution_id, deleted_by=user_id):
             raise ActionInvalid(CHANGED_MESSAGE)
+        expire_run_files([execution_id])
         return {"summary": "Deleted execution", "link_view": "executions", "link_id": None}
 
     def _resolve_delete_failed_executions(self, project, params: DeleteFailedExecutionsParams) -> dict:
@@ -1051,10 +1053,12 @@ class ChatActionExecutor:
             self._execution(project, UUID(value))
 
     def _run_delete_failed_executions(self, project, action: dict, user_id) -> dict:
-        deleted = sum(
-            1 for value in action["params"].get("execution_ids") or []
+        deleted_ids = [
+            UUID(value) for value in action["params"].get("execution_ids") or []
             if self.repo.delete_execution(UUID(value), deleted_by=user_id)
-        )
+        ]
+        expire_run_files(deleted_ids)
+        deleted = len(deleted_ids)
         return {"summary": f"Deleted {deleted} execution{'s' if deleted != 1 else ''}", "link_view": "executions", "link_id": None}
 
     def _recheck_delete_requirement(self, project, action: dict) -> None:

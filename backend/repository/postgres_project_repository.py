@@ -1000,7 +1000,8 @@ class PostgresProjectRepository(ProjectRepository):
         session = self.session
         stmt = select(ExecutionDB).where(
             ExecutionDB.project_id == project_id,
-            ExecutionDB.status == 'failed'
+            # The same as the JSON store: a run with no verdict (error) counts as failed.
+            ExecutionDB.status.in_(('failed', 'error'))
         )
         db_execs = session.scalars(stmt).all()
         for ex in db_execs:

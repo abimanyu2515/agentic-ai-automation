@@ -15,9 +15,10 @@ from backend.services.approval_service import approve, clear_approval, normalize
 logger = logging.getLogger(__name__)
 
 
-def _expire_run_files(execution_ids: list[UUID]) -> None:
+def expire_run_files(execution_ids: list[UUID]) -> None:
     """Spec 0026, AC-18: a deleted run's files are refused from now on and
-    removed by the hourly check. Never raises: the run is already deleted."""
+    removed by the hourly check. Never raises: the run is already deleted.
+    Every path that deletes a run calls it, the chat assistant included."""
     from backend.services.run_file_service import RunFileService
 
     run_files = RunFileService()
@@ -238,7 +239,7 @@ class ProjectService:
     def delete_execution(self, execution_id: UUID, deleted_by: UUID | None = None) -> bool:
         deleted = self.repo.delete_execution(execution_id, deleted_by)
         if deleted:
-            _expire_run_files([execution_id])
+            expire_run_files([execution_id])
         return deleted
 
     def delete_failed_executions(self, project_id: UUID, deleted_by: UUID | None = None) -> int:
@@ -248,7 +249,7 @@ class ProjectService:
         ]
         count = self.repo.delete_failed_executions(project_id, deleted_by)
         if count:
-            _expire_run_files(failed)
+            expire_run_files(failed)
         return count
 
     def update_test_case(
@@ -415,6 +416,21 @@ class ProjectService:
             except Exception:
                 logger.exception("Project credentials were not removed: project_id=%s", project_id)
         return deleted
+
+    def reset_demo_data(self) -> None:
+        """Remove the sample projects. Their run files, active baselines
+        included, are refused from now on and removed by the hourly check
+        (spec 0026, AC-18)."""
+        before = {project.id for project in self.repo.list_projects()}
+        self.repo.reset_demo_data()
+        removed = before - {project.id for project in self.repo.list_projects()}
+        from backend.services.run_file_service import RunFileService
+
+        for project_id in removed:
+            try:
+                RunFileService().expire_project(project_id)
+            except Exception:
+                logger.exception("Run files were not expired: project_id=%s", project_id)
 
     def get_documents(self, project_id: UUID) -> list[Document]:
         return self.repo.get_documents(project_id)

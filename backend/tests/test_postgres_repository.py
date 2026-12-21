@@ -16,7 +16,7 @@ def sqlite_repo(tmp_path, monkeypatch):
     """The real repository on a throwaway SQLite file, with only the tables it needs.
     PostgreSQL partial indexes do not compile on SQLite and are not under test here."""
     engine = create_engine(f"sqlite:///{tmp_path / 'repo.db'}")
-    tables = [Base.metadata.tables[name] for name in ("users", "projects", "releases", "requirements")]
+    tables = [Base.metadata.tables[name] for name in ("users", "projects", "releases", "requirements", "executions", "reports")]
     saved_indexes = {table.name: set(table.indexes) for table in tables}
     for table in tables:
         table.indexes.clear()
@@ -48,6 +48,61 @@ def test_save_requirement_update_is_committed(sqlite_repo):
     with fresh_session() as other:  # what the next request reads
         stored = other.scalar(select(RequirementDB).where(RequirementDB.id == requirement_id))
         assert (stored.priority, stored.business_domain) == ("low", "payments")
+
+
+def test_delete_failed_executions_removes_failed_and_error_runs(sqlite_repo):
+    # Regression: only `failed` was deleted, while the JSON store and the run
+    # file expiry also treat `error` as failed. Error runs stayed in the list
+    # with their files already expired (spec 0026, AC-18).
+    from backend.database.db_models import ExecutionDB
+
+    repo, fresh_session = sqlite_repo
+    project_id = uuid4()
+    runs = {status: uuid4() for status in ("failed", "error", "passed")}
+    with fresh_session() as session:
+        session.add(ProjectDB(id=project_id, name="p", description="d"))
+        for status, run_id in runs.items():
+            session.add(ExecutionDB(id=run_id, test_case_id=uuid4(), project_id=project_id, status=status))
+        session.commit()
+
+    assert repo.delete_failed_executions(project_id) == 2
+
+    with fresh_session() as other:
+        left = set(other.scalars(select(ExecutionDB.status).where(ExecutionDB.project_id == project_id)))
+    assert left == {"passed"}
+
+
+def test_delete_failed_executions_leaves_other_projects_alone(sqlite_repo):
+    # covers: AC-18. The wider status filter must still stop at the project.
+    from backend.database.db_models import ExecutionDB
+
+    repo, fresh_session = sqlite_repo
+    mine, theirs = uuid4(), uuid4()
+    with fresh_session() as session:
+        for project_id in (mine, theirs):
+            session.add(ProjectDB(id=project_id, name=str(project_id), description="d"))
+            for status in ("failed", "error"):
+                session.add(ExecutionDB(id=uuid4(), test_case_id=uuid4(), project_id=project_id, status=status))
+        session.commit()
+
+    assert repo.delete_failed_executions(mine) == 2
+
+    with fresh_session() as other:
+        left = sorted(other.scalars(select(ExecutionDB.status).where(ExecutionDB.project_id == theirs)))
+    assert left == ["error", "failed"]
+
+
+def test_delete_failed_executions_with_none_failed_deletes_nothing(sqlite_repo):
+    from backend.database.db_models import ExecutionDB
+
+    repo, fresh_session = sqlite_repo
+    project_id = uuid4()
+    with fresh_session() as session:
+        session.add(ProjectDB(id=project_id, name="p", description="d"))
+        session.add(ExecutionDB(id=uuid4(), test_case_id=uuid4(), project_id=project_id, status="passed"))
+        session.commit()
+
+    assert repo.delete_failed_executions(project_id) == 0
 
 
 def test_failed_project_query_rolls_back_and_removes_session(monkeypatch):
