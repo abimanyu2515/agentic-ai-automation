@@ -774,10 +774,22 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
             duration_seconds=sum(result.get("duration", 0) for _, _, result in tests) / 1000.0,
             error_message=error_message,
             screenshot_path=attachments.get("screenshot"),
-            video_path=attachments.get("video"),
+            video_path=_test_page_video(evidence.get("attachments", [])),
             trace_path=attachments.get("trace"),
             stdout_lines=stdout_lines,
         )
+
+
+def _test_page_video(attachments: list[dict]) -> str | None:
+    """The test's own page video. The accessibility and visual hooks open more
+    pages in the test's context, and each records a video too. Playwright names
+    them in page order (video.webm is the first page, the test's) but attaches
+    each one when its save finishes, so the attachment order is a race."""
+    videos = [a.get("path") for a in attachments if a.get("name") == "video" and a.get("path")]
+    for path in videos:
+        if Path(path).name == "video.webm":
+            return path
+    return videos[0] if videos else None
 
 
 def _collect_tests(suite: dict, titles: tuple[str, ...]) -> list[tuple[tuple[str, ...], str, dict]]:
