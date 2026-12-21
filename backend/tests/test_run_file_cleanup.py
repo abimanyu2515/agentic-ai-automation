@@ -139,6 +139,163 @@ def test_the_worker_tries_again_after_the_wait(service, shot, storage, monkeypat
     worker.shutdown()
 
 
+def test_an_upload_that_crashes_is_tried_again_by_the_hourly_check(service, shot, storage, monkeypatch):
+    """Regression: an error upload() did not expect (a lost database, say) left
+    the file `pending` with no wait set, and only a restart queued it again."""
+    from sqlalchemy.exc import OperationalError
+
+    _, file = _capture(service, shot)
+    worker = run_file_worker.RunFileWorker(service_factory=lambda: service)
+    run_file_worker.set_run_file_worker(worker)
+    real_mark_stored = service.repo.mark_stored
+
+    def database_lost(file_id):
+        raise OperationalError("UPDATE run_files", {}, Exception("server closed the connection"))
+
+    monkeypatch.setattr(service.repo, "mark_stored", database_lost)
+    try:
+        worker._upload(file.id)
+    except OperationalError:
+        pass
+    assert service.repo.get(file.id).status == RunFileStatus.PENDING
+
+    monkeypatch.setattr(service.repo, "mark_stored", real_mark_stored)
+    run_file_worker.run_cleanup(service, daily=False)
+    for _ in range(100):
+        if service.repo.get(file.id).status == RunFileStatus.STORED:
+            break
+        time.sleep(0.05)
+    worker.shutdown()
+    run_file_worker.set_run_file_worker(None)
+    assert service.repo.get(file.id).status == RunFileStatus.STORED
+
+
+def test_the_hourly_check_leaves_a_file_that_waits_for_its_next_attempt(service, shot, storage, monkeypatch):
+    """A file with a wait already set is not uploaded a second time in between."""
+    _, file = _capture(service, shot)
+    storage.is_down = True
+    worker = run_file_worker.RunFileWorker(service_factory=lambda: service)
+    run_file_worker.set_run_file_worker(worker)
+    monkeypatch.setattr(run_file_worker.threading.Timer, "start", lambda self: None)  # the wait never ends
+    worker.enqueue(file.id)
+    for _ in range(100):
+        if service.repo.get(file.id).attempts == 1 and worker._timers:
+            break
+        time.sleep(0.05)
+    assert worker._timers, "the first attempt failed and set a wait"
+    uploads = []
+    monkeypatch.setattr(worker, "_submit", lambda job, *args: uploads.append(args))
+
+    run_file_worker.run_cleanup(service, daily=False)
+    worker.shutdown()
+    run_file_worker.set_run_file_worker(None)
+    assert uploads == []
+    assert service.repo.get(file.id).attempts == 1
+
+
+class _BlockingUploads:
+    """A service whose uploads wait for `release`, and count each call."""
+
+    def __init__(self):
+        import threading
+
+        self.calls: list = []
+        self.release = threading.Event()
+
+    def upload(self, file_id):
+        self.calls.append(file_id)
+        self.release.wait(5)
+        return None
+
+
+def _wait_for(condition):
+    for _ in range(100):
+        if condition():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_a_file_queued_twice_is_uploaded_once():
+    """covers: AC-11. Capture and the hourly check can both queue a file."""
+    uploads = _BlockingUploads()
+    worker = run_file_worker.RunFileWorker(service_factory=lambda: uploads)
+    file_id = uuid4()
+
+    worker.enqueue(file_id)
+    worker.enqueue(file_id)
+    assert _wait_for(lambda: uploads.calls)
+    uploads.release.set()
+    time.sleep(0.2)
+    worker.shutdown()
+    assert uploads.calls == [file_id]
+
+
+def test_a_file_can_be_queued_again_once_its_upload_ended():
+    """covers: AC-11. The tracking ends with the job, so a later check can queue it."""
+    uploads = _BlockingUploads()
+    uploads.release.set()
+    worker = run_file_worker.RunFileWorker(service_factory=lambda: uploads)
+    file_id = uuid4()
+
+    worker.enqueue(file_id)
+    assert _wait_for(lambda: len(uploads.calls) == 1 and not worker._tracked)
+    worker.enqueue(file_id)
+    assert _wait_for(lambda: len(uploads.calls) == 2)
+    worker.shutdown()
+
+
+def test_after_a_shutdown_the_same_file_can_be_queued_again():
+    """covers: AC-11. A job cut off by shutdown must not keep its file tracked."""
+    uploads = _BlockingUploads()
+    worker = run_file_worker.RunFileWorker(service_factory=lambda: uploads)
+    file_id = uuid4()
+    worker.enqueue(file_id)
+    assert _wait_for(lambda: uploads.calls)
+
+    worker.shutdown()
+    uploads.release.set()
+    worker.enqueue(file_id)
+    assert _wait_for(lambda: len(uploads.calls) == 2)
+    worker.shutdown()
+
+
+def test_when_the_wait_ends_the_file_is_uploaded_again(service, shot, storage, monkeypatch):
+    """covers: AC-11. The second attempt runs on its own, with no new enqueue."""
+    from backend.services.file_storage import StorageUnavailable
+
+    class NoWait:
+        def __init__(self, seconds, fire):
+            self.fire = fire
+            self.daemon = True
+
+        def start(self):
+            self.fire()
+
+        def cancel(self):
+            pass
+
+    monkeypatch.setattr(run_file_worker.threading, "Timer", NoWait)
+    real_upload = storage.upload
+    attempts = []
+
+    def down_once(*args):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise StorageUnavailable("HTTP 500")
+        real_upload(*args)
+
+    monkeypatch.setattr(storage, "upload", down_once)
+    _, file = _capture(service, shot)
+    worker = run_file_worker.RunFileWorker(service_factory=lambda: service)
+
+    worker.enqueue(file.id)
+    assert _wait_for(lambda: service.repo.get(file.id).status == RunFileStatus.STORED)
+    worker.shutdown()
+    assert len(attempts) == 2
+    assert service.repo.get(file.id).attempts == 2, "one failed attempt, then the one that stored it"
+
+
 # ---------------------------------------------------------------- local copies (AC-12)
 
 def test_a_stored_files_local_copy_goes_after_a_day(service, shot, clock):
@@ -354,7 +511,7 @@ def test_the_hourly_check_runs_every_step_even_after_one_fails(service, monkeypa
                 raise RuntimeError("boom")
             return 0
         monkeypatch.setattr(service, name, step)
-    monkeypatch.setattr(service, "retry_uploads", lambda: calls.append("retry") or [])
+    monkeypatch.setattr(service, "retry_uploads", lambda **kwargs: calls.append("retry") or [])
 
     failed = run_file_worker.run_cleanup(service, daily=True)
     assert calls == ["expire_due", "free_space", "retry", "remove_local_copies", "remove_old_run_folders", "remove_orphans"]
@@ -427,6 +584,97 @@ def test_deleting_failed_runs_expires_only_their_files(monkeypatch):
     monkeypatch.setattr(ProjectService, "repo", property(lambda self: repo))
     assert ProjectService().delete_failed_executions(uuid4()) == 1
     assert expired == [failed.id]
+
+
+def test_runs_the_chat_assistant_deletes_lose_their_files(monkeypatch):
+    """Regression: the chat delete cards called the repository directly and
+    skipped the expiry, so the files stayed reachable for 7 days."""
+    from backend.services.chat_actions import ChatActionExecutor
+
+    one, two, three = uuid4(), uuid4(), uuid4()
+    expired = []
+    monkeypatch.setattr(RunFileService, "expire_run", lambda self, execution_id: expired.append(execution_id))
+    repo = SimpleNamespace(delete_execution=lambda execution_id, deleted_by: execution_id != three)
+    executor = ChatActionExecutor(project_repository=repo)
+
+    executor._run_delete_execution(None, {"params": {"execution_id": str(one)}}, uuid4())
+    executor._run_delete_failed_executions(None, {"params": {"execution_ids": [str(two), str(three)]}}, uuid4())
+    assert expired == [one, two], "a run the repository did not delete keeps its files"
+
+
+def test_projects_the_demo_reset_removes_lose_their_files(monkeypatch):
+    """Regression: the reset deleted projects in the repository only, so their
+    files, active baselines included, were never removed (AC-18)."""
+    kept, removed = SimpleNamespace(id=uuid4()), SimpleNamespace(id=uuid4())
+    projects = [kept, removed]
+    expired = []
+    monkeypatch.setattr(RunFileService, "expire_project", lambda self, project_id: expired.append(project_id))
+    repo = SimpleNamespace(list_projects=lambda: list(projects), reset_demo_data=lambda: projects.remove(removed))
+    monkeypatch.setattr(ProjectService, "repo", property(lambda self: repo))
+
+    ProjectService().reset_demo_data()
+    assert expired == [removed.id]
+
+
+def test_a_chat_delete_of_a_run_already_gone_expires_nothing(monkeypatch):
+    """covers: AC-18. The card fails, and no other run's files are touched."""
+    from backend.services.chat_actions import ActionInvalid, ChatActionExecutor
+
+    expired = []
+    monkeypatch.setattr(RunFileService, "expire_run", lambda self, execution_id: expired.append(execution_id))
+    executor = ChatActionExecutor(project_repository=SimpleNamespace(delete_execution=lambda execution_id, deleted_by: False))
+
+    with pytest.raises(ActionInvalid):
+        executor._run_delete_execution(None, {"params": {"execution_id": str(uuid4())}}, uuid4())
+    assert expired == []
+
+
+def test_a_chat_delete_still_succeeds_when_the_files_cant_be_expired(monkeypatch):
+    """covers: AC-18. The runs are already deleted, so an expiry error is logged, never raised."""
+    from backend.services.chat_actions import ChatActionExecutor
+
+    def broken(self, execution_id):
+        raise RuntimeError("database lost")
+
+    monkeypatch.setattr(RunFileService, "expire_run", broken)
+    executor = ChatActionExecutor(project_repository=SimpleNamespace(delete_execution=lambda execution_id, deleted_by: True))
+
+    result = executor._run_delete_failed_executions(None, {"params": {"execution_ids": [str(uuid4()), str(uuid4())]}}, uuid4())
+    assert result["summary"] == "Deleted 2 executions"
+
+
+def test_the_demo_reset_expires_every_removed_project_even_after_one_fails(monkeypatch):
+    """covers: AC-18. One expiry error must not keep the other projects' files."""
+    projects = [SimpleNamespace(id=uuid4()) for _ in range(3)]
+    gone = list(projects[:2])
+    expired = []
+
+    def expire(self, project_id):
+        expired.append(project_id)
+        if project_id == gone[0].id:
+            raise RuntimeError("database lost")
+
+    monkeypatch.setattr(RunFileService, "expire_project", expire)
+    repo = SimpleNamespace(
+        list_projects=lambda: list(projects),
+        reset_demo_data=lambda: [projects.remove(project) for project in gone],
+    )
+    monkeypatch.setattr(ProjectService, "repo", property(lambda self: repo))
+
+    ProjectService().reset_demo_data()
+    assert set(expired) == {project.id for project in gone}
+
+
+def test_a_demo_reset_that_removes_nothing_expires_nothing(monkeypatch):
+    """covers: AC-18"""
+    projects = [SimpleNamespace(id=uuid4())]
+    expired = []
+    monkeypatch.setattr(RunFileService, "expire_project", lambda self, project_id: expired.append(project_id))
+    repo = SimpleNamespace(list_projects=lambda: list(projects), reset_demo_data=lambda: None)
+    monkeypatch.setattr(ProjectService, "repo", property(lambda self: repo))
+
+    ProjectService().reset_demo_data()
+    assert expired == []
 
 
 # ---------------------------------------------------------------- bug evidence (AC-16)
@@ -514,7 +762,7 @@ def test_the_storage_route_shows_the_last_cleanup(sign_in, service, monkeypatch)
     monkeypatch.setattr(service, "expire_due", lambda: (_ for _ in ()).throw(RuntimeError("down")))
     for step in ("free_space", "remove_local_copies", "remove_old_run_folders"):
         monkeypatch.setattr(service, step, lambda: 0)
-    monkeypatch.setattr(service, "retry_uploads", lambda: [])
+    monkeypatch.setattr(service, "retry_uploads", lambda **kwargs: [])
     run_file_worker.run_cleanup(service, daily=False)
     after = client.get("/api/v1/settings/storage", headers=sign_in("Superadmin").headers).json()
     assert after["last_cleanup_at"] and after["last_cleanup_error"] == "Failed: expire"

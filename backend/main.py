@@ -249,7 +249,7 @@ from backend.schemas.visual_dto import (
 )
 from backend.services.visual_regression_service import VisualRegressionService, VisualReviewError
 from backend.services.visual_scan_service import VisualScanService
-from backend.utils.crypto import encrypt_value
+from backend.utils.crypto import encrypt_value, vault_key
 from backend.database.db_models import UserDB, RoleDB, PermissionDB, RolePermissionDB, ProjectUserDB, RefreshTokenDB, AuditLogDB
 
 # Apply LOG_LEVEL to the app's own loggers. Uvicorn only configures `uvicorn.*`,
@@ -423,6 +423,7 @@ def on_startup():
     import backend.database.db_models  # Ensure models are loaded and registered with Base metadata
     from backend.database.db_seeder import seed_database
     signing_key()  # stops startup when JWT_SECRET_KEY is missing or unsafe
+    vault_key()  # stops startup when VAULT_ENCRYPTION_KEY is missing, invalid, or the old key
     if provider == "json":
         # Spec 0019: create_all never adds columns, so this creates the tables
         # and brings an older SQLite fallback up to the model. SchemaSyncError
@@ -5210,8 +5211,8 @@ def reset_demo_data(
 
     try:
         repo = get_project_repository()
-        repo.reset_demo_data()
-        
+        project_service.reset_demo_data()
+
         # Clean up files and folders from disk
         import shutil
         from pathlib import Path
