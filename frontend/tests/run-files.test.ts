@@ -1,6 +1,6 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { RunFile, RunFiles } from '../lib/api/executions';
-import { fileOfKind, removedNote, savedScreenshot, screenshotAt } from '../lib/run-files';
+import { fileOfKind, removedNote, removedNoteAt, savedScreenshot, screenshotAt } from '../lib/run-files';
 
 const file = (file_name: string, state: RunFile['state'] = 'available'): RunFile => ({
   kind: 'screenshot', file_name, state, url: null, size_bytes: 1, expires_at: null,
@@ -40,4 +40,17 @@ test('the note says why a file is gone, and nothing when it never existed', () =
   expect(removedNote(list(), file('a.png', 'removed_space'))).toBe('Removed early to free space');
   expect(removedNote(list(), file('a.png'))).toBeNull();
   expect(removedNote(list(), undefined)).toBeNull();
+});
+
+test('an image that fails to load says why only when it was removed', async () => {
+  const answer = (status: number, body: unknown) => vi.stubGlobal('fetch', async () => Response.json(body, { status }));
+  answer(410, { code: 'FILE_EXPIRED', reason: 'age', retention_days: 7 });
+  expect(await removedNoteAt('/image')).toBe('Removed after 7 days');
+  answer(410, { code: 'FILE_EXPIRED', reason: 'space', retention_days: 7 });
+  expect(await removedNoteAt('/image')).toBe('Removed early to free space');
+  answer(503, { code: 'STORAGE_UNAVAILABLE' });
+  expect(await removedNoteAt('/image')).toBeNull();
+  vi.stubGlobal('fetch', async () => { throw new TypeError('offline'); });
+  expect(await removedNoteAt('/image')).toBeNull();
+  vi.unstubAllGlobals();
 });

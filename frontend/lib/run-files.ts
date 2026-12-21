@@ -1,3 +1,4 @@
+import { ApiError, api } from '@/lib/api/client';
 import type { RunFile, RunFiles } from '@/lib/api/executions';
 
 // What a page says where a file of a run was (spec 0026, AC-16).
@@ -28,6 +29,18 @@ export function fileOfKind(files: RunFiles | undefined, kind: 'video' | 'trace')
 /** Why a file is gone, or null when it is not, or when it was never captured. */
 export function removedNote(files: RunFiles | undefined, file: RunFile | undefined): string | null {
   if (!files || !file || file.state === 'available') return null;
-  if (file.state === 'removed_space') return 'Removed early to free space';
-  return `Removed after ${files.retention_days} ${files.retention_days === 1 ? 'day' : 'days'}`;
+  return removedText(file.state === 'removed_space', files.retention_days);
+}
+
+function removedText(forSpace: boolean, days: number): string {
+  if (forSpace) return 'Removed early to free space';
+  return `Removed after ${days} ${days === 1 ? 'day' : 'days'}`;
+}
+
+/** Why the file at an address is gone, or null when it fails for another reason. An <img> can't tell. */
+export async function removedNoteAt(src: string): Promise<string | null> {
+  const error = await api(src).then(() => null, (reason: unknown) => reason);
+  if (!(error instanceof ApiError) || error.status !== 410) return null;
+  const { reason, retention_days } = error.detail as { reason: string; retention_days: number };
+  return removedText(reason === 'space', retention_days);
 }

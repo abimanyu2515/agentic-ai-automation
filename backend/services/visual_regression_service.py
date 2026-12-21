@@ -12,9 +12,9 @@ webhook, and standalone checks call it directly.
 
 A capture or processing error never changes a run's functional result:
 `process` never raises, and the worst case is a saved report with
-`status=failed`. Images are copied out of the run folder into
-`visual.storage_dir`, because the next run of the same test case reuses that
-folder.
+`status=failed`. Images are kept as run files (spec 0026), because the next run
+of the same test case reuses the run folder. Images from before that are read
+from their old folder under `visual.storage_dir`.
 """
 
 from __future__ import annotations
@@ -46,7 +46,13 @@ from backend.models.visual import (
     page_hash,
     worst_gate,
 )
+from backend.models.run_file import (
+    KIND_VISUAL_BASELINE, KIND_VISUAL_CURRENT, KIND_VISUAL_DIFF, OWNER_VISUAL_BASELINE, OWNER_VISUAL_REPORT,
+    RunFile, RunFileState,
+)
 from backend.services import visual_diff
+from backend.services.file_storage import StorageObjectMissing, StorageUnavailable
+from backend.services.run_file_service import RunFileService
 
 logger = logging.getLogger(__name__)
 
@@ -62,14 +68,17 @@ _SHOT_NAME = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}\.png$")
 _SKIP_ERRORS = {"budget", "requires_login"}
 _REVIEWABLE = (VisualPageStatus.CHANGED, VisualPageStatus.NEW)
 IMAGE_KINDS = ("current", "diff", "baseline")
+_FILE_KINDS = {"current": KIND_VISUAL_CURRENT, "diff": KIND_VISUAL_DIFF}
 
 
 class VisualReviewError(Exception):
-    """A review action that does not apply (404 or 409 at the route)."""
+    """A review action that does not apply (404 or 409 at the route), or whose
+    image can't be read (`IMAGE_EXPIRED`, or a 503 `STORAGE_UNAVAILABLE`)."""
 
-    def __init__(self, message: str, status_code: int = 409):
+    def __init__(self, message: str, status_code: int = 409, code: str | None = None):
         super().__init__(message)
         self.status_code = status_code
+        self.code = code
 
 
 def _utc_now() -> datetime:
@@ -131,12 +140,14 @@ def _truthy(value, default: bool) -> bool:
 class VisualRegressionService:
     _review_lock = threading.RLock()
 
-    def __init__(self, repo=None, settings=None, triage=None, storage_root: Path | None = None, audit=None):
+    def __init__(self, repo=None, settings=None, triage=None, storage_root: Path | None = None, audit=None,
+                 run_files: RunFileService | None = None):
         self._repo = repo
         self.audit = audit or _default_audit
         self._settings = settings
         self._triage = triage
         self._storage_root = Path(storage_root) if storage_root else None
+        self.run_files = run_files or RunFileService()
 
     # ------------------------------------------------------------ dependencies
 
@@ -247,6 +258,51 @@ class VisualRegressionService:
 
     # ------------------------------------------------------------ storage
 
+    def _keep_image(self, report: VisualReport, kind: str, name: str, data: bytes) -> None:
+        """Never raises: a page without its image still has its result (spec 0026, AC-8)."""
+        try:
+            self.run_files.store(report.project_id, OWNER_VISUAL_REPORT, report.id, kind, name, data)
+        except Exception as exc:
+            logger.warning(
+                "Could not keep a visual image: report_id=%s kind=%s file=%s error=%s",
+                report.id, kind, name, type(exc).__name__,
+            )
+
+    def _keep_baseline(self, baseline: VisualBaseline, data: bytes) -> None:
+        """Kept before the baseline is saved, so an active baseline always has its image."""
+        self.run_files.store(
+            baseline.project_id, OWNER_VISUAL_BASELINE, baseline.id, KIND_VISUAL_BASELINE, baseline.image_file, data,
+            expires=False,
+        )
+
+    def _baseline_row(self, baseline: VisualBaseline) -> RunFile | None:
+        return self.run_files.find(OWNER_VISUAL_BASELINE, baseline.id, KIND_VISUAL_BASELINE, baseline.image_file)
+
+    def _retire_baseline(self, baseline: VisualBaseline) -> None:
+        """Its image expires, counted from now (spec 0026, AC-14). Never raises:
+        at worst the image stays."""
+        try:
+            file = self._baseline_row(baseline)
+            if file is not None:
+                self.run_files.expire_after_retention(file)
+        except Exception as exc:
+            logger.warning("Could not expire a baseline: baseline_id=%s error=%s", baseline.id, type(exc).__name__)
+
+    def read_image(self, found: RunFile | Path | None) -> bytes:
+        """The bytes behind `image` or `baseline_image`. Raises StorageObjectMissing
+        when the image is gone and StorageUnavailable when it can't be fetched now."""
+        if isinstance(found, Path):
+            return found.read_bytes()
+        if found is None or self.run_files.state(found) != RunFileState.AVAILABLE:
+            raise StorageObjectMissing("image")
+        if self.run_files.local_copy(found) is None:
+            from backend.database.request_session import end_request_session
+
+            end_request_session()  # the download may be slow (spec 0022)
+        return self.run_files.read(found)
+
+    # The folders below hold only images from before spec 0026.
+
     def project_dir(self, project_id: UUID) -> Path:
         return self.storage_root / str(project_id)
 
@@ -255,11 +311,6 @@ class VisualRegressionService:
 
     def baseline_path(self, baseline: VisualBaseline) -> Path:
         return self.project_dir(baseline.project_id) / "baselines" / baseline.image_file
-
-    @staticmethod
-    def _write(path: Path, data: bytes) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
 
     def delete_project_files(self, project_id: UUID) -> None:
         folder = self.project_dir(project_id)
@@ -312,7 +363,7 @@ class VisualRegressionService:
             report.test_case_id = execution_result.test_case_id
             batch = getattr(execution_result, "batch_id", None)
             report.batch_id = str(batch) if batch else None
-            # A retried run or webhook replaces the same report (and folder).
+            # A retried run or webhook replaces the same report (and its images).
             try:
                 existing = self.repo.get_by_execution(execution_result.id)
             except Exception:
@@ -374,7 +425,7 @@ class VisualRegressionService:
         current = source.read_bytes()
         page.width, page.height = visual_diff.image_size(current)
         page.current_file = f"{page.page_id}.png"
-        self._write(self.report_dir(report) / "current" / page.current_file, current)
+        self._keep_image(report, KIND_VISUAL_CURRENT, page.current_file, current)
 
         baseline = self.repo.get_active_baseline(report.project_id, path_key, viewport)
         if baseline is None:
@@ -383,22 +434,33 @@ class VisualRegressionService:
                 image_file=f"{uuid4()}.png", width=page.width, height=page.height,
                 source_report_id=report.id, approved_by=None,
             )
-            self._write(self.baseline_path(candidate), current)
+            try:
+                self._keep_baseline(candidate, current)
+            except Exception as exc:
+                logger.warning("Could not keep a baseline: report_id=%s error=%s", report.id, type(exc).__name__)
+                page.error = "baseline_not_saved"
+                return page
             baseline, created = self.repo.adopt_baseline(candidate)
             if created:
+                self.run_files.queue_uploads(baseline.id, OWNER_VISUAL_BASELINE)
                 page.status = VisualPageStatus.NEW
                 page.baseline_id, page.baseline_version = baseline.id, baseline.version
                 return page
             # Another run adopted the page first: compare against its baseline.
-            self.baseline_path(candidate).unlink(missing_ok=True)
+            self._drop_candidate(candidate)
 
         page.baseline_id, page.baseline_version = baseline.id, baseline.version
-        baseline_file = self.baseline_path(baseline)
-        if not baseline_file.is_file():
+        # Never adopt a new baseline because the old one can't be read (spec 0026, AC-14).
+        try:
+            approved = self.read_image(self._baseline_file(baseline))
+        except StorageUnavailable:
+            page.error = "baseline_unavailable"
+            return page
+        except (StorageObjectMissing, OSError):
             page.error = "baseline_missing"
             return page
         diff = visual_diff.compare(
-            baseline_file.read_bytes(), current,
+            approved, current,
             pixel_tolerance=self.config.pixel_tolerance,
             threshold_percent=report.threshold_percent,
             max_regions=self.config.max_regions,
@@ -413,14 +475,24 @@ class VisualRegressionService:
         page.regions = [VisualRegion(**region) for region in diff.regions]
         if diff.diff_png:
             page.diff_file = f"{page.page_id}.png"
-            self._write(self.report_dir(report) / "diff" / page.diff_file, diff.diff_png)
+            self._keep_image(report, KIND_VISUAL_DIFF, page.diff_file, diff.diff_png)
         return page
+
+    def _drop_candidate(self, candidate: VisualBaseline) -> None:
+        try:
+            file = self._baseline_row(candidate)
+            if file is not None:
+                self.run_files.expire_now(file)
+        except Exception as exc:
+            logger.warning("Could not drop an unused baseline: error=%s", type(exc).__name__)
 
     def _save(self, report: VisualReport) -> VisualReport:
         try:
             self.repo.save(report)
         except Exception:
             logger.exception("Visual report could not be saved: execution_id=%s", report.execution_id)
+            return report
+        self.run_files.queue_uploads(report.id, OWNER_VISUAL_REPORT)
         return report
 
     def relink_execution(self, old_id: UUID, new_id: UUID) -> None:
@@ -471,18 +543,17 @@ class VisualRegressionService:
     def _triage_page(self, report: VisualReport, page: VisualPageResult) -> tuple[VisualVerdict, str]:
         try:
             baseline = self.repo.get_baseline(page.baseline_id) if page.baseline_id else None
-            folder = self.report_dir(report)
-            current = (folder / "current" / page.current_file) if page.current_file else None
-            diff = (folder / "diff" / page.diff_file) if page.diff_file else None
-            if baseline is None or current is None or not current.is_file():
+            current = self._report_image(report, page, "current")
+            if baseline is None or current is None:
                 return VisualVerdict.UNKNOWN, ""
             regions = [r.model_dump() for r in page.regions]
             images = [
-                visual_diff.crop_for_triage(self.baseline_path(baseline).read_bytes(), regions),
-                visual_diff.crop_for_triage(current.read_bytes(), regions),
+                visual_diff.crop_for_triage(self.read_image(self._baseline_file(baseline)), regions),
+                visual_diff.crop_for_triage(self.read_image(current), regions),
             ]
-            if diff is not None and diff.is_file():
-                images.append(visual_diff.crop_for_triage(diff.read_bytes(), regions))
+            diff = self._report_image(report, page, "diff")
+            if diff is not None:
+                images.append(visual_diff.crop_for_triage(self.read_image(diff), regions))
             result = self.triage.triage(page, images)
             return result.verdict, result.summary[:1000]
         except Exception:
@@ -493,20 +564,24 @@ class VisualRegressionService:
 
     def approve(self, project_id: UUID, report_id: UUID, page_id: str, user_id: UUID | None) -> VisualReport:
         """AC-6: the page's current capture becomes the next baseline version."""
+        report, page = self._reviewable(project_id, report_id, page_id)
+        captures = self._captures(report, [page])
         with self._review_lock:
             report, page = self._reviewable(project_id, report_id, page_id)
-            self._approve_page(report, page, user_id)
+            self._approve_page(report, page, user_id, captures)
             self.repo.save(report)
         self._audit(project_id, user_id, "APPROVE", report, [page.path_key])
         return report
 
     def approve_all(self, project_id: UUID, report_id: UUID, user_id: UUID | None) -> VisualReport:
+        report = self._succeeded(project_id, report_id)
+        captures = self._captures(report, [p for p in report.pages if p.review == VisualReview.PENDING])
         with self._review_lock:
             report = self._succeeded(project_id, report_id)
             approved = []
             for page in report.pages:
-                if page.status == VisualPageStatus.CHANGED and page.review == VisualReview.PENDING:
-                    self._approve_page(report, page, user_id)
+                if page.page_id in captures and page.review == VisualReview.PENDING:
+                    self._approve_page(report, page, user_id, captures)
                     approved.append(page.path_key)
             self.repo.save(report)
         if approved:
@@ -550,18 +625,42 @@ class VisualRegressionService:
             raise VisualReviewError("Only a changed or new page can be reviewed")
         return report, page
 
-    def _approve_page(self, report: VisualReport, page: VisualPageResult, user_id: UUID | None) -> None:
+    def _captures(self, report: VisualReport, pages: list[VisualPageResult]) -> dict[str, bytes]:
+        """The captures of the changed pages, by page id. Read before the review
+        lock and before any page is approved, because storage can be slow or fail."""
+        captures = {}
+        for page in pages:
+            if page.status != VisualPageStatus.CHANGED:
+                continue
+            try:
+                captures[page.page_id] = self.read_image(self._report_image(report, page, "current"))
+            except StorageUnavailable:
+                raise VisualReviewError(
+                    "File storage can't be reached. Try again in a few minutes.", 503, "STORAGE_UNAVAILABLE",
+                ) from None
+            except (StorageObjectMissing, OSError):
+                raise VisualReviewError(
+                    "The capture of this page is no longer available", code="IMAGE_EXPIRED",
+                ) from None
+        return captures
+
+    def _approve_page(
+        self, report: VisualReport, page: VisualPageResult, user_id: UUID | None, captures: dict[str, bytes],
+    ) -> None:
         if page.status == VisualPageStatus.CHANGED:
-            current = self.report_dir(report) / "current" / (page.current_file or "")
-            if not page.current_file or not current.is_file():
-                raise VisualReviewError("The capture of this page is no longer available")
+            if page.page_id not in captures:
+                raise VisualReviewError("This page was captured again. Reload the report and try again.")
             baseline = VisualBaseline(
                 project_id=report.project_id, path_key=page.path_key, url=page.url, viewport=report.viewport,
                 image_file=f"{uuid4()}.png", width=page.width, height=page.height,
                 source_report_id=report.id, approved_by=user_id, approved_at=_utc_now(),
             )
-            self._write(self.baseline_path(baseline), current.read_bytes())
+            replaced = self.repo.get_active_baseline(report.project_id, page.path_key, report.viewport)
+            self._keep_baseline(baseline, captures[page.page_id])
             self.repo.promote_baseline(baseline)
+            if replaced is not None:
+                self._retire_baseline(replaced)
+            self.run_files.queue_uploads(baseline.id, OWNER_VISUAL_BASELINE)
         page.review = VisualReview.APPROVED
         page.reviewed_by, page.reviewed_at = user_id, _utc_now()
 
@@ -575,9 +674,21 @@ class VisualRegressionService:
                 raise VisualReviewError("Baseline not found", 404)
             if not baseline.active:
                 raise VisualReviewError("Only the active baseline can be reverted")
+            older = [
+                b for b in self.repo.list_baselines(project_id, active_only=False, path_key=baseline.path_key)
+                if b.viewport == baseline.viewport and b.version < baseline.version
+            ]
+            if not older:
+                raise VisualReviewError("This page has no older baseline")
+            # Its image must stay before it is active again (spec 0026, AC-14).
+            target = max(older, key=lambda b: b.version)
+            image = self._baseline_file(target)
+            if image is None or (isinstance(image, RunFile) and not self.run_files.keep_forever(image)):
+                raise VisualReviewError("The image of the older baseline is no longer available", code="IMAGE_EXPIRED")
             reverted = self.repo.revert_baseline(project_id, baseline.path_key, baseline.viewport)
             if reverted is None:
                 raise VisualReviewError("This page has no older baseline")
+            self._retire_baseline(baseline)
         try:
             self.audit(project_id, user_id, "REVERT", {
                 "entity": "visual_baseline", "path_key": baseline.path_key,
@@ -597,8 +708,9 @@ class VisualRegressionService:
         report = self.repo.get_by_execution(execution_id)
         return report if report is not None and report.project_id == project_id else None
 
-    def image(self, project_id: UUID, report_id: UUID, kind: str, page_id: str) -> Path | None:
-        """AC-13: only a file a page of this report records, inside the project's folder."""
+    def image(self, project_id: UUID, report_id: UUID, kind: str, page_id: str) -> RunFile | Path | None:
+        """AC-13: only a file a page of this report records. A `Path` is an image
+        from before spec 0026, inside the project's folder."""
         if kind not in IMAGE_KINDS:
             return None
         report = self.report(project_id, report_id)
@@ -608,19 +720,28 @@ class VisualRegressionService:
         if kind == "baseline":
             baseline = self.repo.get_baseline(page.baseline_id) if page.baseline_id else None
             return self.baseline_image(project_id, baseline.id) if baseline else None
+        return self._report_image(report, page, kind)
+
+    def _report_image(self, report: VisualReport, page: VisualPageResult, kind: str) -> RunFile | Path | None:
         name = safe_shot_name(page.current_file if kind == "current" else page.diff_file)
         if name is None:
             return None
-        return self._contained(self.report_dir(report) / kind, name)
+        return (
+            self.run_files.find(OWNER_VISUAL_REPORT, report.id, _FILE_KINDS[kind], name)
+            or self._contained(self.report_dir(report) / kind, name)
+        )
 
-    def baseline_image(self, project_id: UUID, baseline_id: UUID) -> Path | None:
+    def baseline_image(self, project_id: UUID, baseline_id: UUID) -> RunFile | Path | None:
         baseline = self.repo.get_baseline(baseline_id)
         if baseline is None or baseline.project_id != project_id:
             return None
+        return self._baseline_file(baseline)
+
+    def _baseline_file(self, baseline: VisualBaseline) -> RunFile | Path | None:
         name = safe_shot_name(baseline.image_file)
         if name is None:
             return None
-        return self._contained(self.project_dir(project_id) / "baselines", name)
+        return self._baseline_row(baseline) or self._contained(self.project_dir(baseline.project_id) / "baselines", name)
 
     @staticmethod
     def _contained(folder: Path, name: str) -> Path | None:

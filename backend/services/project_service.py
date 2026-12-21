@@ -376,6 +376,14 @@ class ProjectService:
             except Exception:
                 logger.exception("Visual regression data was not removed: project_id=%s", project_id)
 
+            # Spec 0026: its files are refused from now on and removed by the hourly check.
+            from backend.services.run_file_service import RunFileService
+
+            try:
+                RunFileService().expire_project(project_id)
+            except Exception:
+                logger.exception("Run files were not expired: project_id=%s", project_id)
+
             # The target application login goes with the project (docs/compliance/retention.md).
             from backend.services.vault_service import VaultService
 

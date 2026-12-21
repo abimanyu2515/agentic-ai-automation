@@ -4,7 +4,8 @@ Run files from capture to removal (spec 0026).
 Capture copies a file to `data/run_files/` and adds a `run_files` row, so the
 next run of the same test case can't change it (AC-9). `run_file_worker.py`
 uploads it later and runs `expire_due`. Every reader of a run's screenshots,
-video, trace, and reports goes through this service, never through a saved path.
+video, trace, and reports, and of visual and accessibility images, goes through
+this service, never through a saved path.
 """
 
 from __future__ import annotations
@@ -102,7 +103,9 @@ class RunFileService:
 
     # ------------------------------------------------------------ capture
 
-    def capture(self, project_id: UUID, execution_id: UUID, sources: Iterable[RunFileSource]) -> list[str]:
+    def capture(
+        self, project_id: UUID, owner_id: UUID, sources: Iterable[RunFileSource], owner_type: str = OWNER_EXECUTION,
+    ) -> list[str]:
         """Copy a run's files and return the names of the screenshots that were
         kept, for `ExecutionResult.screenshots`. Never raises: a copy problem must
         not change the run's result (AC-8). Nothing is uploaded until
@@ -111,20 +114,30 @@ class RunFileService:
         for kind, source, name in sources:
             try:
                 if (kind, name) not in kept and source.is_file() and self._capture(
-                    project_id, OWNER_EXECUTION, execution_id, kind, name, source,
+                    project_id, owner_type, owner_id, kind, name, source,
                 ):
                     kept.append((kind, name))
             except Exception as exc:
                 logger.warning(
-                    "Could not keep a run file: execution_id=%s kind=%s file=%s error=%s",
-                    execution_id, kind, name, type(exc).__name__,
+                    "Could not keep a run file: %s_id=%s kind=%s file=%s error=%s",
+                    owner_type, owner_id, kind, name, type(exc).__name__,
                 )
         return [name for kind, name in kept if kind == KIND_SCREENSHOT]
 
-    def _capture(
-        self, project_id: UUID, owner_type: str, owner_id: UUID, kind: str, name: str, source: Path,
+    def store(
+        self, project_id: UUID, owner_type: str, owner_id: UUID, kind: str, name: str, content: bytes,
+        *, expires: bool = True,
     ) -> bool:
-        size = source.stat().st_size
+        """Keep a file made in memory. Unlike `capture` this raises, because an
+        active baseline (`expires=False`) must not be saved without its image.
+        False when the file was kept before and has since been removed."""
+        return self._capture(project_id, owner_type, owner_id, kind, name, content, expires=expires)
+
+    def _capture(
+        self, project_id: UUID, owner_type: str, owner_id: UUID, kind: str, name: str, source: Path | bytes,
+        *, expires: bool = True,
+    ) -> bool:
+        size = len(source) if isinstance(source, bytes) else source.stat().st_size
         # Too large for storage: served from this machine until it expires.
         status = RunFileStatus.SKIPPED if size > self._config.max_file_mb * 1024 * 1024 else RunFileStatus.PENDING
         known = self.repo.find(owner_type, owner_id, kind, name)
@@ -136,7 +149,7 @@ class RunFileService:
                 id=file_id, project_id=project_id, owner_type=owner_type, owner_id=owner_id, kind=kind,
                 file_name=name, object_path=f"{project_id}/{file_id}{extension}",
                 content_type=_CONTENT_TYPES[extension], size_bytes=size, status=status,
-                created_at=now, expires_at=now + timedelta(days=self.retention_days),
+                created_at=now, expires_at=now + timedelta(days=self.retention_days) if expires else None,
             )
             local = self.root / file.object_path
             self._copy(source, local)
@@ -161,12 +174,15 @@ class RunFileService:
         return True
 
     @staticmethod
-    def _copy(source: Path, target: Path) -> None:
+    def _copy(source: Path | bytes, target: Path) -> None:
         """Through a temporary name, so a reader never sees half a file."""
         target.parent.mkdir(parents=True, exist_ok=True)
         partial = target.with_name(f"{target.name}.{uuid4().hex}.part")
         try:
-            shutil.copyfile(source, partial)
+            if isinstance(source, bytes):
+                partial.write_bytes(source)
+            else:
+                shutil.copyfile(source, partial)
             os.replace(partial, target)
         finally:
             partial.unlink(missing_ok=True)
@@ -180,17 +196,17 @@ class RunFileService:
         except Exception as exc:
             logger.warning("Could not move run files: from=%s to=%s error=%s", old_id, new_id, type(exc).__name__)
 
-    def queue_uploads(self, execution_id: UUID) -> None:
-        """Upload the run's new files in the background. Call it after the run
-        is saved. Never raises."""
+    def queue_uploads(self, owner_id: UUID, owner_type: str = OWNER_EXECUTION) -> None:
+        """Upload the owner's new files in the background. Call it after the
+        run, report, or baseline is saved. Never raises."""
         try:
             from backend.services.run_file_worker import get_run_file_worker
 
-            for file in self.list_for_run(execution_id):
+            for file in self.repo.list_for_owner(owner_type, owner_id):
                 if file.status == RunFileStatus.PENDING:
                     get_run_file_worker().enqueue(file.id)
         except Exception as exc:
-            logger.warning("Could not queue run files: execution_id=%s error=%s", execution_id, type(exc).__name__)
+            logger.warning("Could not queue run files: %s_id=%s error=%s", owner_type, owner_id, type(exc).__name__)
 
     # ------------------------------------------------------------ upload and removal
 
@@ -209,14 +225,40 @@ class RunFileService:
                 return
             self.repo.mark_stored(file_id)
 
+    def keep_forever(self, file: RunFile) -> bool:
+        """A baseline is active again. False when its image is already removed."""
+        with _lock(file.id):
+            return self.repo.set_expiry(file.id, None, self._clock())
+
+    def expire_after_retention(self, file: RunFile) -> None:
+        """A baseline was replaced: its image goes after the retention days."""
+        now = self._clock()
+        with _lock(file.id):
+            self.repo.set_expiry(file.id, now + timedelta(days=self.retention_days), now)
+
+    def expire_now(self, file: RunFile) -> None:
+        """Refuse the file from now on. The hourly check removes it."""
+        now = self._clock()
+        with _lock(file.id):
+            self.repo.set_expiry(file.id, now, now)
+
+    def expire_project(self, project_id: UUID) -> None:
+        """The same for every file of a deleted project, active baselines included."""
+        self.repo.expire_project(project_id, self._clock())
+
     def expire_due(self) -> int:
         """Delete every file whose time has passed (AC-13), in groups. When a
         delete fails, that group stays as it is for the next check."""
         removed = 0
-        while due := self.repo.list_due(self._clock(), _EXPIRE_GROUP):
+        while due := self.repo.list_due(now := self._clock(), _EXPIRE_GROUP):
             with ExitStack() as locks:
                 for file in sorted(due, key=lambda item: item.id):
                     locks.enter_context(_lock(file.id))
+                # A baseline can become active again just before its lock was taken (AC-14).
+                still_due = {file.id for file in self.repo.list_due(now, _EXPIRE_GROUP)}
+                due = [file for file in due if file.id in still_due]
+                if not due:
+                    continue
                 self.storage.delete([file.object_path for file in due])
                 for file in due:
                     (self.root / file.object_path).unlink(missing_ok=True)
@@ -237,6 +279,12 @@ class RunFileService:
     def find_file(self, execution_id: UUID, kind: str) -> RunFile | None:
         """The run's video, trace, or one of its reports. A run has one of each."""
         return next((file for file in self.list_for_run(execution_id) if file.kind == kind), None)
+
+    def list_for(self, owner_type: str, owner_id: UUID) -> list[RunFile]:
+        return self.repo.list_for_owner(owner_type, owner_id)
+
+    def find(self, owner_type: str, owner_id: UUID, kind: str, name: str) -> RunFile | None:
+        return self.repo.find(owner_type, owner_id, kind, name)
 
     def find_screenshot(self, execution_id: UUID, name: str) -> RunFile | None:
         return self.repo.find(OWNER_EXECUTION, execution_id, KIND_SCREENSHOT, name)
@@ -265,24 +313,24 @@ class RunFileService:
         """The names of the run's screenshots that were deleted. Never raises."""
         return {file.file_name for file in self._removed(execution_id, KIND_SCREENSHOT)}
 
-    def removed_note(self, execution_id: UUID, kind: str) -> str | None:
+    def removed_note(self, owner_id: UUID, kind: str, owner_type: str = OWNER_EXECUTION) -> str | None:
         """Why files of this kind are gone, to follow "was" or "were" in a report
         (AC-16, AC-17). None when none was removed. Never raises."""
-        removed = self._removed(execution_id, kind)
+        removed = self._removed(owner_id, kind, owner_type)
         if not removed:
             return None
         if all(self.state(file) == RunFileState.REMOVED_SPACE for file in removed):
             return "removed early to free space"
         return f"removed after {self.retention_days} {'day' if self.retention_days == 1 else 'days'}"
 
-    def _removed(self, execution_id: UUID, kind: str) -> list[RunFile]:
+    def _removed(self, owner_id: UUID, kind: str, owner_type: str = OWNER_EXECUTION) -> list[RunFile]:
         try:
             return [
-                file for file in self.list_for_run(execution_id)
+                file for file in self.repo.list_for_owner(owner_type, owner_id)
                 if file.kind == kind and self.state(file) != RunFileState.AVAILABLE
             ]
         except Exception as exc:
-            logger.warning("Could not read run files: execution_id=%s error=%s", execution_id, type(exc).__name__)
+            logger.warning("Could not read run files: %s_id=%s error=%s", owner_type, owner_id, type(exc).__name__)
             return []
 
     def screenshot_paths(self, execution_id: UUID) -> dict[str, Path]:

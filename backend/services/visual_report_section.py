@@ -23,6 +23,7 @@ import logging
 import xml.etree.ElementTree as ET
 from uuid import UUID
 
+from backend.models.run_file import KIND_VISUAL_DIFF, OWNER_VISUAL_REPORT
 from backend.models.visual import (
     VisualPageStatus,
     VisualReport,
@@ -63,11 +64,11 @@ def get_visual_report_by_execution(project_id: UUID, execution_id: UUID, service
         return None
 
 
-def _thumbnail(path) -> bytes | None:
+def _thumbnail(data: bytes) -> bytes | None:
     try:
         from PIL import Image
 
-        with Image.open(path) as source:
+        with Image.open(io.BytesIO(data)) as source:
             image = source.convert("RGB")
         if image.height > image.width * 2:
             image = image.crop((0, 0, image.width, image.width * 2))
@@ -104,8 +105,7 @@ def visual_template_context(report: VisualReport | None, service=None, *, thumbn
                     from backend.services.visual_regression_service import VisualRegressionService
 
                     service = VisualRegressionService()
-                path = service.image(report.project_id, report.id, "diff", page.page_id)
-                data = _thumbnail(path) if path else None
+                data = _thumbnail(service.read_image(service.image(report.project_id, report.id, "diff", page.page_id)))
                 if data:
                     row["diff_data_uri"] = "data:image/png;base64," + base64.b64encode(data).decode("ascii")
                     thumbs += 1
@@ -114,6 +114,10 @@ def visual_template_context(report: VisualReport | None, service=None, *, thumbn
         rows.append(row)
     counts = {key: int(report.counts.get(key, 0)) for key in ("changed", "new", "unchanged", "error", "skipped")}
     captured = report.status == VisualReportStatus.SUCCEEDED
+    # Spec 0026: said once, in place of the images that are gone.
+    removed = None
+    if service is not None and any(p.diff_file for p in report.pages) and not thumbs:
+        removed = service.run_files.removed_note(report.id, KIND_VISUAL_DIFF, OWNER_VISUAL_REPORT)
     return {
         "gate_status": status.value,
         "gate_reason": reason,
@@ -126,6 +130,7 @@ def visual_template_context(report: VisualReport | None, service=None, *, thumbn
         "counts": counts,
         "pages": rows[:MAX_TABLE_ROWS],
         "more_pages": max(0, len(rows) - MAX_TABLE_ROWS),
+        "images_note": f"Visual images were {removed}." if removed else None,
         "note": NOTE,
     }
 
@@ -167,6 +172,8 @@ def visual_html_section(report: VisualReport | None) -> str:
             + "".join(f"<th scope='col' style='text-align:left;padding:6px;'>{h}</th>" for h in ("Page", "Result", "Change", "AI triage"))
             + f"</tr></thead><tbody>{rows}</tbody></table>"
         )
+    if ctx["images_note"]:
+        out.append(f"<p style='color:#cbd5e1;font-size:0.85rem;margin:12px 0 0;'>{e(ctx['images_note'])}</p>")
     out.append(f"<p style='color:#94a3b8;font-size:0.85rem;margin:12px 0 0;'>{e(ctx['note'])}</p></div>")
     return "".join(out)
 
@@ -217,7 +224,8 @@ def draw_visual_pdf(add_page, report: VisualReport | None) -> None:
             except Exception:
                 logger.debug("Diff thumbnail not drawn", exc_info=True)
         y += height
-    page.insert_text(fitz.Point(30, min(y + 8, 800)), NOTE, fontsize=8, color=(0.4, 0.4, 0.4), fontname="helvetica-oblique")
+    note = f"{ctx['images_note']} {NOTE}" if ctx["images_note"] else NOTE
+    page.insert_text(fitz.Point(30, min(y + 8, 800)), note, fontsize=8, color=(0.4, 0.4, 0.4), fontname="helvetica-oblique")
 
 
 def append_visual_junit(parent: ET.Element, report: VisualReport | None) -> ET.Element | None:
