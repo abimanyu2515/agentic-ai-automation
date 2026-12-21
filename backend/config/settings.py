@@ -318,6 +318,11 @@ class AuthConfig(BaseModel):
     jwt_secret_key: str = ""
 
 
+class VaultConfig(BaseModel):
+    """Read only from .env, never from YAML. `crypto.vault_key` checks it."""
+    encryption_key: str = ""
+
+
 class WebhookConfig(BaseModel):
     """Shared secrets for the machine callers (spec 0009). Read only from
     .env, never from YAML. Empty means the routes they gate return 503."""
@@ -401,6 +406,7 @@ class Settings(BaseSettings):
     chat: ChatConfig = ChatConfig()
     token_usage: TokenUsageConfig = TokenUsageConfig()
     auth: AuthConfig = AuthConfig()
+    vault: VaultConfig = VaultConfig()
     webhooks: WebhookConfig = WebhookConfig()
     notifications: NotificationConfig = NotificationConfig()
     # Read only from .env (never override.yaml); filled from llm.* when unset.
@@ -530,6 +536,9 @@ class Settings(BaseSettings):
 
         # Key that signs login tokens: .env only, so a YAML value is dropped.
         raw["auth"] = {"jwt_secret_key": (_env("JWT_SECRET_KEY") or "").strip()}
+
+        # Fernet key that encrypts the vault's project logins: .env only, so a YAML value is dropped.
+        raw["vault"] = {"encryption_key": (_env("VAULT_ENCRYPTION_KEY") or "").strip()}
 
         # Webhook secrets (spec 0009): .env only, so a YAML value is dropped.
         raw["webhooks"] = {

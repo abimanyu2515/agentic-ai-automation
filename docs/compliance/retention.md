@@ -63,5 +63,5 @@ The weekly healing digest queue removes an entry once every recipient has receiv
 | Golden test cases and golden scores | `golden_test_cases`, `golden_scores` tables, or `backend/database/golden_store.json` | While the project exists; removed with the project, a score with its test case |
 | Bug reports, accessibility reports, and visual reports | `bug_reports`, `accessibility_reports`, `visual_reports` tables | 1 year |
 | User accounts | `users` table | 1 year after last sign in, then disable and remove |
-| Project credentials in the vault | `backend/database/vault.json` (encrypted) | While the project exists; removed with it |
+| Project credentials in the vault | `backend/database/vault.json`, encrypted with the Fernet key in `VAULT_ENCRYPTION_KEY` (`.env` only; the server does not start without it). A vault written before that key existed used a key from the git history until `python -m backend.scripts.rekey_vault` encrypts it again. Older copies, such as those `backup_local_data` moved to `data/backups/`, stay readable with the old key until deleted | While the project exists; removed with it |
 | Healing digest entries that could not be delivered | `backend/database/healing_digest_store.json` (recipient emails and the healing summary) | Drop after 4 weekly attempts |
