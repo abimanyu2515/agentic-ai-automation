@@ -270,7 +270,9 @@ class RunFileService:
 
     def retry_uploads(self, *, with_pending: bool = False) -> list[UUID]:
         """The files to upload again: `failed` ones, and `skipped` baselines that
-        now fit, set back to `pending`. At startup, every `pending` one as well."""
+        now fit, set back to `pending`. With `with_pending`, every `pending` one as
+        well: at startup, and in the hourly check, where the worker skips those
+        it still tracks."""
         waiting = [file.id for file in self.repo.list_by_status(RunFileStatus.PENDING)] if with_pending else []
         max_bytes = self._config.max_file_mb * 1024 * 1024
         return waiting + [file.id for file in self.repo.list_retryable(max_bytes) if self.repo.requeue(file.id)]

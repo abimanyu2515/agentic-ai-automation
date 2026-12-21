@@ -393,7 +393,7 @@ Move the app from local PostgreSQL to Supabase, starting with empty tables, and 
   - [x] Retries, local cleanup, the space limit, deletions, and bug and Jira evidence (task 8), covering AC-11, AC-12, AC-15, AC-16, and AC-18
   - [x] Storage card and documents (tasks 9 and 10), covering AC-19 and AC-23
 - [ ] Verify it: `/check verify supabase database and run file storage`
-- [ ] Test it: `/test supabase database and run file storage`
+- [x] Test it: `/test supabase database and run file storage`
 
 ## Deferred
 
