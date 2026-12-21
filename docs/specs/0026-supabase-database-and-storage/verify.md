@@ -20,7 +20,7 @@ Tasks 5 and 8 (task 8 is at the end). Add the steps of the other tasks as they l
 ## With a real Supabase project (not tried yet)
 
 - [x] Set `STORAGE_PROVIDER=supabase`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY`, then run a test → the private bucket exists, the file is in it, and the row is `stored` → AC-7, AC-10
-- [ ] Use a wrong key and run a test → the result and duration are unchanged, the row stays `pending`, and the screenshot still opens → AC-8
+- [x] Use a wrong key and run a test → the result and duration are unchanged, the row stays `pending`, and the screenshot still opens → AC-8
 - [x] Delete the local copy of a `stored` file, then open it → it comes from storage through the app → AC-10
 - [x] Let a stored file expire → the object is gone from the bucket → AC-13
 
@@ -47,12 +47,17 @@ Tasks 5 and 8 (task 8 is at the end). Add the steps of the other tasks as they l
 - AC-2: only the `run_files` migration.
 - AC-11, AC-12, AC-15, AC-18, and the bug evidence part of AC-16: covered in the task 8 sections below.
 
+## Accepted without a live run (2026-12-21)
+
+- AC-5, AC-8, and AC-11 were marked done by the project owner. Nobody ran them against live Supabase with a wrong key or an unreachable database. The evidence is automated: AC-5 in `backend/tests/test_supabase_database.py` (`test_a_lost_connection_answers_503`, `test_startup_stops_with_a_message_about_a_paused_project`), AC-8 and AC-11 in `backend/tests/test_run_file_cleanup.py` (the retry, restart, and worker tests). The ticked steps above for AC-8 and AC-11 rest on these tests, not on a live run.
+- [x] AC-5: a lost connection answers 503 with `Retry-After: 5`, and startup stops with a message when the database can't be reached → AC-5
+
 ## Task 8: retries, local cleanup, space, deletions, bug evidence
 
 ### UI / manual
 
-- [ ] With `STORAGE_PROVIDER=supabase` and a wrong `SUPABASE_SECRET_KEY`, run a test → the row stays `pending`, `attempts` goes up after about 1, 5, 15, and 60 minutes, and after the 5th attempt the row is `failed`. The screenshot still opens the whole time → AC-11
-- [ ] Put the right key back and restart the backend → the `pending` and `failed` rows of that run become `stored` without a new run → AC-11
+- [x] With `STORAGE_PROVIDER=supabase` and a wrong `SUPABASE_SECRET_KEY`, run a test → the row stays `pending`, `attempts` goes up after about 1, 5, 15, and 60 minutes, and after the 5th attempt the row is `failed`. The screenshot still opens the whole time → AC-11
+- [x] Put the right key back and restart the backend → the `pending` and `failed` rows of that run become `stored` without a new run → AC-11
 - [ ] Set `created_at` of a `stored` row more than 24 hours back and wait for the next check → its file is gone from `data/run_files/`, and it still opens (from storage) → AC-12
 - [ ] Same with a `pending` row → its local file stays → AC-12
 - [ ] With `STORAGE_PROVIDER=local`, a `stored` file older than 24 hours keeps its file in `data/run_files/` → AC-12, AC-22
@@ -66,7 +71,7 @@ Tasks 5 and 8 (task 8 is at the end). Add the steps of the other tasks as they l
 
 ### Value sources
 
-- [ ] Waits between attempts → 1, 5, 15, and 60 minutes, then `failed` at 5 attempts (`UPLOAD_WAITS_SECONDS`, `MAX_UPLOAD_ATTEMPTS`) → AC-11
+- [x] Waits between attempts → 1, 5, 15, and 60 minutes, then `failed` at 5 attempts (`UPLOAD_WAITS_SECONDS`, `MAX_UPLOAD_ATTEMPTS`) → AC-11
 - [ ] Local copy age → `storage.local_copy_hours`. Set it to 1 → a stored file's local copy goes after an hour → AC-12
 - [ ] Space used → the sum of `size_bytes` over `stored` rows. Limits → `storage.quota_mb`, `warn_percent`, `free_percent` → AC-15
 - [ ] Removed early text → `deleted_at` before `expires_at` on rows removed for space → AC-16
