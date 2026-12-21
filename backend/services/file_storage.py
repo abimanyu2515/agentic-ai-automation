@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import shutil
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, NamedTuple, Protocol
 
@@ -46,6 +47,14 @@ class FileStorage(Protocol):
     def delete(self, object_paths: list[str]) -> None:
         """Delete objects. One that is already gone counts as deleted."""
 
+    def list(self) -> list[ListedObject]:
+        """Every object, with when it was made."""
+
+
+class ListedObject(NamedTuple):
+    object_path: str
+    created_at: datetime
+
 
 class LocalFileStorage:
     """The local copy is the stored file, so a `stored` file must keep its
@@ -76,6 +85,20 @@ class LocalFileStorage:
                 (self.root / object_path).unlink(missing_ok=True)
             except OSError as exc:
                 raise StorageUnavailable(type(exc).__name__) from None
+
+    def list(self) -> list[ListedObject]:
+        """Every file below the root, as `{project_id}/{name}`. Capture's
+        temporary `.part` files count too, so one left by a crash is removed."""
+        listed = []
+        try:
+            for project in self.root.iterdir() if self.root.is_dir() else []:
+                for path in project.iterdir() if project.is_dir() else []:
+                    if path.is_file():
+                        made = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+                        listed.append(ListedObject(f"{project.name}/{path.name}", made))
+        except OSError as exc:
+            raise StorageUnavailable(type(exc).__name__) from None
+        return listed
 
 
 _PASSED_ON_HEADERS = ("content-length", "content-range", "accept-ranges", "etag", "last-modified")
@@ -158,6 +181,32 @@ class SupabaseFileStorage:
             # An object that is already gone is left out of the answer, not an error.
             _check(self._send("DELETE", f"/object/{self._bucket}", json={"prefixes": object_paths}))
 
+    def list(self) -> list[ListedObject]:
+        """Objects sit one folder deep, `{project_id}/{name}`, so each project
+        folder is listed in turn. A folder comes back without an id."""
+        listed = []
+        for folder in self._list_page(""):
+            if folder.get("id") is None and folder.get("name"):
+                for item in self._list_page(f"{folder['name']}/"):
+                    if item.get("id") is not None:
+                        made = _parse_time(item.get("created_at"))
+                        listed.append(ListedObject(f"{folder['name']}/{item['name']}", made))
+        return listed
+
+    def _list_page(self, prefix: str) -> Iterator[dict]:
+        offset = 0
+        while True:
+            response = self._send("POST", f"/object/list/{self._bucket}", json={
+                "prefix": prefix, "limit": _LIST_PAGE, "offset": offset,
+                "sortBy": {"column": "name", "order": "asc"},
+            })
+            _check(response)
+            items = response.json()
+            yield from items
+            if len(items) < _LIST_PAGE:
+                return
+            offset += _LIST_PAGE
+
     def _object(self, object_path: str) -> str:
         return f"/object/{self._bucket}/{object_path}"
 
@@ -166,6 +215,18 @@ class SupabaseFileStorage:
             return self._client.request(method, path, **kwargs)
         except httpx.HTTPError as exc:
             raise StorageUnavailable(type(exc).__name__) from None
+
+
+_LIST_PAGE = 1000
+
+
+def _parse_time(value: str | None) -> datetime:
+    """When it can't be read, the object counts as new, so it is kept."""
+    try:
+        made = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return datetime.now(timezone.utc)
+    return made if made.tzinfo else made.replace(tzinfo=timezone.utc)
 
 
 def _status(response: httpx.Response) -> int:

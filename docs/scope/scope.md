@@ -390,7 +390,7 @@ Move the app from local PostgreSQL to Supabase, starting with empty tables, and 
   - [ ] Keep tests local, then switch the database: connection helper, schema check, backup command, and cutover (tasks 1 to 4), covering AC-1 to AC-6, AC-20, and AC-21
   - [x] Screenshots end to end: capture, upload, reading, expiry, and the removed message (task 5), covering AC-7 to AC-10, AC-13, AC-16, and AC-22
   - [x] Videos, traces, reports, visual images, baselines, and accessibility shots (tasks 6 and 7), covering AC-7, AC-10, AC-14, and AC-17
-  - [ ] Retries, local cleanup, the space limit, deletions, and bug and Jira evidence (task 8), covering AC-11, AC-12, AC-15, AC-16, and AC-18
+  - [x] Retries, local cleanup, the space limit, deletions, and bug and Jira evidence (task 8), covering AC-11, AC-12, AC-15, AC-16, and AC-18
   - [ ] Storage card and documents (tasks 9 and 10), covering AC-19 and AC-23
 - [ ] Verify it: `/check verify supabase database and run file storage`
 - [ ] Test it: `/test supabase database and run file storage`

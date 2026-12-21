@@ -112,6 +112,99 @@ def _jql_text(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
+# Spec 0026: a draft names its evidence by run file, since local paths go after a day.
+RUN_FILE_REF = "run_file:"
+
+
+def _execution_attachments(result: ExecutionResult) -> list[str]:
+    """The failure screenshot and trace of a run. A run from before spec 0026
+    keeps its saved paths."""
+    from backend.models.run_file import KIND_TRACE
+    from backend.services.run_file_service import RunFileService
+
+    run_files = RunFileService()
+    try:
+        shot = run_files.find_saved_screenshot(result.id, result.screenshot_path)
+        trace = run_files.find_file(result.id, KIND_TRACE) if result.trace_path else None
+    except Exception as exc:
+        logger.warning("Could not read run files for a bug draft: execution_id=%s error=%s", result.id, type(exc).__name__)
+        shot = trace = None
+    attachments = []
+    for file, path in ((shot, result.screenshot_path), (trace, result.trace_path)):
+        if file is not None:
+            attachments.append(f"{RUN_FILE_REF}{file.id}")
+        elif path:
+            attachments.append(path)
+    return attachments
+
+
+def _a11y_attachments(a11y_report: AccessibilityReport, name: str | None, shot) -> list[str]:
+    """The finding's element screenshot, kept as a run file when its report was processed."""
+    from backend.models.run_file import KIND_A11Y_SHOT, OWNER_ACCESSIBILITY_REPORT
+    from backend.services.run_file_service import RunFileService
+
+    if name:
+        try:
+            file = RunFileService().find(OWNER_ACCESSIBILITY_REPORT, a11y_report.id, KIND_A11Y_SHOT, name)
+            if file is not None:
+                return [f"{RUN_FILE_REF}{file.id}"]
+        except Exception as exc:
+            logger.warning("Could not read run files for a bug draft: report_id=%s error=%s", a11y_report.id, type(exc).__name__)
+    return [str(shot)] if shot else []
+
+
+def _run_file(item: str):
+    """The run file a reference names, or None for a plain path or a missing row."""
+    from backend.services.run_file_service import RunFileService
+
+    if not item.startswith(RUN_FILE_REF):
+        return None
+    try:
+        return RunFileService().repo.get(UUID(item[len(RUN_FILE_REF):]))
+    except ValueError:
+        return None
+
+
+def _read_attachment(item: str) -> tuple[str, bytes] | None:
+    """The name and content to send to Jira. None when the file is gone or too large."""
+    from backend.models.run_file import RunFileState
+    from backend.services.run_file_service import RunFileService
+
+    if item.startswith(RUN_FILE_REF):
+        file = _run_file(item)
+        run_files = RunFileService()
+        if file is None or run_files.state(file) != RunFileState.AVAILABLE or file.size_bytes > MAX_ATTACHMENT_BYTES:
+            return None
+        return file.file_name, run_files.read(file)
+    if not item or not os.path.isfile(item) or os.path.getsize(item) > MAX_ATTACHMENT_BYTES:
+        return None
+    with open(item, "rb") as handle:
+        return os.path.basename(item), handle.read()
+
+
+def _removed_evidence_note(report: BugReport) -> str | None:
+    """The line for a bug filed after its evidence was removed (spec 0026, AC-16)."""
+    from backend.models.run_file import RunFileState
+    from backend.services.run_file_service import RunFileService
+
+    run_files = RunFileService()
+    states = []
+    for item in report.attachments:
+        try:
+            file = _run_file(item)
+        except Exception:
+            continue
+        if file is not None:
+            states.append(run_files.state(file))
+    removed = [state for state in states if state != RunFileState.AVAILABLE]
+    if not removed:
+        return None
+    if all(state == RunFileState.REMOVED_SPACE for state in removed):
+        return "Evidence was removed early to free space."
+    days = run_files.retention_days
+    return f"Evidence was removed after {days} {'day' if days == 1 else 'days'}."
+
+
 class BugReportService:
     """Inject `llm_service`, `bug_repo`, `project_repo`, `jira_service`, `vault` and
     `accessibility_repo` in tests."""
@@ -331,7 +424,7 @@ class BugReportService:
             failure_category=ACCESSIBILITY_CATEGORY,
             a11y_rule_id=finding.rule_id,
             wcag_criteria=list(finding.wcag_criteria),
-            attachments=[str(shot)] if shot else [],
+            attachments=_a11y_attachments(a11y_report, finding.screenshot_path, shot),
             error_signature=finding.signature,
             occurrences=[occurrence],
             created_by=actor,
@@ -443,7 +536,7 @@ class BugReportService:
             confidence=result.confidence,
             flaky_score=result.flaky_score,
             failure_category=result.failure_category,
-            attachments=[p for p in (result.screenshot_path, result.trace_path) if p],
+            attachments=_execution_attachments(result),
             error_signature=signature,
             occurrences=[occurrence],
             created_by=actor,
@@ -661,7 +754,7 @@ class BugReportService:
             else:
                 issue = self.jira_service.create_issue(
                     summary=report.title,
-                    description=self._description(report, reviewer),
+                    description=self._description(report, reviewer, _removed_evidence_note(report)),
                     issue_type="Bug",
                     project_key=project_key,
                     labels=self._labels(report),
@@ -749,7 +842,7 @@ class BugReportService:
         return labels
 
     @staticmethod
-    def _description(report: BugReport, reviewer: str | None = None) -> str:
+    def _description(report: BugReport, reviewer: str | None = None, evidence_note: str | None = None) -> str:
         lines = [report.summary or "", "", "*Steps to reproduce*"]
         lines += [f"# {step}" for step in report.steps_to_reproduce] or ["N/A"]
         lines += ["", "*Expected result*", report.expected_result or "N/A"]
@@ -778,6 +871,8 @@ class BugReportService:
             lines.append(f"Accessibility report: {report.accessibility_report_id}")
         if report.is_accessibility:
             lines.append("An automated scan does not certify WCAG conformance.")
+        if evidence_note:
+            lines.append(evidence_note)
         lines.append(BugReportService._ai_notice(report, reviewer))
         lines.append("Reported by the QA platform Bug Reporting Agent.")
         return "\n".join(lines)
@@ -809,16 +904,16 @@ class BugReportService:
         )
 
     def _attach(self, report: BugReport) -> None:
-        for path in report.attachments:
+        for item in report.attachments:
             try:
-                if not path or not os.path.isfile(path) or os.path.getsize(path) > MAX_ATTACHMENT_BYTES:
+                loaded = _read_attachment(item)
+                if loaded is None:
                     continue
-                name = os.path.basename(path)
+                name, content = loaded
                 mime = "image/png" if name.lower().endswith(".png") else "application/zip" if name.lower().endswith(".zip") else "application/octet-stream"
-                with open(path, "rb") as handle:
-                    self.jira_service.upload_attachment(report.jira_key, name, handle.read(), mime)
+                self.jira_service.upload_attachment(report.jira_key, name, content, mime)
             except Exception as exc:
-                logger.warning("Bug attachment upload failed: report_id=%s file=%s error=%s", report.id, path, exc)
+                logger.warning("Bug attachment upload failed: report_id=%s file=%s error=%s", report.id, item, exc)
 
     def _link_story(self, report: BugReport) -> None:
         if not report.scenario_id:

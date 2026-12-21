@@ -10,11 +10,13 @@ import pytest
 from backend.agents.bug_reporting_agent import BugReportingAgent
 from backend.models.accessibility import AccessibilityReport, AccessibilityReportStatus, AccessibilitySource
 from backend.models.bug_report import ACCESSIBILITY_CATEGORY, BugReport, BugReportStatus
+from backend.models.run_file import KIND_A11Y_SHOT, OWNER_ACCESSIBILITY_REPORT
 from backend.models.state import WorkflowState
 from backend.repository.accessibility_repository import InMemoryAccessibilityReportRepository
 from backend.repository.bug_report_repository import InMemoryBugReportRepository
 from backend.services.accessibility_service import safe_screenshot_name, screenshot_file
 from backend.services.bug_report_service import BugReportService
+from backend.services.run_file_service import RunFileService
 from backend.tests.conftest import OfflineAnalysisLLM
 from backend.tests.test_accessibility import (  # noqa: F401  (fixtures)
     SECRET,
@@ -216,7 +218,9 @@ def test_submit_adds_labels_and_the_element_screenshot(bugs, repo):
     (shots / "label-abc123.png").write_bytes(b"\x89PNG fake")
     result, report = _scanned(bugs, repo, _with_shot(_raw(), 1, "label-abc123.png"))
     label = next(b for b in _draft(bugs, report, result) if b.a11y_rule_id == "label")
-    assert label.attachments == [str((shots / "label-abc123.png").resolve())]
+    # Spec 0026: the draft names the kept run file, not the run folder, which goes after a day.
+    shot = RunFileService().find(OWNER_ACCESSIBILITY_REPORT, report.id, KIND_A11Y_SHOT, "label-abc123.png")
+    assert label.attachments == [f"run_file:{shot.id}"]
 
     submitted = bugs.bug_service.submit(bugs.project.id, label.id, actor="qa")
 

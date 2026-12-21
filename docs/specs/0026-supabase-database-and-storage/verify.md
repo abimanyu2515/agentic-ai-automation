@@ -1,8 +1,8 @@
-# Verify: Supabase database and storage · spec 0026 · updated 2026-12-18
+# Verify: Supabase database and storage · spec 0026 · updated 2026-12-21
 
 _Steps derived from spec 0026 acceptance criteria. `/check verify` runs these; `/test` locks the durable ones._
 
-Task 5 only (screenshots end to end). Add the steps of the other tasks as they land. Unless a step says otherwise, use a local database and `STORAGE_PROVIDER=local`.
+Tasks 5 and 8 (task 8 is at the end). Add the steps of the other tasks as they land. Unless a step says otherwise, use a local database and `STORAGE_PROVIDER=local`.
 
 ## UI / manual
 
@@ -45,3 +45,33 @@ Task 5 only (screenshots end to end). Add the steps of the other tasks as they l
 - AC-7, AC-10: covered for screenshots only. Other file kinds and video seeking come with tasks 6 and 7.
 - AC-8, AC-9, AC-13, AC-16, AC-22: covered above for screenshots.
 - AC-2: only the `run_files` migration.
+- AC-11, AC-12, AC-15, AC-18, and the bug evidence part of AC-16: covered in the task 8 sections below.
+
+## Task 8: retries, local cleanup, space, deletions, bug evidence
+
+### UI / manual
+
+- [ ] With `STORAGE_PROVIDER=supabase` and a wrong `SUPABASE_SECRET_KEY`, run a test → the row stays `pending`, `attempts` goes up after about 1, 5, 15, and 60 minutes, and after the 5th attempt the row is `failed`. The screenshot still opens the whole time → AC-11
+- [ ] Put the right key back and restart the backend → the `pending` and `failed` rows of that run become `stored` without a new run → AC-11
+- [ ] Set `created_at` of a `stored` row more than 24 hours back and wait for the next check → its file is gone from `data/run_files/`, and it still opens (from storage) → AC-12
+- [ ] Same with a `pending` row → its local file stays → AC-12
+- [ ] With `STORAGE_PROVIDER=local`, a `stored` file older than 24 hours keeps its file in `data/run_files/` → AC-12, AC-22
+- [ ] Make a run folder under `frontend/artifacts/` and one under `frontend/public/artifacts/` older than 24 hours → the next check removes both. `sessions`, `.validation`, `visual`, `default`, and a run listed in `active_executions.json` stay → AC-12
+- [ ] Break `frontend/public/artifacts/active_executions.json` (not valid JSON) → the next check removes no run folder and logs a warning → AC-12
+- [ ] Set `storage.quota_mb` to a value just above what `stored` files use, then run tests until use passes 80 percent → a warning is logged. Past 90 percent → the oldest files are removed until use is at or below 80 percent, their run pages say "Removed early to free space", and active baselines stay → AC-15, AC-14
+- [ ] Delete a run from the run list, then open its screenshot address at once → 410, before any hourly check. Its visual and accessibility images are refused too → AC-18
+- [ ] Delete failed runs with **Delete failed** → their files are refused, and passed runs' files still open → AC-18
+- [ ] Draft a bug from a failed run → in `bug_report_store.json` (or `bug_reports`), `attachments` holds `run_file:<id>` values, not paths → AC-16
+- [ ] Expire that run's files, then approve the draft → the Jira issue is created without attachments, and its text says "Evidence was removed after 7 days" → AC-16
+
+### Value sources
+
+- [ ] Waits between attempts → 1, 5, 15, and 60 minutes, then `failed` at 5 attempts (`UPLOAD_WAITS_SECONDS`, `MAX_UPLOAD_ATTEMPTS`) → AC-11
+- [ ] Local copy age → `storage.local_copy_hours`. Set it to 1 → a stored file's local copy goes after an hour → AC-12
+- [ ] Space used → the sum of `size_bytes` over `stored` rows. Limits → `storage.quota_mb`, `warn_percent`, `free_percent` → AC-15
+- [ ] Removed early text → `deleted_at` before `expires_at` on rows removed for space → AC-16
+- [ ] Bug evidence text → the run files' state: "removed after N days" from `storage.retention_days`, or "removed early to free space" → AC-16
+
+### Commands
+
+- [ ] `pytest -q backend/tests/test_run_file_cleanup.py backend/tests/test_run_files.py backend/tests/test_accessibility_bugs.py` → all pass → AC-11, AC-12, AC-15, AC-16, AC-18
