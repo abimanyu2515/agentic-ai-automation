@@ -119,6 +119,10 @@ cp .env.example .env
 # Edit .env with your LLM provider and API keys
 # Add JWT_SECRET_KEY to .env. The server does not start without it. Generate a value with:
 python -c "import secrets; print(secrets.token_urlsafe(48))"
+# Add VAULT_ENCRYPTION_KEY to .env too. The server does not start without it. Generate a value with:
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# Upgrading with an existing backend/database/vault.json? Stop the app, then run once:
+python -m backend.scripts.rekey_vault
 
 # 5. Install Playwright browser
 npx playwright install chromium
@@ -210,6 +214,7 @@ Key environment variables (`.env`):
 | `JIRA_EMAIL` | JIRA account email | — |
 | `JIRA_API_TOKEN` | JIRA API token | — |
 | `JWT_SECRET_KEY` | Required. Private random value, at least 32 characters, that signs login tokens. The server does not start without it. Changing it signs everyone out | — |
+| `VAULT_ENCRYPTION_KEY` | Required. Private Fernet key that encrypts the project logins in `backend/database/vault.json`. The server does not start without it. Generate one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. A vault from before this setting: stop the app and run `python -m backend.scripts.rekey_vault` once. Losing or changing the key makes saved logins unreadable | — |
 | `WORKSPACE_WEBHOOK_SECRET` | Shared secret for the Playwright workspace (run results, credentials, script freeze and save). Same value in `frontend/.env.local`. Empty means those routes return 503 | — |
 | `JIRA_WEBHOOK_SECRET` | Secret for `POST /api/v1/webhooks/jira`, sent as `?secret=` in the Jira webhook URL or an `X-Webhook-Secret` header. Empty means 503 | — |
 
