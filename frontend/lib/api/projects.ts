@@ -10,6 +10,10 @@ export interface Project {
   target_url: string | null;
   /** Script checks may submit forms on the site only when this is on. */
   is_safe_test_environment: boolean;
+  /** TinyFish, an outside service, may read the project's public pages (spec 0025). */
+  site_reader_enabled?: boolean;
+  /** The server has a TinyFish key, so the switch can be turned on. */
+  site_reader_available?: boolean;
   /** Backend runs analyse a failure and try to heal it (spec 0011). */
   self_healing_enabled: boolean;
   /** Prefills the Jira query of the golden import (spec 0023, AC-8). */
@@ -38,6 +42,7 @@ export interface ProjectSettings {
   /** Empty keeps the stored password. */
   target_password: string;
   is_safe_test_environment: boolean;
+  site_reader_enabled: boolean;
   bug_auto_submit: boolean;
   bug_auto_submit_min_confidence: number;
   self_healing_enabled: boolean;

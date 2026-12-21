@@ -279,7 +279,9 @@ Credentials are stored in encrypted vault. Password `"********"` is ignored (no 
 
 Optional switches: `is_safe_test_environment`, `bug_auto_submit` with `bug_auto_submit_min_confidence` (0 to 1), and `self_healing_enabled` (spec 0011; `true` by default, `false` turns self healing locators off for the project). `ProjectResponse` returns each of them.
 
-**Response**: `200` — `ProjectResponse`, `404` if not found.
+`site_reader_enabled` (spec 0025; `false` by default) lets TinyFish, an outside service, read the project's public pages for test data and recording. `ProjectResponse` returns it with `site_reader_available`, which is `true` when `TINYFISH_API_KEY` is set on the server. The key is never returned. Each change writes an audit entry. Switching it off, or changing `target_url`, drops the site content kept in memory.
+
+**Response**: `200` — `ProjectResponse`, `404` if not found, `422` `SITE_READER_UNAVAILABLE` when switching `site_reader_enabled` on with no key set (nothing is saved).
 
 ---
 

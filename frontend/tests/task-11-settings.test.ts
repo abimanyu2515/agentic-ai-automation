@@ -132,6 +132,14 @@ describe('project settings', () => {
     expect(sent.visual_mask_selectors).toEqual(['.clock', '#ad']);
   });
 
+  test('reading pages with TinyFish is off unless the project says so, and is sent as chosen', () => {
+    expect(projectSettingsValues(project).siteReader).toBe(false);
+    const values = projectSettingsValues({ ...project, site_reader_enabled: true });
+    expect(values.siteReader).toBe(true);
+    expect(projectSettings(values).site_reader_enabled).toBe(true);
+    expect(projectSettings({ ...values, siteReader: false }).site_reader_enabled).toBe(false);
+  });
+
   test('the old checks: confidence and threshold from 0 to 100, at most 20 masks, an absolute address', () => {
     const values = projectSettingsValues(project);
     expect(projectSettingsSchema.safeParse({ ...values, bugConfidence: 101 }).success).toBe(false);

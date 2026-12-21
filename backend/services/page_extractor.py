@@ -86,6 +86,8 @@ class PageElement(BaseModel):
     # An input, select, textarea, or editable region. Not shown: `assert_text` is refused on
     # one that is not read only, because its text is what was typed (AC-30).
     field: bool = False
+    # The field's `name` attribute. Not shown: site content matches dataset fields with it.
+    name_attr: str = ""
     selector: str
     # Iframe selectors from the main page down to the element; empty for the main page.
     frame: list[str] = Field(default_factory=list)
@@ -437,6 +439,7 @@ async def _read(page, focus_text: str, offset: int, first_ref: int, settings) ->
                 element = PageElement(
                     ref=f"e{first_ref + len(elements)}", selector=selector["selector"], fragile=selector["fragile"],
                     frame=frame_paths[item["_frame"]], field=bool(item.get("field")),
+                    name_attr=item.get("name_attr") or "",
                     **{key: item[key] for key in _SHOWN_FIELDS if key in item},
                 )
                 length = len(element.prompt_line()) + 1

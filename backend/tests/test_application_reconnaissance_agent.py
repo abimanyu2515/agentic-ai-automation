@@ -606,6 +606,50 @@ def test_a_blocked_step_link_adds_no_page_and_later_links_are_still_followed():
     assert policy.blocked_navigation == 1
 
 
+def test_addresses_that_land_on_the_same_page_are_inspected_into_one_page():
+    """Seen live: "host", "host/" and a redirect to "/" each became their own
+    inspection page, so one page was listed three times."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path == "/login":
+                self.send_response(302)
+                self.send_header("Location", "/")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<h1>Home</h1><button>Start</button>")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    test_case = TestCase(
+        scenario_id=uuid4(), title="Home", steps=["Go to /", "Open /login", "Click Start"], expected_result="x"
+    )
+    try:
+        context = asyncio.run(ApplicationReconnaissanceAgent()._reconnoiter(None, base, [test_case]))
+    finally:
+        server.shutdown()
+
+    assert [page["url"] for page in context["pages"]] == [f"{base}/"]
+    assert [entry["url"] for entry in context["_object_repository"]] == [f"{base}/"]
+
+
+def test_a_read_page_replaces_an_error_page_with_the_same_address():
+    pages = [ApplicationReconnaissanceAgent._error_page("https://app.test/a?x=1", "Navigation failed")]
+    read = {"url": "https://app.test/a", "forms": []}
+    ApplicationReconnaissanceAgent._add_page(pages, read)
+    ApplicationReconnaissanceAgent._add_page(pages, {"url": "https://app.test/a", "error": "Navigation failed"})
+    assert pages == [read]
+
+
 def test_steps_without_navigation_wording_follow_no_links():
     agent = ApplicationReconnaissanceAgent()
     test_case = TestCase(
@@ -614,3 +658,336 @@ def test_steps_without_navigation_wording_follow_no_links():
     page = MagicMock()
     assert asyncio.run(agent._follow_step_links(page, "https://example.test/", [test_case])) == []
     page.goto.assert_not_called()
+
+
+# --- Evidence page list, addresses, and entry points -------------------------
+
+from contextlib import asynccontextmanager
+
+from backend.agents import application_reconnaissance_agent as recon_module
+from backend.models.requirement import Requirement
+from backend.models.test_case import EvaluationStatus
+from backend.services.browser_egress_proxy import GUARD_UNAVAILABLE, NetworkGuardUnavailable
+
+
+def _read_page(url: str, **extra) -> dict:
+    return {"url": url, "forms": [], "elements": [], **extra}
+
+
+def test_add_page_keeps_different_addresses_in_the_order_they_were_read():
+    pages = []
+    for url in ("https://app.test/", "https://app.test/a", "https://app.test/b"):
+        ApplicationReconnaissanceAgent._add_page(pages, _read_page(url))
+
+    assert [page["url"] for page in pages] == ["https://app.test/", "https://app.test/a", "https://app.test/b"]
+
+
+def test_add_page_keeps_the_first_read_page_when_a_second_read_lands_on_the_same_address():
+    first = _read_page("https://app.test/", title="first")
+    pages = [first]
+
+    ApplicationReconnaissanceAgent._add_page(pages, _read_page("https://app.test/", title="second"))
+
+    assert pages == [first]
+
+
+def test_add_page_keeps_the_first_error_when_both_pages_failed():
+    first = ApplicationReconnaissanceAgent._error_page("https://app.test/a", "Navigation failed")
+    pages = [first]
+
+    ApplicationReconnaissanceAgent._add_page(
+        pages, ApplicationReconnaissanceAgent._error_page("https://app.test/a?x", "Inspection failed")
+    )
+
+    assert pages == [first]
+
+
+def test_safe_page_url_drops_credentials_query_and_fragment():
+    assert (
+        ApplicationReconnaissanceAgent._safe_page_url("https://user:pw@app.test:443/orders?token=abc#top")
+        == "https://app.test/orders"
+    )
+
+
+def test_safe_page_url_is_unknown_for_an_address_without_a_scheme_or_host():
+    assert ApplicationReconnaissanceAgent._safe_page_url("/orders") == "unknown"
+    assert ApplicationReconnaissanceAgent._safe_page_url("") == "unknown"
+
+
+def test_safe_page_url_caps_a_very_long_path():
+    url = ApplicationReconnaissanceAgent._safe_page_url("https://app.test/" + "a" * 1000)
+
+    assert url == "https://app.test/" + "a" * 299
+
+
+def test_urls_from_test_cases_start_with_the_target_and_list_each_address_once():
+    test_case = TestCase(
+        scenario_id=uuid4(),
+        preconditions=["Open /login"],
+        title="Orders",
+        steps=["Go to /orders", "Navigate to /orders", "Visit https://app.test/help", "Click Save"],
+        expected_result="x",
+    )
+
+    urls = ApplicationReconnaissanceAgent()._derive_urls_from_test_cases("https://app.test", [test_case])
+
+    assert urls[0] == "https://app.test"
+    assert sorted(urls[1:]) == ["https://app.test/help", "https://app.test/login", "https://app.test/orders"]
+
+
+def test_urls_from_test_cases_are_only_the_target_when_no_step_names_an_address():
+    test_case = TestCase(scenario_id=uuid4(), title="t", steps=["Click Save"], expected_result="x")
+
+    assert ApplicationReconnaissanceAgent()._derive_urls_from_test_cases("https://app.test", [test_case]) == [
+        "https://app.test"
+    ]
+
+
+def test_pop_object_evidence_removes_the_candidates_and_leaves_the_rest():
+    evidence = {"pages": [{"url": "u"}], "_object_repository": [{"url": "u", "elements": [1]}]}
+
+    popped = ApplicationReconnaissanceAgent.pop_object_evidence(evidence)
+
+    assert popped == [{"url": "u", "elements": [1]}]
+    assert evidence == {"pages": [{"url": "u"}]}
+
+
+@pytest.mark.parametrize("evidence", [None, {}, {"pages": []}, {"_object_repository": None}])
+def test_pop_object_evidence_returns_an_empty_list_when_there_is_nothing(evidence):
+    assert ApplicationReconnaissanceAgent.pop_object_evidence(evidence) == []
+
+
+def _project(**overrides):
+    values = {"id": uuid4(), "is_safe_test_environment": True, "target_url": "https://app.test"}
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def _agent_with(project, monkeypatch, evidence=None):
+    """An agent whose browser run is replaced by a recorder of its arguments."""
+    agent = ApplicationReconnaissanceAgent(repo=SimpleNamespace(get_project=lambda project_id: project))
+    calls = []
+
+    async def fake_reconnoiter(**kwargs):
+        calls.append(kwargs)
+        return evidence if evidence is not None else {"pages": []}
+
+    monkeypatch.setattr(agent, "_reconnoiter", fake_reconnoiter)
+    monkeypatch.setattr(recon_module, "record_activity", lambda *args, **kwargs: None)
+    return agent, calls
+
+
+def test_inspect_urls_reads_only_addresses_on_the_project_origin(monkeypatch):
+    project = _project()
+    agent, calls = _agent_with(project, monkeypatch)
+
+    agent.inspect_urls(
+        project.id, ["https://app.test/a", "https://other.test/b", "http://app.test/c", "https://app.test:443/d"]
+    )
+
+    assert calls[0]["urls"] == ["https://app.test/a", "https://app.test:443/d"]
+    assert calls[0]["test_cases"] == []
+
+
+def test_inspect_urls_falls_back_to_the_target_when_no_address_is_on_its_origin(monkeypatch):
+    project = _project()
+    agent, calls = _agent_with(project, monkeypatch)
+
+    agent.inspect_urls(project.id, ["https://other.test/b"])
+
+    assert calls[0]["urls"] == ["https://app.test"]
+
+
+def test_inspect_urls_refuses_a_project_not_marked_safe(monkeypatch):
+    project = _project(is_safe_test_environment=False)
+    agent, calls = _agent_with(project, monkeypatch)
+
+    with pytest.raises(ApplicationInspectionError) as error:
+        agent.inspect_urls(project.id, ["https://app.test/a"])
+
+    assert error.value.reason == "unsafe_test_environment"
+    assert calls == []
+
+
+@pytest.mark.parametrize("project", [None, _project(target_url=None), _project(target_url="")])
+def test_inspect_urls_refuses_a_missing_project_or_target(project, monkeypatch):
+    agent, calls = _agent_with(project, monkeypatch)
+
+    with pytest.raises(ApplicationInspectionError) as error:
+        agent.inspect_urls(uuid4(), ["https://app.test/a"])
+
+    assert error.value.reason == "target_unreachable"
+    assert calls == []
+
+
+@pytest.mark.parametrize("project", [None, _project(target_url=None)])
+def test_inspect_project_refuses_a_missing_project_or_target(project, monkeypatch):
+    agent, calls = _agent_with(project, monkeypatch)
+
+    with pytest.raises(ApplicationInspectionError) as error:
+        agent.inspect_project(uuid4(), [], allow_invalid_login_probe=False)
+
+    assert error.value.reason == "target_unreachable"
+    assert calls == []
+
+
+def test_inspect_project_returns_the_evidence_and_passes_the_probe_choice(monkeypatch):
+    project = _project()
+    evidence = {"pages": [_read_page("https://app.test/")]}
+    agent, calls = _agent_with(project, monkeypatch, evidence)
+
+    result = agent.inspect_project(project.id, [], allow_invalid_login_probe=False)
+
+    assert result is evidence
+    assert calls[0]["target_url"] == "https://app.test"
+    assert calls[0]["allow_invalid_login_probe"] is False
+
+
+def _workflow_state(project_id=None):
+    requirement = Requirement(title="Orders", description="Users manage orders")
+    test_case = TestCase(scenario_id=uuid4(), title="Open orders", steps=["Go to /orders"], expected_result="x")
+    test_case.evaluation_status = EvaluationStatus.APPROVED
+    return WorkflowState(requirement=requirement, project_id=project_id, generated_test_cases=[test_case])
+
+
+def _project_owning(state):
+    return Project(
+        name="Shop",
+        target_url="https://app.test",
+        is_safe_test_environment=True,
+        requirements=[state.requirement.id],
+    )
+
+
+def test_run_requires_a_requirement():
+    with pytest.raises(ValueError, match="requires state.requirement"):
+        ApplicationReconnaissanceAgent().run(WorkflowState(requirement=None))
+
+
+def test_run_without_approved_cases_inspects_nothing(monkeypatch):
+    state = _workflow_state()
+    state.generated_test_cases[0].evaluation_status = EvaluationStatus.NEEDS_REVIEW
+    agent, calls = _agent_with(None, monkeypatch)
+
+    result = agent.run(state)
+
+    assert calls == []
+    assert result.dom_context is None
+    assert any("no approved test cases" in line for line in result.logs)
+
+
+def test_run_keeps_only_read_pages_and_drops_object_candidates(monkeypatch):
+    state = _workflow_state()
+    project = _project_owning(state)
+    state.project_id = project.id
+    good = _read_page("https://app.test/orders")
+    evidence = {
+        "pages": [ApplicationReconnaissanceAgent._error_page("https://app.test/", "Navigation failed"), good],
+        "global": {"navigation": [], "common_elements": []},
+        "_object_repository": [{"url": "https://app.test/orders", "elements": []}],
+    }
+    agent, calls = _agent_with(project, monkeypatch, evidence)
+    agent.repo = SimpleNamespace(get_project=lambda project_id: project)
+
+    result = agent.run(state)
+
+    assert result.dom_context["pages"] == [good]
+    assert "_object_repository" not in result.dom_context
+    assert calls[0]["allow_invalid_login_probe"] is True
+
+
+def test_run_fails_clearly_when_no_page_could_be_read(monkeypatch):
+    state = _workflow_state()
+    project = _project_owning(state)
+    state.project_id = project.id
+    evidence = {"pages": [ApplicationReconnaissanceAgent._error_page("https://app.test/", "Navigation failed")]}
+    agent, _ = _agent_with(project, monkeypatch, evidence)
+
+    with pytest.raises(ApplicationInspectionError) as error:
+        agent.run(state)
+
+    assert error.value.reason == "target_unreachable"
+    assert state.dom_context["pages"] == []
+
+
+def test_run_refuses_a_requirement_from_another_project(monkeypatch):
+    state = _workflow_state()
+    project = Project(name="Other", target_url="https://app.test", is_safe_test_environment=True)
+    state.project_id = project.id
+    agent, calls = _agent_with(project, monkeypatch)
+
+    with pytest.raises(ValueError, match="does not belong"):
+        agent.run(state)
+
+    assert calls == []
+
+
+def test_run_refuses_a_project_not_marked_safe(monkeypatch):
+    state = _workflow_state()
+    project = _project_owning(state)
+    project.is_safe_test_environment = False
+    state.project_id = project.id
+    agent, calls = _agent_with(project, monkeypatch)
+
+    with pytest.raises(ApplicationInspectionError) as error:
+        agent.run(state)
+
+    assert error.value.reason == "unsafe_test_environment"
+    assert calls == []
+
+
+def _guard_that_cannot_start(monkeypatch):
+    @asynccontextmanager
+    async def failing_guard(*args, **kwargs):
+        raise NetworkGuardUnavailable()
+        yield  # pragma: no cover
+
+    notes = []
+    monkeypatch.setattr(recon_module, "guarded_browser", failing_guard)
+    monkeypatch.setattr(recon_module, "record_activity", lambda name, message: notes.append(message))
+    return notes
+
+
+def test_no_page_is_read_when_the_network_guard_cannot_start(monkeypatch):
+    """Spec 0025 AC-26: one error page per address, and the panel says why."""
+    notes = _guard_that_cannot_start(monkeypatch)
+    state = WorkflowState(requirement=None)
+
+    context = asyncio.run(
+        ApplicationReconnaissanceAgent()._reconnoiter(
+            state, "https://app.test", [], urls=["https://app.test/a", "https://app.test/b"]
+        )
+    )
+
+    assert [(page["url"], page["error"]) for page in context["pages"]] == [
+        ("https://app.test/a", GUARD_UNAVAILABLE),
+        ("https://app.test/b", GUARD_UNAVAILABLE),
+    ]
+    assert context["_object_repository"] == []
+    assert notes == [f"Inspection: {GUARD_UNAVAILABLE}"]
+
+
+def test_a_scan_reads_each_address_once_and_at_most_twenty(monkeypatch):
+    _guard_that_cannot_start(monkeypatch)
+    urls = ["https://app.test/a", "https://app.test/a"] + [f"https://app.test/p{n}" for n in range(30)]
+
+    context = asyncio.run(ApplicationReconnaissanceAgent()._reconnoiter(None, "https://app.test", [], urls=urls))
+
+    listed = [page["url"] for page in context["pages"]]
+    assert len(listed) == 20
+    assert listed[:2] == ["https://app.test/a", "https://app.test/p0"]
+
+
+def test_an_inspection_from_test_cases_reads_at_most_five_addresses(monkeypatch):
+    _guard_that_cannot_start(monkeypatch)
+    test_case = TestCase(
+        scenario_id=uuid4(),
+        title="Many pages",
+        steps=[f"Go to /page{n}" for n in range(10)],
+        expected_result="x",
+    )
+
+    context = asyncio.run(ApplicationReconnaissanceAgent()._reconnoiter(None, "https://app.test", [test_case]))
+
+    assert len(context["pages"]) == 5
+    assert context["pages"][0]["url"] == "https://app.test"

@@ -27,6 +27,9 @@ class ProjectResponse(BaseModel):
     target_url: str | None = None
     target_username: str | None = None
     is_safe_test_environment: bool = False
+    site_reader_enabled: bool = False
+    # True when a TinyFish key is set on the server. The key itself is never returned.
+    site_reader_available: bool = False
     bug_auto_submit: bool = False
     bug_auto_submit_min_confidence: float = 0.85
     self_healing_enabled: bool = True

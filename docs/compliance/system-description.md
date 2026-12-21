@@ -26,6 +26,7 @@ Users are the organisation's own staff, signed in with an account (spec 0009). P
 
 - **Script containment (spec 0014).** Generated scripts run without the server's environment and secrets, and can reach only what they need.
 - **LLM guardrails (spec 0016).** Every LLM call passes through one guard that masks personal data and vault values before the prompt leaves the server (on by default; test domains, allowed domains, and the project's own host stay readable, see [providers.md](providers.md)), removes invisible characters that can hide instructions, and refuses an oversized prompt. LangSmith traces receive the masked text only.
+- **Outside page reader (spec 0025).** TinyFish, an outside service, reads a project's public pages only after a project editor switches it on. It is off by default, each change writes an audit entry, and it receives page addresses only. Page text is passed to the LLM as untrusted data.
 - **Credentials** live encrypted in the vault and reach a run only through environment variables.
 
 Where data goes and which outside services receive it: [data-flow.md](data-flow.md) and [providers.md](providers.md).

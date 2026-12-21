@@ -45,7 +45,7 @@ Implemented changes
 - backend/database/db_seeder.py
   Synchronizes development-user password hashes, roles, names, and active
   status when running in development/testing mode.
-  Uses admin123 for admin@agenticai.com.
+  Uses admin123 for every seeded development account.
 
 - frontend/js/app.js
   Treats Admin and Superadmin as administrator roles.
@@ -71,7 +71,7 @@ Validation
 - JWT access-token creation and decoding: PASS
 - JWT refresh-token creation and decoding: PASS
 - Focused login tests: PASS
-- Live API login with dev@agenticai.com/devpassword: PASS
+- Live API login with dev@agenticai.com/admin123: PASS
 - Live authenticated project/settings/permissions/roles requests: PASS
 - Frontend JavaScript syntax checks: PASS
 - Served app.js/api.js MIME type: application/javascript
@@ -88,10 +88,11 @@ a private browsing window and sign in with:
 
 Other seeded development accounts:
 
-    dev@agenticai.com          / devpassword
-    pm@agenticai.com           / pmpassword
-    tester@agenticai.com       / testerpassword
-    stakeholder@agenticai.com  / stakeholderpassword
+    dev@agenticai.com          / admin123
+    pm@agenticai.com           / admin123
+    tester@agenticai.com       / admin123
+    stakeholder@agenticai.com  / admin123
+    bmw250406@gmail.com        / admin123 (Admin)
 
 Security note
 -------------

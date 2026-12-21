@@ -154,6 +154,10 @@ SupervisorAgent ──(reads operation)──►
 
 When a script is generated for one approved Playwright test case, it runs once before it is saved, is repaired once if it fails, and keeps the result as its validation state (spec 0025, see [agents.md](agents.md)). Only projects marked as a safe test environment get a trial.
 
+## Site Content
+
+Test data generation for one test case, and live script recording, first read real names, dropdown options, and field rules from the project's own pages (spec 0025, see [agents.md](agents.md)). Safe test environment projects read them in a local browser. A project editor can also let TinyFish, an outside service, read public pages: the switch is in Project Settings, is off by default, and needs `TINYFISH_API_KEY` on the server. A page that cannot be read never stops generation.
+
 ## Grounded Bulk Script Validation
 
 The Test Cases page no longer offers this action; it is available through the API only, and only when the selected project is marked as a safe test environment. That setting is off by default and can be changed in Project Settings by a user with project edit permission. Before each batch, the caller confirms that inspection and form submissions are safe for the target site.

@@ -168,6 +168,7 @@
       placeholder: clean(el.getAttribute('placeholder'), 120),
       type: type || (tag === 'button' && el.form ? el.type : ''),
       attribute: clean([el.getAttribute('name'), el.id].filter(Boolean).join(' '), 120),
+      name_attr: clean(el.getAttribute('name'), 120),
       heading,
       options: [],
       rules: {},

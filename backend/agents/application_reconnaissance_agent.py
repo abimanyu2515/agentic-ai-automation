@@ -376,7 +376,7 @@ class ApplicationReconnaissanceAgent(BaseAgent):
                     policy=policy,
                 )
                 if page_info:
-                    dom_context["pages"].append(page_info)
+                    self._add_page(dom_context["pages"], page_info)
             if not urls and test_cases:
                 for page_info in await self._follow_step_links(page, target_url, test_cases, policy):
                     # A page reached the way the steps reach it replaces a
@@ -405,6 +405,22 @@ class ApplicationReconnaissanceAgent(BaseAgent):
                     state.add_log(f"[{self.name}] {blocked}")
 
         return dom_context
+
+    @staticmethod
+    def _add_page(pages: list[dict[str, Any]], page_info: dict[str, Any]) -> None:
+        """Add a page once per address it ended on.
+
+        Different requested addresses can land on the same page ("host" and
+        "host/", a redirect, a query string the page label drops), so the
+        requested strings being unique does not keep the evidence unique.
+        A page that was read replaces an error page with the same address.
+        """
+        for index, existing in enumerate(pages):
+            if existing.get("url") == page_info.get("url"):
+                if existing.get("error") and not page_info.get("error"):
+                    pages[index] = page_info
+                return
+        pages.append(page_info)
 
     @staticmethod
     def _safe_origin(url: str) -> str:

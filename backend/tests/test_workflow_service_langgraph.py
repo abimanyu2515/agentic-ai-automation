@@ -772,3 +772,32 @@ def test_script_issues_catch_scripts_that_cannot_test_the_app():
     assert "on purpose" in issues("test.skip(true, 'locator not observed');")
     assert "waitForTimeout" in issues("await page.waitForTimeout(3000);")
     assert "does not assert" in issues("test('x', async ({ page }) => { await page.goto('/'); });")
+
+
+def test_live_verified_generator_gets_the_site_content():
+    """Spec 0025: recording gets at most 3,000 characters of site content, as untrusted data."""
+    from backend.services.site_content_service import SiteContent, SitePage
+
+    received = []
+
+    async def fake_generator(target_url, steps, test_title, username=None, password=None, **kwargs):
+        received.append(kwargs.get("site_content", ""))
+        return "import { test, expect } from '@playwright/test';\ntest('live', async () => {});"
+
+    class FakeVaultService:
+        def get_credentials(self, project_id):
+            return "vault-user", "vault-pass"
+
+    class StubSiteContent:
+        def read(self, project, test_cases):
+            return SiteContent(pages=[SitePage(url=project.target_url, names=[f"Coupon {i}" for i in range(900)])])
+
+    ws = WorkflowService(script_generator=fake_generator, site_content=StubSiteContent())
+    project, tc = _data_driven_case(ws)
+
+    with mock.patch("backend.services.vault_service.VaultService", FakeVaultService):
+        ws.generate_playwright_script(project.id, tc.id)
+
+    assert received[0].count("<<<UNTRUSTED_SITE_CONTENT>>>") == 1
+    body = received[0].split("<<<UNTRUSTED_SITE_CONTENT>>>\n", 1)[1]
+    assert "Coupon 0" in body and len(body) <= 3_100

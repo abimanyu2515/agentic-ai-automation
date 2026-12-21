@@ -24,7 +24,9 @@ from collections import Counter
 from contextlib import AsyncExitStack
 from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Sequence, Union
 
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page, async_playwright
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import BaseModel, Field
 
 from backend.services.agent_activity import record_activity, script_size
@@ -510,6 +512,15 @@ async def execute_live_playwright_action(
     return False
 
 
+async def _wait_for_next_page(page: Page) -> None:
+    """Wait for a page that an action started loading, for at most the settle timeout.
+    The page read after the action waits for it to settle, so a timeout here is not an error."""
+    try:
+        await page.wait_for_event("domcontentloaded", timeout=extraction_settings().settle_timeout_ms)
+    except PlaywrightError:
+        pass
+
+
 def _prove_gone(ref: str, action: str, value: Optional[str], sighting: Sighting, min_visible_ms: int) -> None:
     """Check a message that has disappeared against what it showed; raises with the reason when it fails."""
     if sighting.shown_ms < min_visible_ms:
@@ -745,6 +756,7 @@ async def generate_accurate_test_script(
     username: Optional[str] = None,
     password: Optional[str] = None,
     object_resolver: Optional[ObjectResolver] = None,
+    site_content: str = "",
 ) -> str:
     """
     Executes test steps against target_url in a live Python Playwright browser,
@@ -755,6 +767,9 @@ async def generate_accurate_test_script(
 
     With object_resolver, an acted-on element the object repository stores
     is written as `(await orx(page, '<key>'))` instead of its raw selector.
+
+    site_content, from SiteContent.prompt_block, is untrusted page text shown to each
+    step as context (spec 0025, AC-17). It never becomes a selector.
     """
     if not target_url:
         raise ValueError("target_url is required for live script generation")
@@ -769,7 +784,7 @@ async def generate_accurate_test_script(
     selector_keys = _SelectorKeys()
     unproven: List[str] = []
     recorded_history = await _record_verified_trace(
-        target_url, steps, test_title, llm, username, password,
+        target_url, steps, test_title, llm, username, password, run_context=site_content,
         object_resolver=object_resolver, selector_keys=selector_keys, unproven=unproven,
     )
 
@@ -864,6 +879,7 @@ async def generate_data_driven_template(
     field_notes: str = "",
     select_options: Optional[Dict[str, List[str]]] = None,
     object_resolver: Optional[ObjectResolver] = None,
+    site_content: str = "",
 ) -> str:
     """
     Records one dataset's run on the live target app, then writes a reusable
@@ -901,6 +917,8 @@ async def generate_data_driven_template(
             "them, even when a step names a different number. Values of fields named "
             "expected_... are what the page should show; check them, never type them."
         )
+    if site_content:
+        run_context += "\n" + site_content
     logger.info(
         "ScriptGeneratorAgent template recording started: target_url=%s steps=%s",
         target_url,
@@ -1243,10 +1261,21 @@ Page Elements (one JSON object per line, most related to the step first):
                             )
                         else:
                             ended = trace.ended_checks()
-                            typed = await execute_live_playwright_action(
-                                page, decision.action, element, action_value,
-                                on_sent=lambda: sent_at.append(now_ms()),
-                            )
+                            try:
+                                typed = await execute_live_playwright_action(
+                                    page, decision.action, element, action_value,
+                                    on_sent=lambda: sent_at.append(now_ms()),
+                                )
+                            except PlaywrightTimeoutError:
+                                # A click or key press whose next page answers slower than the
+                                # action timeout has landed: the browser goes on to that page.
+                                # Recording it keeps the step in the script (found on Adactin).
+                                if not (
+                                    sent_at and decision.action in ("click", "press")
+                                    and policy.navigated_since(nav_mark)
+                                ):
+                                    raise
+                                await _wait_for_next_page(page)
                         finished_at = now_ms()
                         # Checked by its whole value, so the saved line is `toHaveValue` (AC-30).
                         read_only = decision.action == "assert_text" and element.read_only

@@ -76,6 +76,7 @@ The final benchmark passed 7 of 9 cases with no ambiguous selector. Both failure
 
 - **Tricentis, "Engine performance above the limit is rejected".** The recorder's `fill` sets the value with one input event and no key presses. Tricentis checks its ranges on key presses. After `fill("3000")` the field shows "This field is mandatory". Typed key by key, it shows "Must be a number between 1 and 2000", and the extractor lists that message first with a unique selector (checked by hand, no model involved).
 - **Adactin, "A hotel search lists matching hotels".** The results page very likely shows each hotel in read only text inputs (`<input readonly value="Hotel Creek">`). The extractor never reads a field's value, so the model sees an unnamed text box. `assert_text` reads `text_content`, which is always empty for an input, so even a correct pick fails. This was not confirmed live, because it needs a signed in session.
+  - Checked live on 2026-12-21 (`/check verify`, then a direct read of the signed in results page): the guess was wrong. The field is `<input name="hotel_name_0" id="hotel_name_0" type="text" value="Hotel Creek" class="select_text" onfocus="disable_ctrlV()" onkeypress="return Nothingonly(event)">`. It is editable; the site only stops typing and pasting with scripts. It has no `readonly`, `aria-readonly`, or `disabled`, so option V1 never lists its value, and the case could not be recorded in two runs that day. The value comes from the server's HTML (`value === defaultValue`).
 
 The rule "never read a field's value" exists because typed values hold test data and credentials. A read only field holds what the app wrote, not what was typed.
 
@@ -209,17 +210,23 @@ Added 2026-12-19, for the two failures in *Two benchmark failures*.
 
 ### Which field values the model sees
 
-**Option V1: Read only and disabled fields only (chosen).**
-**Pros**: fixes the Adactin case. Keeps the rule against reading typed values for every editable field, so no new test data or credentials reach prompts.
+**Option V1: Read only and disabled fields only (chosen 2026-12-19, replaced by V4 on 2026-12-21).**
+**Pros**: meant to fix the Adactin case (it did not, see the live check above). Keeps the rule against reading typed values for every editable field, so no new test data or credentials reach prompts.
 **Cons**: a prefilled editable field (such as a saved email address) still cannot be checked.
 
 **Option V2: Also editable fields not typed into yet.**
 **Pros**: covers prefilled values.
 **Cons**: the recorder would have to track which fields it typed into across page changes. Prefilled values can hold personal data from the test account.
 
+**Option V4: Read only fields, plus editable fields whose value still equals the one the page arrived with (chosen 2026-12-21).** An editable text field is listed with `prefilled: true` and its value when `value === defaultValue` and the value is not empty.
+**Pros**: fixes the Adactin case, which V1 missed. Typing, `fill`, and pasting change `value` and never `defaultValue`, so on a plain page the page itself says whether a value is still the one it arrived with. The check, the saved line, and templates work as they do for read only fields.
+**Cons**: `defaultValue` alone is not safe. Some frameworks (React controlled inputs) copy typed text into the `value` attribute, so a typed value would pass the comparison (found by the cross check on 2026-12-21). V4 therefore also needs V2's tracking: the recorder marks every field it types into, in the page and by `(frame, selector)`, and a marked field is never listed. Prefilled values can hold personal data from the test account (as V2's con says), handled by the existing masking (spec 0016), and sensitive looking fields (PIN, one time code, token) are skipped. Pages with many prefilled fields put more text in prompts. A value a page script sets through the `value` property does not count, so such fields still cannot be checked. A server can echo typed test data back in a later page's HTML (a search box keeping "iPhone"), and that value is then shown; it is test data the model already chose, not a secret, and vault values are masked.
+
 **Option V3: Every field but passwords.**
 **Pros**: simplest.
 **Cons**: typed test data reaches every prompt. That undoes a rule the spec made on purpose.
+
+**Chosen: V4** (2026-12-21). V1 rested on a guess about Adactin that the live site disproved. V2 alone shows the value of every untouched editable field, including those a script changed after load. V4 shows only values the page arrived with, and adds V2's typed marks as the guard that makes it safe on frameworks that copy typed text into the attribute. Each check covers a hole in the other: `defaultValue` catches changes the recorder did not make, and the marks catch typing that `defaultValue` cannot see. The engineer also chose to list an empty read only field with `value: ""`, so a check can wait for the app to write it, as the 5 second wait was meant to allow.
 
 ### How a field value is checked
 

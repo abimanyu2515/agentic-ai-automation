@@ -7,9 +7,9 @@ import { type APIRequestContext, type Page, expect, test } from '@playwright/tes
 //   pnpm test:e2e workspace.spec.ts
 // Each test makes its own project.
 const USERS = {
-  manager: ['pm@agenticai.com', 'pmpassword'],
-  tester: ['tester@agenticai.com', 'testerpassword'],
-  stakeholder: ['stakeholder@agenticai.com', 'stakeholderpassword'],
+  manager: ['pm@agenticai.com', 'admin123'],
+  tester: ['tester@agenticai.com', 'admin123'],
+  stakeholder: ['stakeholder@agenticai.com', 'admin123'],
 } as const;
 const CASE_ID = '33333333-3333-4333-8333-333333333333';
 const SCRIPT = `

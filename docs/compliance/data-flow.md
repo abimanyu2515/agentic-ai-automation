@@ -24,6 +24,7 @@ flowchart LR
         ragflow["RAGFlow"]
         jira_out["Jira"]
         smtp["SMTP email"]
+        tinyfish["TinyFish<br>(per project, off by default)"]
         supabase[("Supabase database<br>(when configured)")]
         supabase_files[("Supabase Storage<br>(when configured)")]
         target["Project target applications"]
@@ -42,6 +43,9 @@ flowchart LR
     api -- "knowledge files, search queries" --> ragflow
     api -- "bug reports, stories, comments, attachments" --> jira_out
     api -- "weekly healing digest" --> smtp
+    api -- "public page addresses" --> tinyfish
+    tinyfish -- "public page content" --> api
+    api -- "reads pages (safe test projects)" --> target
     api <-- "run requests, status, credentials for a run" --> workspace
     workspace -- "browser traffic, vault credentials, test data" --> target
 ```
@@ -57,11 +61,13 @@ flowchart LR
 | Backend → store | Everything above, plus generated scenarios, test cases, golden test cases and their scores, scripts, results, screenshots, token usage, audit log, AI provenance | Yes | No; credentials are encrypted in the vault |
 | Backend ↔ Supabase database (only when `DATABASE_URL` points at it) | Every database record of the row above, plus account names, emails, and password hashes. Not the vault or the content of run files | Yes | No; the connection is encrypted |
 | Backend ↔ Supabase Storage (only when `STORAGE_PROVIDER` is `supabase`) | Screenshots, videos, traces, and reports of test runs, for 7 days, in a private bucket. Browsers never get its address or key: the backend reads the file and passes it on | Yes, whatever the tested pages show | No; the connection is encrypted |
-| Backend → LLM providers (OpenAI, Anthropic, Groq, Google Gemini, NVIDIA NIM) | Prompts from requirements, stories, scenarios, test cases, golden test cases (judged against test cases, spec 0023), the text of uploaded PDF and DOCX golden case files and of Jira test issues (golden case extraction, spec 0023), page text, test data, error logs of failed runs (graph, UI, and batch runs, the last two through the background failure analysis queue of spec 0024), chat; screenshots for visual triage | Yes, in free text and screenshots | Yes for text while masking is on (with the exceptions above); screenshots are not masked |
+| Backend → LLM providers (OpenAI, Anthropic, Groq, Google Gemini, NVIDIA NIM) | Prompts from requirements, stories, scenarios, test cases, golden test cases (judged against test cases, spec 0023), the text of uploaded PDF and DOCX golden case files and of Jira test issues (golden case extraction, spec 0023), page text (including the names, dropdown options, and field rules of the project's own pages, read for test data and recording, spec 0025), test data, error logs of failed runs (graph, UI, and batch runs, the last two through the background failure analysis queue of spec 0024), chat; screenshots for visual triage | Yes, in free text and screenshots | Yes for text while masking is on (with the exceptions above); screenshots are not masked |
 | Backend → Ollama | Same as the other LLM providers | Yes | Yes for text |
 | Backend → LangSmith | Masked prompts and answers, agent span inputs and outputs, model names, token counts | Names and free text only | Yes |
 | Backend → RAGFlow | Uploaded knowledge files and requirement text as uploaded; search queries (including the failure analysis search for UI and batch failures, spec 0024) | Yes, whatever the files contain | No |
 | Backend → Jira | Bug reports and stories written by agents, comments, screenshots as attachments, reviewer name, assignee email; one failure analysis comment per analysed run with the category and confidence only, never the root cause or page text (spec 0024) | Yes | No |
 | Backend → SMTP email | Recipient email addresses, project and test case names, healing summaries | Yes: recipient addresses | No |
+| Backend → TinyFish (only when a project editor switched TinyFetch on, and a key is set) | Addresses of the project's public pages, without query string, fragment, or user information (spec 0025). Never credentials, test data, or requirement text | Only if a page's path holds it | No; a page whose address is not allowed is not sent |
+| TinyFish → backend | The public content of those pages: headings, link text, list items, dropdown options, and field rules are kept in memory for 1 hour. Field values are dropped | Yes, whatever the public pages show | Not applicable; masked before it reaches an LLM provider |
 | Backend ↔ workspace | Run requests, execution status, settings, credentials for one run (loopback only) | Yes: test account credentials | No; never leaves the server |
 | Workspace → project target applications | Browser traffic, vault credentials typed into login forms, test data in scripts | Yes: test account credentials and test data | No |

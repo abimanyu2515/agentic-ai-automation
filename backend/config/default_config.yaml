@@ -77,6 +77,15 @@ script_trial:
   # Run each new script once on a safe test project, and repair it once if it fails (spec 0025).
   enabled: true
 
+site_reader:
+  # Real names, dropdown options, and field rules from the project's pages, for test data
+  # and recording (spec 0025). Kept in memory only, per project. TinyFetch also needs
+  # TINYFISH_API_KEY in .env, and the switch in the project's settings.
+  cache_ttl_seconds: 3600      # at most 1 hour
+  max_pages: 5                 # the target URL first, then pages the steps name
+  timeout_seconds: 60
+  pause_seconds: 900           # TinyFish answered 401, 402, or 429: read locally meanwhile
+
 repository:
   provider: json           # json | postgres
   database_url: postgresql+psycopg2://postgres:postgres@localhost:5432/agentic_ai

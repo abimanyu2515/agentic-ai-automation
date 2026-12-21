@@ -149,6 +149,17 @@ class ScriptTrialConfig(BaseModel):
     enabled: bool = True
 
 
+class SiteReaderConfig(BaseModel):
+    """Site content for test data and recording, read locally or by TinyFetch (spec 0025)."""
+    cache_ttl_seconds: int = Field(default=3600, ge=0, le=3600)
+    max_pages: int = Field(default=5, ge=1, le=5)
+    timeout_seconds: int = Field(default=60, ge=1)
+    # After a 401, 402, or 429 from TinyFish, pages are read locally for this long.
+    pause_seconds: int = Field(default=900, ge=0)
+    # TINYFISH_API_KEY, from .env only; never returned by a route. Empty: TinyFetch is unavailable.
+    tinyfish_api_key: str = Field(default="", repr=False)
+
+
 class LangSmithConfig(BaseModel):
     """LangSmith tracing configuration.
     
@@ -405,6 +416,7 @@ class Settings(BaseSettings):
     playwright: PlaywrightConfig = PlaywrightConfig()
     page_extraction: PageExtractionConfig = PageExtractionConfig()
     script_trial: ScriptTrialConfig = ScriptTrialConfig()
+    site_reader: SiteReaderConfig = SiteReaderConfig()
     langsmith: LangSmithConfig = LangSmithConfig()
     jira: JiraConfig = JiraConfig()
     object_repository: ObjectRepositoryConfig = ObjectRepositoryConfig()
@@ -491,6 +503,9 @@ class Settings(BaseSettings):
         _override(raw, "storage", "provider", "STORAGE_PROVIDER")
         raw.setdefault("storage", {})["supabase_url"] = (_env("SUPABASE_URL") or "").strip()
         raw["storage"]["supabase_secret_key"] = (_env("SUPABASE_SECRET_KEY") or "").strip()
+
+        # TinyFish key (spec 0025): .env only, so a YAML value is dropped.
+        raw.setdefault("site_reader", {})["tinyfish_api_key"] = (_env("TINYFISH_API_KEY") or "").strip()
 
         # Accessibility scan settings from .env (spec 0021)
         raw.setdefault("accessibility", {})

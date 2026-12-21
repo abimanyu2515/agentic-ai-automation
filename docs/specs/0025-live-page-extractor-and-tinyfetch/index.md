@@ -5,7 +5,7 @@
 
 ## Summary
 
-Generated scripts fail on larger sites mostly because our own page reader (the DOM Distiller) hands out selectors that match several elements and shows the model only the first 80 elements. We replace it with a new extractor that ranks elements by the current step and only offers selectors that match exactly one element. Each new script is then run once, and repaired once if it fails. TinyFetch (a TinyFish service that reads public web pages) is added second, to give test data real values from the site. Live selector checks stay in a local browser, because TinyFetch cannot click, log in, or test a selector. The recorder also remembers short messages (such as "Added to cart"), so a step can check one that has already gone. Every connection the inspection and recorder browsers make passes through a small local proxy that refuses private network addresses, so a redirect cannot reach an internal host either. Two more fixes came from the benchmark: the recorder types into text fields one key at a time, as a person does, so checks a site runs on each key press still fire; and the extractor shows the value of read only fields (fields the app writes, such as a hotel name in a results list), so a step can check it.
+Generated scripts fail on larger sites mostly because our own page reader (the DOM Distiller) hands out selectors that match several elements and shows the model only the first 80 elements. We replace it with a new extractor that ranks elements by the current step and only offers selectors that match exactly one element. Each new script is then run once, and repaired once if it fails. TinyFetch (a TinyFish service that reads public web pages) is added second, to give test data real values from the site. Live selector checks stay in a local browser, because TinyFetch cannot click, log in, or test a selector. The recorder also remembers short messages (such as "Added to cart"), so a step can check one that has already gone. Every connection the inspection and recorder browsers make passes through a small local proxy that refuses private network addresses, so a redirect cannot reach an internal host either. Two more fixes came from the benchmark: the recorder types into text fields one key at a time, as a person does, so checks a site runs on each key press still fire; and the extractor shows the value of fields the app wrote (read only fields, and editable fields still holding the value their page arrived with, such as a hotel name in a results list), so a step can check it. A value the recorder typed is never shown.
 
 ## Requirements
 
@@ -39,8 +39,8 @@ Vanished messages
 Typing and read only fields (added 2026-12-19)
 - **AC-27**: When the recorder fills a text field, it clears the field and then presses each character, while recording and in the saved script. Date, time, `datetime-local`, month, week, color, and range inputs, and values longer than `type_max_chars` (200), are filled as before. On Tricentis, entering 3000 as the engine performance shows "Must be a number between 1 and 2000".
 - **AC-28**: A typed value is one action: one trace entry, and the two statements `clear()` and `pressSequentially(...)` on one line. The order check (AC-24) finds it by its `pressSequentially` statement, and a data driven template puts the marker in that statement.
-- **AC-29**: A visible `input` or `textarea` that is read only or disabled (`readonly`, `aria-readonly="true"`, or `:disabled`) is listed with `read_only: true` and its current value (at most 200 characters), and that value counts for ranking. The value of an editable field is never read. Neither is the value of a password or hidden input, read only or not.
-- **AC-30**: `assert_text` on a read only field passes only when the whole value equals the expected text, while recording and in the saved script (`toHaveValue`). On a mismatch the model is told the field's current value. `assert_text` on an editable field is refused with the reason, and no value is given.
+- **AC-29**: A visible `input` or `textarea` that is read only or disabled (`readonly`, `aria-readonly="true"`, or `:disabled`) is listed with `read_only: true` and its current value (at most 200 characters), also when that value is empty. A visible editable text field whose value is not empty and still equals the value its page arrived with (`value === defaultValue`) is listed with `prefilled: true` and that value. Both values count for ranking. The value of an editable field that was changed after the page loaded, by typing or by a script, is never read, and neither is the value of any field the recorder filled or typed into during the recording, whatever its `defaultValue` says. Neither is the value of a password or hidden input, read only or not. (Amended 2026-12-21: Adactin's hotel names are editable inputs that block typing with a script, not read only inputs.)
+- **AC-30**: `assert_text` on a field listed with a value (`read_only` or `prefilled`) passes only when the whole value equals the expected text within the 5 second wait, while recording and in the saved script (`toHaveValue`). On a mismatch the model is told the field's current value, unless a prefilled field's value has changed since the page loaded, when it is told only that. `assert_text` on any other editable field is refused with the reason, and no value is given.
 
 Trial run
 - **AC-9**: On a project marked as a safe test environment, each newly generated script of an approved test case runs once before generation finishes. A data driven script runs its first dataset only.
@@ -82,7 +82,7 @@ Build one step aware extractor on local Playwright to replace the DOM Distiller,
 - Type text values key by key by default, with no choice for the model (keep `fill` and add a `type` action the model can retry with, which depends on the model noticing the wrong message). Updated 2026-12-19, see rationale.
 - Switch back to `fill` above 200 characters, kept as a setting (always type, which makes a long comment box take seconds per run).
 - Only the live recorder types key by key (the prompts of `playwright_agent` and the grounded script service too, where no trial proves the change).
-- Read the value of read only and disabled fields only (also editable fields not typed into yet, which puts more test data in prompts).
+- Read the value of read only and disabled fields, and of editable fields whose value still equals the one the page arrived with (`value === defaultValue`), so a typed value is never read (amended 2026-12-21; read only fields alone missed Adactin, and tracking typed fields across pages costs more for the same result).
 - Check a read only field with `assert_text`, as an exact match saved as `toHaveValue('...')` (a "contains" match, saved as a regular expression that is harder to read; or a new `assert_value` action).
 - Refuse `assert_text` on an editable field (compare without showing the value, which allows checks of typed values but hides why they fail).
 - Leave saved scripts with `fill` lines alone until they are generated again (let self healing swap them, which adds a repair rule to spec 0011).
@@ -97,7 +97,7 @@ Reasoning, measurements, and options: see [rationale.md](rationale.md).
 
 | File | Change |
 |---|---|
-| `backend/services/page_extractor.py`, `page_extractor.js` | New. Collects, ranks, and limits elements. Lists the value of read only fields |
+| `backend/services/page_extractor.py`, `page_extractor.js` | New. Collects, ranks, and limits elements. Lists the value of read only fields and of prefilled editable fields |
 | `backend/services/message_watcher.py`, `message_watcher.js` | New. Remembers messages that appear while recording, and lists the vanished ones |
 | `backend/services/browser_request_policy.py` | New. The AC-7 rules: the inspection origin rule as a Playwright route, and the checks before a page is read |
 | `backend/services/browser_egress_proxy.py` | New. The local proxy that enforces the private address rule on every connection, for inspection and the recorder |
@@ -118,7 +118,7 @@ Reasoning, measurements, and options: see [rationale.md](rationale.md).
 
 `extract_page(page, focus_text, offset=0) -> PageState`, where `focus_text` is the current step for the recorder, and all steps of the selected cases for inspection.
 
-`PageState` holds `outline`, `elements`, `total`, `not_shown`, and `without_unique_selector`. Each element holds `ref` (`e1`, `e2`), `role`, `name`, `text`, `label`, `placeholder`, `type`, `options` (first 50), `rules` (`required`, `minlength`, `maxlength`, `min`, `max`, `pattern`), `selector`, `frame` (a list of iframe selectors, empty for the main page), and `match_count`. A read only field also holds `read_only: true` and `value` (see *Typing and read only fields*). It never holds the current value of an editable field.
+`PageState` holds `outline`, `elements`, `total`, `not_shown`, and `without_unique_selector`. Each element holds `ref` (`e1`, `e2`), `role`, `name`, `text`, `label`, `placeholder`, `type`, `options` (first 50), `rules` (`required`, `minlength`, `maxlength`, `min`, `max`, `pattern`), `selector`, `frame` (a list of iframe selectors, empty for the main page), and `match_count`. A read only field also holds `read_only: true` and `value`, and a prefilled editable field `prefilled: true` and `value` (see *Typing and read only fields*). It never holds the value of an editable field that changed after its page loaded.
 
 1. **Collect** up to 1,500 visible elements from the main page, open shadow roots, and same origin frames.
 2. **Rank** by shared words between `focus_text` and the name, label, placeholder, text, and nearest heading. Elements in an open dialog and fields of a visible form rank higher. Links in navigation and footers rank lower, unless the step names them. Ties keep page order.
@@ -148,26 +148,29 @@ Added 2026-12-19, from the two benchmark cases that still failed (see `verify.md
 
 Only the live recorder changes. `playwright_agent` and the grounded script service keep their prompts. Saved scripts keep their `fill` lines until they are generated again.
 
-**Read only values.** The extractor reads a field's value only when all of these hold:
-- the element is an `input` or a `textarea`
-- it is not `type="password"` and not `type="hidden"`
-- it matches `[readonly]`, `[aria-readonly="true"]`, or `:disabled` (a field inside a disabled `fieldset` counts)
-- its value is not empty
+**Read only values.** The extractor reads a field's value only for an `input` or a `textarea` that is not `type="password"` and not `type="hidden"`, in one of two cases:
+- **Read only.** It matches `[readonly]`, `[aria-readonly="true"]`, or `:disabled` (a field inside a disabled `fieldset` counts). The value may be empty: an empty read only field is listed with `value: ""`, so a check can wait for the app to write it.
+- **Prefilled** (added 2026-12-21). It is editable, its value is not empty, and `el.value === el.defaultValue` (for an `input`, the `value` attribute the page arrived with; for a `textarea`, its original text). Only text entry types count: an `input` with no `type`, or `text`, `search`, `email`, `tel`, `url`, or `number`, and `textarea`. Typing or `fill` changes `value` and not `defaultValue`, so on a plain page a typed field is never prefilled. A value a page script sets through the `value` property is not prefilled either; one it sets through the `value` attribute is. Three more conditions, all required:
+  - **Not typed by the recorder.** Some frameworks (React controlled inputs, for one) copy the typed text into the `value` attribute, so `defaultValue` follows the typing and the comparison alone would show a typed value. So the recorder marks every field it fills or types into, in two ways, and a marked field is never prefilled: in the page, the element joins a `WeakSet` the extractor reads (`window.__agenticTyped`, added by the recorder right before the action is sent); and in Python, the recorder keeps a per recording set of `(frame, selector)` for those fields, passed to `extract_page`, which covers a field the framework builds again as a new element. Both last for the whole recording, across page changes.
+  - **Not sensitive looking.** Its `autocomplete` is not `one-time-code`, `current-password`, or `new-password`, and its `name` and `id` do not contain `password`, `pin`, `otp`, `token`, or `secret` (case ignored).
+  - **Within the cap.** At most 20 prefilled fields per page read, taken in ranking order; the rest are listed without a value.
 
-Then the element gets `read_only: true` and `value`: the field's `value` as is, not trimmed or collapsed, so the model can copy it exactly. A value longer than 200 characters is cut and marked `value_cut: true`. The ranking adds the value's words to the name, label, and other words it compares with `focus_text`, so a step that names "Hotel Creek" ranks that field first. A value is never used to build a selector. The cut happens in `page_extractor.js`, so `value` and `value_cut` always agree. `PageElement` gains `read_only`, `value`, and `value_cut`, and all three join `_SHOWN_FIELDS`. `prompt_line` shows them when they are set, JSON encoded like the other fields, so newlines in a `textarea` value stay inside the string. Values are page text: they reach the model only through the existing masking (spec 0016), and they are treated as untrusted data like any other page text. The model may see a masked placeholder such as `<EMAIL_1>`. Its answer is restored before the recorder uses it, so the live check and the saved `toHaveValue` both hold the real text.
+  `select`, checkboxes, radios, `contenteditable` regions, and `date`, `time`, `datetime-local`, `month`, `week`, `range`, and `color` inputs are never prefilled, and `assert_text` on them stays refused as editable. A `number` input whose attribute differs from its cleaned value (such as `" 5"`) fails the comparison and is not listed, on purpose. A `textarea` whose original text holds `\r\n` is not listed either. Fields in same origin iframes and open shadow roots follow the same rules, and keep their `frame`.
 
-The recorder prompt gains one rule: an element with `"read_only": true` shows text the app wrote; check it with `assert_text` and its whole `value`.
+Then the element gets `read_only: true` or `prefilled: true`, and `value`: the field's `value` as is, not trimmed or collapsed, so the model can copy it exactly. A value longer than 200 characters is cut and marked `value_cut: true`. The ranking adds the value's words to the name, label, and other words it compares with `focus_text`, so a step that names "Hotel Creek" ranks that field first. A value is never used to build a selector. The cut happens in `page_extractor.js`, so `value` and `value_cut` always agree. `PageElement` gains `read_only`, `prefilled`, `value`, and `value_cut`, and all four join `_SHOWN_FIELDS`. A value's words rank with the same weight for read only and prefilled fields. An empty value adds nothing to ranking. `prompt_line` shows them when they are set, JSON encoded like the other fields, so newlines in a `textarea` value stay inside the string. Values are page text: they reach the model only through the existing masking (spec 0016), and they are treated as untrusted data like any other page text. The model may see a masked placeholder such as `<EMAIL_1>`. Its answer is restored before the recorder uses it, so the live check and the saved `toHaveValue` both hold the real text.
 
-**Checking a read only field.** For `assert_text` on an element listed with `read_only: true`, while recording:
-1. The live count check runs as for any check, then the element must be visible.
+The recorder prompt gains one rule: an element with `"read_only": true` or `"prefilled": true` shows text the app wrote; check it with `assert_text` and its whole `value`. A `prefilled` field can still be filled; once filled, it is listed without a value.
+
+**Checking a read only field.** For `assert_text` on an element listed with `read_only: true` or `prefilled: true`, while recording:
+1. The live count check runs as for any check, then the element must be visible. For a `prefilled` field, the recorder then resolves the field again through its locator and compares `input_value()` with its `defaultValue`, and checks it is not marked as typed. If either fails, the attempt fails at once with `e5 changed since the page loaded`, and no value is given.
 2. The recorder reads `locator.input_value()` every 200 ms until it equals the expected text exactly, or the 5 second action timeout passes.
-3. On a timeout, the attempt fails with `e5 holds "<current value, at most 200 characters>"`. The value comes from a read only field, which the model may already see.
-4. The saved line is `await expect(X).toHaveValue('<expected>');`. Playwright's `toHaveValue` with a string is an exact match too, so the two checks agree. The entry gets `read_only: true`, which `playwright_line` reads.
+3. On a timeout, the field is resolved again through its locator. The attempt fails with `e5 holds "<current value, at most 200 characters>"` for a read only field, or for a prefilled field whose value still equals its `defaultValue` and is not marked as typed (a near miss the model can correct). Otherwise it fails with `e5 changed since the page loaded`, and no value is given, because the new value may be typed text.
+4. The saved line is `await expect(X).toHaveValue('<expected>');`. Like any value check, it depends on the site's data when the script runs. Playwright's `toHaveValue` with a string is an exact match too, so the two checks agree. The entry gets `read_only: true`, which `playwright_line` reads. On a trace entry, `read_only` means "checked by the field's whole value", for a prefilled field too, so `playwright_line` and the templates need no new case.
 5. The expected text is used as the model gave it, with no trimming or collapsing of spaces. An empty expected text is refused, as for any `assert_text`.
 
 This branch runs before the vanished message path. A read only field is never `gone`, because the watcher follows messages and text, not fields. Self healing repair (spec 0011) rewrites locators only, so it never changes a `toHaveValue` expected value, and it never turns a typed line back into `fill`. The `toHaveValue` line is an `expect(`, so the assertion counts in `data_driven_script.py` and the repair gates include it.
 
-`assert_text` on an editable field (a field without `read_only`) is refused before anything is read: `e7 is an editable field; check a message or a read only field instead`. `assert_visible` works on any field, as today. Vanished checks stay text checks (`toContainText`), because the watcher follows messages and text, never fields.
+`assert_text` on an editable field listed without a value (neither `read_only` nor `prefilled`) is refused before anything is read: `e7 is an editable field; check a message or a read only field instead`. `assert_visible` works on any field, as today. Vanished checks stay text checks (`toContainText`), because the watcher follows messages and text, never fields.
 
 In a data driven template, a checked value that equals a recorded test data value of 3 or more characters is written as its marker, the same rule that already applies to checked text.
 
@@ -289,6 +292,9 @@ Outbound: `POST https://api.fetch.tinyfish.ai`, header `X-API-Key`, body `urls` 
 | Write the saved line | `typed`, `read_only` | The trace entry's own fields, set when the action ran |
 | Find a typed action in the script | The statement | The last statement of the action's `ts_playwright_code`, which is the `pressSequentially(...)` call |
 | List a read only field | `read_only`, `value`, `value_cut` | The field's `readonly`, `aria-readonly`, and `:disabled` state, and its `value` property, read by the extractor at extract time |
+| List a prefilled field | `prefilled`, `value`, `value_cut` | The field's `value` and `defaultValue` properties, compared by the extractor at extract time; its `type`, `autocomplete`, `name`, and `id`; and the recorder's typed marks |
+| Typed marks | Which fields were typed into | The recorder: each `fill` adds the element to `window.__agenticTyped` in the page, and its `(frame, selector)` to a Python set kept for the whole recording and passed to `extract_page` |
+| Say why a prefilled check failed | Changed or not | The field resolved again through its locator, its `input_value()` compared with its `defaultValue`, and the typed marks, read when the check starts and again when the 5 second wait ends |
 | Check a read only field while recording | The current value | `locator.input_value()`, read again every 200 ms until it matches or 5 seconds pass |
 | Check a read only field in the script | Expected text | The model's `value` in its `assert_text` decision, or the field's marker in a template |
 | Say a message was too brief | Duration | Sightings since the last action that share a word with the step and lasted under the limit |
@@ -406,6 +412,16 @@ Project settings gets a switch labelled "Read public pages with TinyFish", with 
 - A read only value of 250 characters → cut to 200 and marked `value_cut`, verifies **AC-29**
 - `assert_text` "Hotel Creek" on a field holding "Hotel Creek" → passes, and the saved script passes with `toHaveValue`. With "Hotel" → fails, and the model is told `holds "Hotel Creek"`, verifies **AC-30**
 - `assert_text` on an editable field → refused, and the reason holds no value, verifies **AC-30**
+- Adactin results page: `#hotel_name_0`, an editable `<input value="Hotel Creek" onkeypress="return Nothingonly(event)">` → listed `prefilled` with "Hotel Creek", and `assert_text` "Hotel Creek" saves `toHaveValue('Hotel Creek')`, verifies **AC-29**, **AC-30**
+- A text field the recorder typed "Paris" into, then the page read again → no value, no `prefilled`; `assert_text` on it is refused, verifies **AC-29**, **AC-30**
+- A field whose value a page script set through the `value` property, and a password input with a `value` attribute → no value, verifies **AC-29**
+- An empty read only field the app fills 2 seconds after a click → listed with `value: ""`, and `assert_text` with the full value passes within the 5 second wait, verifies **AC-29**, **AC-30**
+- A prefilled field the app changes before the check ends → the attempt fails with `changed since the page loaded`, and no value is given, verifies **AC-30**
+- A React style input that copies typed text into its `value` attribute: the recorder types "Paris", the page is read again → no value, no `prefilled`, although `value === defaultValue`, verifies **AC-29**
+- The same field built again as a new element after typing → still no value (the `(frame, selector)` mark), verifies **AC-29**
+- Prefilled fields named `pin`, `otp_code`, and one with `autocomplete="one-time-code"` → no value, verifies **AC-29**
+- 30 prefilled fields on one page → 20 listed with values, verifies **AC-29**
+- A prefilled field equal to its default but not to the expected text → fails with `holds "<value>"`, verifies **AC-30**
 - A `contenteditable` region is typed into → it holds the new text only, verifies **AC-27**
 - Letters typed into a `number` input → the attempt fails with `took none of the typed text`, verifies **AC-27**
 - `fill` on a read only field → refused with the reason, verifies **AC-29**
@@ -433,24 +449,26 @@ Ordered as a Tracer Bullet: one working path through the recorder and trial firs
 6b. [x] Type text values key by key in the recorder: the method choice, `playwright_line`, `type_max_chars`, the last statement match in `VanishedChecks`, and the template prompt rules. Then record the Tricentis case "Engine performance above the limit is rejected" again, satisfies **AC-27**, **AC-28**
 6c. [x] List read only field values in the extractor (ranking and `prompt_line` included), check them with `assert_text` and `toHaveValue`, refuse `assert_text` on editable fields, and add the prompt rule. First confirm on a signed in Adactin page that the hotel names are read only inputs. Then record "A hotel search lists matching hotels" again, satisfies **AC-29**, **AC-30**
 6d. [x] Describe typing and read only fields in `docs/agents.md` and the nested `backend/agents/AGENTS.md` and `backend/services/AGENTS.md`, satisfies **AC-27**, **AC-29**
+6e. List prefilled editable fields and empty read only fields in `page_extractor.js` and `PageElement` (with `prompt_line`, ranking, the sensitive field rule, and the cap of 20). Add the recorder's typed marks (the page `WeakSet` and the `(frame, selector)` set passed to `extract_page`). Allow `assert_text` on `prefilled` fields, with the check at start and at timeout and the `changed since the page loaded` reason, and update the prompt rule. Add the critical scenarios above (Chromium tests). Then record "A hotel search lists matching hotels" again and run it, satisfies **AC-29**, **AC-30**
+6f. Update `docs/agents.md`, `backend/services/AGENTS.md` (the `page_extractor` row), and `backend/agents/AGENTS.md` for prefilled fields, satisfies **AC-29**
 7. [x] Run the benchmark and record it beside the baseline. Reach the pass bar before starting slice 3, satisfies **AC-18**
 
 **Slice 3: site content for test data, read locally**
 
-8. Build the site content service with the local reader and cache, and pass its content to test data and recording, satisfies **AC-14**, **AC-15**, **AC-16**, **AC-17**
+8. [x] Build the site content service with the local reader and cache, and pass its content to test data and recording, satisfies **AC-14**, **AC-15**, **AC-16**, **AC-17**
 
 **Slice 4: TinyFetch**
 
 9. With a real key, fetch the three benchmark sites once and record whether `id`, `name`, options, and field rules survive. If they do not, TinyFetch supplies names only, satisfies **AC-16**
-10. Add the column, migration, project fields, audit entry, and settings switch, satisfies **AC-12**
-11. Add the TinyFetch client with the send rules, fallback, and pause, satisfies **AC-13**, **AC-14**
-12. Update `providers.md`, `data-flow.md`, `retention.md`, `system-description.md`, the API and workflow documents, and the nested `AGENTS.md` files, satisfies **AC-19**
+10. [x] Add the column, migration, project fields, audit entry, and settings switch, satisfies **AC-12**
+11. [x] Add the TinyFetch client with the send rules, fallback, and pause, satisfies **AC-13**, **AC-14**
+12. [x] Update `providers.md`, `data-flow.md`, `retention.md`, `system-description.md`, the API and workflow documents, and the nested `AGENTS.md` files, satisfies **AC-19**
 
 ## Migration plan
 
 **Strategy**: replace directly, guarded by the benchmark.
 **Phases**: slices 1 and 2 ship together or one after the other, then slice 3, then slice 4. Each works without the next.
-**Rollback**: revert the slice. `script_trial.enabled: false` turns trials off without a release. Reverting tasks 4a and 4b removes vanished messages without touching the rest. Task 6a has no switch on purpose: turning it off would reopen the redirect hole. If it breaks a site, revert it and treat that as an open security issue. Tasks 6b and 6c revert on their own. Setting `type_max_chars: 0` makes every value filled again, without a release. An empty `TINYFISH_API_KEY` turns TinyFetch off everywhere. The new column can stay unused.
+**Rollback**: revert the slice. `script_trial.enabled: false` turns trials off without a release. Reverting tasks 4a and 4b removes vanished messages without touching the rest. Task 6a has no switch on purpose: turning it off would reopen the redirect hole. If it breaks a site, revert it and treat that as an open security issue. Tasks 6b, 6c, and 6e revert on their own (reverting 6e alone brings back read only fields only, and Adactin's hotel check fails again). Setting `type_max_chars: 0` makes every value filled again, without a release. An empty `TINYFISH_API_KEY` turns TinyFetch off everywhere. The new column can stay unused.
 **Risks**: existing scripts are not changed, so they keep old selectors, and `fill` lines, until generated again. Typing can open a site's suggestion list as each key lands, which `fill` did not. The next step's page read sees that list, like a person would, but a script that worked with `fill` may need a step that closes it.
 
 ## Consequences
@@ -476,7 +494,10 @@ Ordered as a Tracer Bullet: one working path through the recorder and trial firs
 - Typed lines are longer than `fill` lines, and typing takes a little longer per field.
 - A typed value can trigger suggestion lists and checks on each key that `fill` used to skip. That is closer to a person, but it can change how a site behaves for a recording that used to work.
 - Scripts written by other paths still use `fill`, so they can miss key press checks the recorder now catches.
-- Read only values add a little page text to each prompt.
+- Read only and prefilled values add a little page text to each prompt. A page with many prefilled fields (a long settings form) adds more.
+- A prefilled value can hold personal data from the test account (a saved email address). It reaches the model only through the existing masking (spec 0016), as read only values do.
+- The recorder now keeps state about the fields it typed into, for the whole recording, because `defaultValue` alone is not safe on sites that copy typed text into the attribute. A field it typed into can never be value checked later in the same recording, even after the page shows a new value there.
+- A value a page script writes through the `value` property is not listed, so such a field still cannot be checked unless it is read only.
 - A read only value longer than 200 characters cannot be checked as a whole while recording.
 - A step cannot check what was typed into an editable field.
 - A template keeps the typing method of its recorded value, so a much longer value in a later dataset is typed key by key, and that run is slower.

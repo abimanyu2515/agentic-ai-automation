@@ -85,6 +85,15 @@ def _lookup(host: str) -> list[str]:
     return list(dict.fromkeys(result[4][0] for result in results))
 
 
+def is_public_host(host: str, lookup=_lookup) -> bool:
+    """True when the host resolves, and only to public addresses. The target host gets no exception."""
+    try:
+        addresses = lookup(host)
+    except (OSError, UnicodeError):
+        return False  # a failed lookup counts as private
+    return bool(addresses) and not any(is_private_address(address) for address in addresses)
+
+
 @dataclass(frozen=True)
 class HostInfo:
     private: bool
@@ -154,6 +163,10 @@ class RequestPolicy:
     def mark(self) -> tuple[int, int]:
         """A point in time, for `failure_reason`. Take it right before a load or an action."""
         return len(self._refusals), len(self._navigations)
+
+    def navigated_since(self, mark: tuple[int, int]) -> bool:
+        """Whether the main page started loading another page since `mark`."""
+        return len(self._navigations) > mark[1]
 
     def failure_reason(self, mark: tuple[int, int], url: str = "") -> Optional[str]:
         """The private address reason, when a host refused since `mark` is the host of `url`
