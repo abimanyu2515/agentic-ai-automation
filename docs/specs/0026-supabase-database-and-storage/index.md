@@ -234,8 +234,8 @@ Ordered as a Tracer Bullet: first the app on Supabase, then one file kind throug
 6. [x] Videos and traces with range reads, then reports with rebuild after expiry, satisfies **AC-7**, **AC-10**, **AC-17**
 7. [x] Visual images, baselines, and accessibility shots, including approve, revert, and the baseline download error, satisfies **AC-7**, **AC-14**
 8. [x] Retries and the startup sweep, local copy removal, the space limit, the daily bucket check, deletion of runs and projects, bug draft references, and Jira uploads, satisfies **AC-11**, **AC-12**, **AC-15**, **AC-16**, **AC-18**
-9. The remaining fields of the storage route and the card in the settings Admin tab, satisfies **AC-19**
-10. Documents: `providers.md` (a Supabase row with a new `hosting` kind in `test_compliance_docs.py`), `data-flow.md`, `retention.md` (files move from Gaps to a limit that cites `config:storage.retention_days`, active baselines stay as a gap), `system-description.md`, `docs/api.md`, and the README, satisfies **AC-23**
+9. [x] The remaining fields of the storage route and the card in the settings Admin tab, satisfies **AC-19**
+10. [x] Documents: `providers.md` (a Supabase row with a new `hosting` kind in `test_compliance_docs.py`), `data-flow.md`, `retention.md` (files move from Gaps to a limit that cites `config:storage.retention_days`, active baselines stay as a gap), `system-description.md`, `docs/api.md`, and the README, satisfies **AC-23**
 
 ## Migration plan
 

@@ -1,5 +1,6 @@
 """Spec 0026, task 8: retries, local copies, the space limit, the daily check,
 deleting runs, and bug evidence. Storage is a fake. No test reaches Supabase."""
+import json
 import logging
 import os
 import time
@@ -195,6 +196,53 @@ def test_old_run_folders_go_and_the_kept_ones_stay(run_folders):
     assert artifact_manager.remove_old_run_folders(cutoff) == 2
     assert [path.exists() for path in gone] == [False, False]
     assert all(path.exists() for path in kept)
+
+
+def test_finished_workspace_runs_in_the_active_list_still_go(run_folders):
+    """The workspace keeps its last 50 runs in active_executions.json, finished
+    ones too. Only a run that has not finished keeps its folder."""
+    statuses = {
+        "run-done": "completed", "run-failed": "failed", "run-stopped": "stopped",
+        "run-queued": "queued", "run-running": "running", "run-paused": "paused",
+    }
+    folders = {name: run_folders.folder(run_folders.public, name) for name in statuses}
+    active = {name: {"id": name, "metadata": {"status": status}} for name, status in statuses.items()}
+    (run_folders.public / "active_executions.json").write_text(json.dumps(active), encoding="utf-8")
+
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+    assert artifact_manager.remove_old_run_folders(cutoff) == 3
+    assert {name for name, path in folders.items() if path.exists()} == {"run-queued", "run-running", "run-paused"}
+
+
+@pytest.mark.parametrize("entry", [{}, {"metadata": {}}, {"metadata": "broken"}, "broken", None])
+def test_a_workspace_run_with_no_readable_status_keeps_its_folder(run_folders, entry):
+    """covers: AC-12. When the status can't be read, the run counts as in progress."""
+    folder = run_folders.folder(run_folders.public, "run-unknown")
+    (run_folders.public / "active_executions.json").write_text(json.dumps({"run-unknown": entry}), encoding="utf-8")
+
+    assert artifact_manager.remove_old_run_folders(datetime.now(timezone.utc)) == 0
+    assert folder.exists()
+
+
+def test_a_finished_workspace_run_younger_than_the_cutoff_stays(run_folders):
+    """covers: AC-12. A finished run loses only its protection, not its 24 hours."""
+    folder = run_folders.folder(run_folders.public, "run-just-done", age=time.time())
+    active = {"run-just-done": {"metadata": {"status": "completed"}}}
+    (run_folders.public / "active_executions.json").write_text(json.dumps(active), encoding="utf-8")
+
+    assert artifact_manager.remove_old_run_folders(datetime.now(timezone.utc) - timedelta(hours=24)) == 0
+    assert folder.exists()
+
+
+def test_the_orphan_sweep_still_keeps_every_listed_workspace_run(run_folders):
+    """The orphan sweep has no age. A finished workspace run may not have its
+    execution record yet, so it stays until the 24 hour cleanup takes it."""
+    folder = run_folders.folder(run_folders.public, "run-done")
+    active = {"run-done": {"metadata": {"status": "completed"}}}
+    (run_folders.public / "active_executions.json").write_text(json.dumps(active), encoding="utf-8")
+
+    artifact_manager.remove_orphaned_run_folders(set(), set())
+    assert folder.exists()
 
 
 def test_no_run_folder_goes_when_the_active_list_cant_be_read(run_folders):
@@ -407,3 +455,66 @@ def test_an_old_draft_with_a_plain_path_still_attaches(tmp_path):
     assert _read_attachment(str(path)) == ("trace.zip", b"zip")
     old_draft = BugReport(project_id=uuid4(), execution_id=uuid4(), title="t", attachments=[str(path)])
     assert _removed_evidence_note(old_draft) is None
+
+
+# ---------------------------------------------------------------- the storage card (AC-19)
+
+def test_storage_usage_counts_stored_waiting_and_failing_files(service, shot, storage):
+    _stored(service, 3)
+    _capture(service, shot)
+    _, failing = _capture(service, shot, "step-02.png")
+    storage.is_down = True
+    for _ in range(MAX_UPLOAD_ATTEMPTS):
+        service.upload(failing.id)
+    usage = service.storage_usage()
+    assert usage["used_bytes"] == 3 * KB, "only stored files use space"
+    assert usage["quota_bytes"] == get_settings().storage.quota_mb * KB * KB
+    assert (usage["pending"], usage["failed"]) == (1, 1)
+
+
+def test_storage_usage_is_all_zero_with_no_files(service):
+    """covers: AC-19. A fresh install shows an empty bar, not an error."""
+    usage = service.storage_usage()
+    assert (usage["used_bytes"], usage["pending"], usage["failed"]) == (0, 0, 0)
+    assert usage["quota_bytes"] > 0
+
+
+def test_count_by_status_adds_up_every_status_it_is_given(service, shot, storage):
+    _stored(service, 1)
+    _capture(service, shot)
+    assert service.repo.count_by_status(RunFileStatus.PENDING, RunFileStatus.STORED) == 2
+    assert service.repo.count_by_status(RunFileStatus.FAILED) == 0
+
+
+def test_the_storage_route_shows_the_space_used_and_no_address_or_key(sign_in, service, monkeypatch):
+    """covers: AC-19. The numbers come from the run files, and nothing secret goes out."""
+    from fastapi.testclient import TestClient
+
+    from backend.main import app
+
+    _stored(service, 2)
+    answer = TestClient(app).get("/api/v1/settings/storage", headers=sign_in("Admin").headers).json()
+    assert answer["used_bytes"] == 2 * KB
+    assert answer["quota_bytes"] == service.quota_bytes
+    assert not any(isinstance(value, str) and "://" in value for value in answer.values()), "no address in the answer"
+    assert not any("key" in name or "url" in name for name in answer), "no address or key field"
+
+
+def test_the_storage_route_shows_the_last_cleanup(sign_in, service, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend.main import app
+
+    client = TestClient(app)
+    monkeypatch.setitem(run_file_worker._last_cleanup, "at", None)
+    monkeypatch.setitem(run_file_worker._last_cleanup, "error", None)
+    before = client.get("/api/v1/settings/storage", headers=sign_in("Admin").headers).json()
+    assert (before["last_cleanup_at"], before["last_cleanup_error"]) == (None, None)
+
+    monkeypatch.setattr(service, "expire_due", lambda: (_ for _ in ()).throw(RuntimeError("down")))
+    for step in ("free_space", "remove_local_copies", "remove_old_run_folders"):
+        monkeypatch.setattr(service, step, lambda: 0)
+    monkeypatch.setattr(service, "retry_uploads", lambda: [])
+    run_file_worker.run_cleanup(service, daily=False)
+    after = client.get("/api/v1/settings/storage", headers=sign_in("Superadmin").headers).json()
+    assert after["last_cleanup_at"] and after["last_cleanup_error"] == "Failed: expire"

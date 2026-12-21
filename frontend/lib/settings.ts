@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import type { Me } from '@/lib/api/auth';
 import type { Project, ProjectSettings } from '@/lib/api/projects';
-import type { Permission, PermissionMatrix, Settings, SettingsUpdate } from '@/lib/api/settings';
+import type { Permission, PermissionMatrix, Settings, SettingsUpdate, StorageStatus } from '@/lib/api/settings';
+import { formatBytes } from '@/lib/documents';
 import { type Need, can } from '@/lib/permissions';
 
 // Master Settings (spec 0014, task 11): the rules of the old Settings view in
@@ -12,6 +13,8 @@ export interface SettingsTab {
   label: string;
   /** All of them, the permissions of the routes the tab reads. */
   needs: Need[];
+  /** Opens the tab even without `needs`, for a part of it only this one may see. */
+  orNeeds?: Need;
 }
 
 export const SETTINGS_TABS: SettingsTab[] = [
@@ -21,12 +24,14 @@ export const SETTINGS_TABS: SettingsTab[] = [
   { id: 'rbac', label: 'Access Rights (RBAC)', needs: ['Roles.view', 'Permissions.view'] },
   { id: 'users', label: 'User Management', needs: ['Users.view'] },
   { id: 'audit', label: 'Audit Logs', needs: ['Settings.view'] },
-  // The only action here needs Settings.edit, so the tab is hidden without it (AC-10).
-  { id: 'admin', label: 'Admin Controls', needs: ['Settings.edit'] },
+  // The demo reset needs Settings.edit (spec 0014, AC-10). The storage card is for
+  // Admin and Superadmin only (spec 0026, AC-19). The tab shows each part to whoever may see it.
+  { id: 'admin', label: 'Admin Controls', needs: ['Settings.edit'], orNeeds: 'Admin' },
 ];
 
 export const settingsTab = (id: string) => SETTINGS_TABS.find((tab) => tab.id === id) ?? null;
-export const canOpenTab = (user: Pick<Me, 'role' | 'permissions'>, tab: SettingsTab) => tab.needs.every((need) => can(user, need));
+export const canOpenTab = (user: Pick<Me, 'role' | 'permissions'>, tab: SettingsTab) =>
+  tab.needs.every((need) => can(user, need)) || (!!tab.orNeeds && can(user, tab.orNeeds));
 
 /** A project is deleted only after its name is typed. Outer spaces and letter case don't count. */
 export const confirmsDelete = (typed: string, name: string) => {
@@ -292,4 +297,36 @@ export function projectSettings(values: ProjectSettingsValues): ProjectSettings 
     visual_threshold_percent: values.visualThreshold,
     visual_mask_selectors: maskSelectors(values.masks),
   };
+}
+
+// ---------------------------------------------------------------- storage card (spec 0026, AC-19)
+
+export const STORAGE_PLACE = { local: 'Local disk', supabase: 'Supabase' } as const;
+export const NO_CLEANUP_YET = 'Not yet since the last restart';
+
+export interface StorageSummary {
+  used: string;
+  /** 0 to 100, for the bar. Can pass 100 only on the label. */
+  percent: number;
+  label: string;
+  tone: 'ok' | 'warn' | 'full';
+}
+
+/** Space used against the quota. Above 80 percent a warning is logged, above 90 the oldest files go (AC-15). */
+export function storageSummary(status: Pick<StorageStatus, 'used_bytes' | 'quota_bytes'>): StorageSummary {
+  const exact = status.quota_bytes > 0 ? (status.used_bytes * 100) / status.quota_bytes : 0;
+  const percent = Math.round(exact);
+  return {
+    used: `${formatBytes(status.used_bytes)} of ${formatBytes(status.quota_bytes)}`,
+    percent: Math.min(100, Math.max(0, exact)),
+    label: `${percent}%`,
+    tone: exact > 90 ? 'full' : exact > 80 ? 'warn' : 'ok',
+  };
+}
+
+export function lastCleanup(status: Pick<StorageStatus, 'last_cleanup_at' | 'last_cleanup_error'>): string {
+  if (!status.last_cleanup_at) return NO_CLEANUP_YET;
+  const date = new Date(status.last_cleanup_at);
+  const when = Number.isNaN(date.getTime()) ? status.last_cleanup_at : date.toLocaleString();
+  return status.last_cleanup_error ? `${when}. ${status.last_cleanup_error}` : when;
 }

@@ -150,6 +150,12 @@ class RunFileRepository:
         with _session() as session:
             return int(session.execute(query).scalar_one())
 
+    def count_by_status(self, *statuses: RunFileStatus) -> int:
+        with _session() as session:
+            return int(session.execute(
+                select(func.count(RunFileDB.id)).where(RunFileDB.status.in_([status.value for status in statuses]))
+            ).scalar_one())
+
     def oldest_stored_with_expiry(self, now: datetime, limit: int) -> list[RunFile]:
         """The files to delete first when space runs out. Active baselines never are."""
         return self._all(

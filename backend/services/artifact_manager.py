@@ -131,15 +131,31 @@ class ArtifactManager:
 _KEPT_RUN_FOLDERS = frozenset({"visual", SESSIONS_ROOT.name, VALIDATION_ROOT.name})
 
 
-def _workspace_run_ids(public_root: Path) -> set[str] | None:
-    """The runs the workspace still tracks, or None when its list can't be read."""
+# Statuses of a workspace run that has ended (frontend/lib/playwright/execution-queue.ts).
+_FINISHED_WORKSPACE_STATUSES = frozenset({"completed", "failed", "stopped"})
+
+
+def _workspace_run_ids(public_root: Path, *, unfinished_only: bool = False) -> set[str] | None:
+    """The runs the workspace still tracks, or None when its list can't be read.
+    The workspace keeps its last 50 runs there, finished ones too, so
+    `unfinished_only` drops runs whose status says they ended. A run with no
+    readable status counts as unfinished."""
     path = public_root / "active_executions.json"
     try:
-        return set(json.loads(path.read_text(encoding="utf-8")))
+        active = json.loads(path.read_text(encoding="utf-8"))
+        ids = set(active)
     except FileNotFoundError:
         return set()
     except (OSError, ValueError, TypeError):
         return None
+    if unfinished_only and isinstance(active, dict):
+        ids = {run_id for run_id in ids if _workspace_run_status(active[run_id]) not in _FINISHED_WORKSPACE_STATUSES}
+    return ids
+
+
+def _workspace_run_status(execution: Any) -> str | None:
+    metadata = execution.get("metadata") if isinstance(execution, dict) else None
+    return metadata.get("status") if isinstance(metadata, dict) else None
 
 
 def remove_orphaned_run_folders(execution_ids: set[str], test_case_ids: set[str]) -> None:
@@ -163,7 +179,7 @@ def remove_old_run_folders(cutoff: datetime) -> int:
     run list can't be read, every folder stays."""
     from backend.services.playwright_runner import ARTIFACTS_ROOT
 
-    workspace_ids = _workspace_run_ids(PUBLIC_ARTIFACTS_ROOT)
+    workspace_ids = _workspace_run_ids(PUBLIC_ARTIFACTS_ROOT, unfinished_only=True)
     if workspace_ids is None:
         logger.warning("The workspace run list can't be read, so no run folder was removed")
         return 0

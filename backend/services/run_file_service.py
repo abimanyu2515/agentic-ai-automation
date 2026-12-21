@@ -281,6 +281,15 @@ class RunFileService:
     def quota_bytes(self) -> int:
         return self._config.quota_mb * 1024 * 1024
 
+    def storage_usage(self) -> dict[str, int]:
+        """Space used, the quota, and files waiting or failing, for the storage card (AC-19)."""
+        return {
+            "used_bytes": self.repo.stored_bytes(),
+            "quota_bytes": self.quota_bytes,
+            "pending": self.repo.count_by_status(RunFileStatus.PENDING),
+            "failed": self.repo.count_by_status(RunFileStatus.FAILED),
+        }
+
     def _percent_of_quota(self, percent: int) -> int:
         return self.quota_bytes * percent // 100
 

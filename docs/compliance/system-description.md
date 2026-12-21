@@ -27,6 +27,7 @@ Users are the organisation's own staff, signed in with an account (spec 0009). P
 - **Script containment (spec 0014).** Generated scripts run without the server's environment and secrets, and can reach only what they need.
 - **LLM guardrails (spec 0016).** Every LLM call passes through one guard that masks personal data and vault values before the prompt leaves the server (on by default; test domains, allowed domains, and the project's own host stay readable, see [providers.md](providers.md)), removes invisible characters that can hide instructions, and refuses an oversized prompt. LangSmith traces receive the masked text only.
 - **Credentials** live encrypted in the vault and reach a run only through environment variables.
+- **Run file limit (spec 0026).** Screenshots, videos, traces, reports, and visual and accessibility images of runs are deleted after 7 days, or earlier when they fill the storage quota. Only approved visual baselines in use are kept. Files can live on this machine or in a private Supabase Storage bucket, and the database can be a hosted Supabase one. Only the backend holds the Supabase address and key; browsers read files through the app with the usual login and project checks. Admins and Superadmins see space used, files waiting or failing to upload, and the last cleanup on the Storage card in Settings.
 
 Where data goes and which outside services receive it: [data-flow.md](data-flow.md) and [providers.md](providers.md).
 

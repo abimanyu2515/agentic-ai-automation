@@ -36,9 +36,9 @@ Tasks 5 and 8 (task 8 is at the end). Add the steps of the other tasks as they l
 
 ## Commands
 
-- [ ] `pytest -q backend/tests/test_run_files.py backend/tests/test_compliance_docs.py` → all pass → AC-7 to AC-10, AC-13, AC-16, AC-22
-- [ ] `pnpm --dir frontend test` → all pass → AC-10, AC-16
-- [ ] `alembic current` → `d8a4f6c2e170 (head)` → AC-2
+- [x] `pytest -q backend/tests/test_run_files.py backend/tests/test_compliance_docs.py` → all pass → AC-7 to AC-10, AC-13, AC-16, AC-22
+- [x] `pnpm --dir frontend test` → all pass → AC-10, AC-16
+- [x] `alembic current` → `d8a4f6c2e170 (head)` → AC-2
 
 ## Acceptance criteria coverage
 
@@ -74,4 +74,27 @@ Tasks 5 and 8 (task 8 is at the end). Add the steps of the other tasks as they l
 
 ### Commands
 
-- [ ] `pytest -q backend/tests/test_run_file_cleanup.py backend/tests/test_run_files.py backend/tests/test_accessibility_bugs.py` → all pass → AC-11, AC-12, AC-15, AC-16, AC-18
+- [x] `pytest -q backend/tests/test_run_file_cleanup.py backend/tests/test_run_files.py backend/tests/test_accessibility_bugs.py` → all pass → AC-11, AC-12, AC-15, AC-16, AC-18
+
+## Tasks 9 and 10: the storage card and documents
+
+### UI / manual
+
+- [x] Sign in as Superadmin, open Settings, Admin Controls → a Storage card with the space bar, "X of 1 GB used", Files, Database, Waiting to upload, Failing to upload, and Last cleanup, above the Danger zone → AC-19
+- [x] Sign in as the seeded Admin (no `Settings.edit`) → the Admin Controls tab opens with the Storage card only, no Danger zone → AC-19
+- [x] Sign in as Tester, Project Manager, and Stakeholder → no Admin Controls tab, and `GET /api/v1/settings/storage` answers 403 → AC-19
+- [ ] Right after a backend restart → Last cleanup says "Not yet since the last restart". About 30 seconds later, Refresh → a date and time → AC-19
+
+### Value sources
+
+- [ ] Space used → equals `SELECT sum(size_bytes) FROM run_files WHERE status = 'stored'`; a pending file does not count → AC-19
+- [ ] Quota → change `storage.quota_mb` to 2048 and restart → the card says 2 GB → AC-19
+- [ ] Waiting and Failing → equal the counts of `pending` and `failed` rows; stop storage during a run and the waiting count rises → AC-19
+- [ ] Database → `Supabase` only when the `DATABASE_URL` host ends in `supabase.co` or `supabase.com`, otherwise `Local disk` → AC-19
+- [ ] Last cleanup error → make a cleanup step fail → the line ends in "Failed: <step>" in red → AC-19
+
+### Commands
+
+- [x] `pytest -q backend/tests/test_compliance_docs.py backend/tests/test_supabase_database.py backend/tests/test_run_file_cleanup.py` → all pass → AC-19, AC-23
+- [x] `pnpm --dir frontend test` → `task-11-settings.test.ts` passes, including the storage card tests → AC-19
+- [ ] Read `docs/api.md` (Read Storage Status), the README configuration table, `retention.md`, and `system-description.md` → each matches the behavior above → AC-23
