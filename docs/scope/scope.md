@@ -36,7 +36,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 23 | One database session per request | Platform reliability | done |
 | 24 | Next.js frontend and workspace | Frontend platform | in-progress |
 | 25 | Dashboard activity feed | Frontend platform | in-progress |
-| 26 | Supabase database and run file storage | Platform reliability | in-progress |
+| 26 | Supabase database and run file storage | Platform reliability | done |
 
 ## Existing product
 
@@ -380,7 +380,7 @@ Both dashboards show a "who did what, when" timeline of the project's meaningful
 
 ## Hosting and storage
 
-### 26. Supabase database and run file storage · in-progress
+### 26. Supabase database and run file storage · done
 Move the app from local PostgreSQL to Supabase, starting with empty tables, and store every run file (screenshots, videos, traces, visual and accessibility images, reports) in private Supabase Storage for 7 days.
 **Done when:** the app runs on Supabase with its schema under Alembic, files from every run path upload in the background and open through the app with today's access checks, files are deleted at 7 days or earlier when space runs out, active visual baselines are kept, expired runs say so, and automated tests never reach Supabase.
 - [x] Design it (spec): `/architect supabase database and storage`

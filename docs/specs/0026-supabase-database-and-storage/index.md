@@ -1,7 +1,7 @@
 # 0026. Move the database and all run files to Supabase, with a 7 day file limit
 
 **Date**: 2026-12-17
-**Status**: In Progress
+**Status**: Accepted
 
 ## Summary
 
