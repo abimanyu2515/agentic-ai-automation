@@ -101,9 +101,11 @@ from fastapi import FastAPI, HTTPException, Body, Query, status, BackgroundTasks
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse, FileResponse
 from fastapi.responses import JSONResponse, RedirectResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
-from backend.config.settings import get_settings
+from backend.config.settings import RefinementConfig, get_settings
+from backend.models.quality import ArtifactType, GenerationFeedback
+from backend.services.generation_feedback_service import get_generation_feedback_service
 from backend.models.golden import (
     GoldenCaseInput,
     GoldenImportConfirm,
@@ -599,6 +601,8 @@ def _test_case_response(tc, renderer: ScriptRenderer | None = None, latest_heals
         script_validation_diagnostic=tc.script_validation_diagnostic,
         groundedness_score=getattr(tc, "groundedness_score", None),
         unsupported_claims=list(getattr(tc, "unsupported_claims", None) or []),
+        quality_report=getattr(tc, "quality_report", None),
+        script_quality_report=getattr(tc, "script_quality_report", None),
         generated_at=tc.generated_at,
         ai_provenance=getattr(tc, "ai_provenance", None) or {},
         reviewer=getattr(tc, "reviewer", None),
@@ -637,7 +641,8 @@ def resolve_scenario_response(s) -> ScenarioResponse:
         last_jira_sync_at=getattr(s, "last_jira_sync_at", None),
         last_jira_sync_status=getattr(s, "last_jira_sync_status", None),
         last_jira_sync_error=getattr(s, "last_jira_sync_error", None),
-        jira_sync_retry_count=getattr(s, "jira_sync_retry_count", 0)
+        jira_sync_retry_count=getattr(s, "jira_sync_retry_count", 0),
+        quality_report=getattr(s, "quality_report", None),
     )
 
 def resolve_project_response(p, all_projects=None) -> ProjectResponse:
@@ -1895,6 +1900,17 @@ def get_scenarios(project_id: UUID, user: UserDB = Depends(require_project_permi
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@app.get("/api/v1/projects/{project_id}/generation-feedback", response_model=list[GenerationFeedback])
+def list_generation_feedback(
+    project_id: UUID,
+    artifact_type: ArtifactType | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    user: UserDB = Depends(require_project_permission("TestCases", "view")),
+):
+    """Reviewer decisions and edits on generated output, newest first (spec 0027)."""
+    return get_generation_feedback_service().list(project_id, artifact_type, limit)
+
+
 def _approval_audit(db: Session, user_id: UUID, project_id: UUID, module: str):
     """Who approved, rejected, or reset an approval (spec 0015, AC-7). `feed`
     carries the activity feed keywords (summary, record) the service adds."""
@@ -1926,6 +1942,9 @@ def update_scenario(
         reviewer=reviewer_name(user),
         editor=reviewer_name(user),
         audit=_approval_audit(db, user.id, project_id, "SCENARIO"),
+        project_id=project_id,
+        feedback=data.feedback,
+        user_id=user.id,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Scenario not found")
@@ -2472,6 +2491,9 @@ def update_test_case(
         reviewer=reviewer_name(user),
         editor=reviewer_name(user),
         audit=_approval_audit(db, user.id, project_id, "TESTCASE"),
+        project_id=project_id,
+        feedback=data.feedback,
+        user_id=user.id,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Test case not found")
@@ -2565,6 +2587,7 @@ def update_test_case_script(
     updated = project_service.update_test_case_script(
         test_case_id, payload.script, editor=reviewer_name(user),
         audit=_approval_audit(db, user.id, project_id, "TESTCASE"),
+        project_id=project_id, user_id=user.id,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Test case not found")
@@ -2612,6 +2635,8 @@ def read_settings(user: UserDB | None = Depends(workspace_or_permission("Setting
             "duplicate_similarity_threshold": settings.evaluation.duplicate_similarity_threshold,
             "relevance_rejection_threshold": settings.evaluation.relevance_rejection_threshold,
         },
+        # Spec 0027: score, refine, and rescore generated output before review.
+        "refinement": settings.refinement.model_dump(),
         "playwright": {
             "base_url": settings.playwright.base_url,
             "browser": settings.playwright.browser,
@@ -2679,9 +2704,15 @@ def save_settings(
         if "provider" in llm_payload and not (llm_payload.get("provider") or "").strip():
             raise HTTPException(status_code=422, detail="LLM provider cannot be blank. Pick OpenAI, Groq, Nvidia, Gemini, Ollama, or Anthropic.")
         overrides = {}
-        for section in ["llm", "workflow", "browser", "rag", "evaluation", "playwright", "jira"]:
+        for section in ["llm", "workflow", "browser", "rag", "evaluation", "refinement", "playwright", "jira"]:
             if section in payload:
                 overrides[section] = payload[section]
+        if "refinement" in overrides:
+            # Spec 0027: a value out of range answers 422 and saves nothing.
+            try:
+                overrides["refinement"] = RefinementConfig.model_validate(overrides["refinement"]).model_dump()
+            except ValidationError as exc:
+                raise HTTPException(status_code=422, detail=f"Invalid refinement settings: {exc.errors()[0]['msg']}")
         if isinstance(overrides.get("rag"), dict):
             overrides["rag"] = knowledge_settings_overrides(overrides["rag"])
 

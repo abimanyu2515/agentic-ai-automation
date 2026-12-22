@@ -347,3 +347,26 @@ describe('storage card', () => {
     expect(canOpenTab(role('Admin', []), tab)).toBe(true);
   });
 });
+
+describe('quality refinement settings (spec 0027)', () => {
+  test('a server without refinement settings fills the form with the defaults', () => {
+    const values = generalValues(settings);
+    expect(values.refineEnabled).toBe('true');
+    expect(values.refineTarget).toBe(95);
+    expect(values.refineIterations).toBe(3);
+  });
+
+  test('saving always sends the whole refinement section', () => {
+    const values = generalValues(settings);
+    const update = settingsUpdate({ ...values, refineEnabled: 'false', refineScripts: 'false', refineIterations: 0 });
+    expect(update.refinement.enabled).toBe(false);
+    expect(update.refinement.max_iterations).toBe(0);
+    expect(update.refinement.artifacts).toEqual({ scenarios: true, test_cases: true, bug_reports: true, scripts: false });
+  });
+
+  test('a target above 100 or a fractional retry limit is refused', () => {
+    const values = generalValues(settings);
+    expect(generalSchema.safeParse({ ...values, refineTarget: 120 }).success).toBe(false);
+    expect(generalSchema.safeParse({ ...values, refineIterations: 1.5 }).success).toBe(false);
+  });
+});

@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { LoadError, PageHeader, PageLoading } from '@/components/page';
 import { useCan } from '@/components/shell/providers';
 import { AiLabel } from '@/components/ai-label';
+import { QualityBadge } from '@/components/quality-badge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -206,6 +207,7 @@ function BugDetail({ projectId, report, onClose }: { projectId: string; report: 
           {report.ai_provenance?.draft
             ? <AiLabel provenance={report.ai_provenance.draft} label="AI draft" />
             : <Badge variant="outline">Written from rules, not by AI</Badge>}
+          <QualityBadge report={report.quality_report} />
         </CardTitle>
         <Button variant="ghost" size="icon-sm" aria-label="Close the bug report" onClick={onClose}><XIcon /></Button>
       </CardHeader>

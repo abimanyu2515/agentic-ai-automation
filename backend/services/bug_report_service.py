@@ -83,6 +83,14 @@ class _DuplicateSearch(BaseModel):
     search_terms: list[str] = Field(default_factory=list)
 
 
+def _user_id(actor) -> UUID | None:
+    """The user id an audit actor names, or None for an agent or a name."""
+    try:
+        return UUID(str(actor))
+    except (TypeError, ValueError):
+        return None
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -211,8 +219,11 @@ class BugReportService:
 
     def __init__(
         self, llm_service=None, bug_repo=None, project_repo=None, jira_service=None, vault=None,
-        accessibility_repo=None,
+        accessibility_repo=None, refiner=None, feedback=None,
     ):
+        # Spec 0027: score and refine LLM drafts before review, and learn from reviewers.
+        self._refiner = refiner
+        self._feedback = feedback
         self._accessibility_repo = accessibility_repo
         self._llm_service = llm_service
         self._bug_repo = bug_repo
@@ -229,6 +240,30 @@ class BugReportService:
 
             self._llm_service = LLMService(role="analysis", agent="bug_reporting_agent")
         return self._llm_service
+
+    @property
+    def refiner(self):
+        if self._refiner is None:
+            from backend.services.quality_refinement import get_quality_refinement_service
+
+            self._refiner = get_quality_refinement_service()
+        return self._refiner
+
+    @property
+    def feedback(self):
+        if self._feedback is None:
+            from backend.services.generation_feedback_service import get_generation_feedback_service
+
+            self._feedback = get_generation_feedback_service()
+        return self._feedback
+
+    def _record_feedback(self, report: BugReport, decision, *, reason=None, changes=None, user_id=None) -> None:
+        from backend.models.quality import ArtifactType
+
+        self.feedback.record(
+            report.project_id, ArtifactType.BUG_REPORT, report.id, decision,
+            reason=reason, changes=changes, quality_report=report.quality_report, user_id=user_id,
+        )
 
     @property
     def bug_repo(self):
@@ -517,9 +552,14 @@ class BugReportService:
 
         patterns = secret_patterns(project_id, test_case, self._vault)
         with collect_provenance() as provenance:
-            content, from_llm = self._generate(result, test_case, retrieved_context, patterns)
+            content, from_llm, refinement = self._generate(
+                result, test_case, retrieved_context, patterns, project_id=project_id,
+            )
         # Only an LLM-written draft is labelled AI; the rule fallback is not (spec 0017).
         ai_provenance = provenance_field("draft", provenance.result()) if from_llm else {}
+        quality_report, refined_by = refinement
+        if refined_by is not None:
+            ai_provenance = provenance_field("draft", refined_by)
         scenario_id = getattr(test_case, "scenario_id", None)
         scenario = self._safe(lambda: self.project_repo.get_scenario(scenario_id)) if scenario_id else None
 
@@ -541,6 +581,7 @@ class BugReportService:
             occurrences=[occurrence],
             created_by=actor,
             ai_provenance=ai_provenance,
+            quality_report=quality_report,
             **content,
         )
         self.bug_repo.save(report)
@@ -573,11 +614,18 @@ class BugReportService:
         logger.info("Bug report reused: report_id=%s execution_id=%s", report.id, result.id)
         return report
 
-    def _generate(self, result, test_case, retrieved_context, patterns) -> tuple[dict, bool]:
-        """The draft content, and whether the LLM wrote it."""
+    def _generate(
+        self, result, test_case, retrieved_context, patterns, project_id: UUID | None = None,
+    ) -> tuple[dict, bool, tuple]:
+        """The draft content, whether the LLM wrote it, and the refinement (spec 0027):
+        its quality report and the provenance of the refine call that wrote the kept
+        version, each None when there is none. Only an LLM draft is refined."""
         steps = list(getattr(test_case, "steps", None) or [])
+        refinement = (None, None)
         try:
             from backend.agents.knowledge_context import with_project_knowledge
+            from backend.models.quality import ArtifactType
+            from backend.services.generation_feedback_service import with_reviewer_feedback
 
             prompt = load_prompt(
                 DRAFT_PROMPT,
@@ -595,6 +643,8 @@ class BugReportService:
                 run_history=_block(self._history_text(result), "No earlier runs"),
             )
             prompt = with_project_knowledge(clean(prompt, patterns), retrieved_context)
+            lessons = self.feedback.lessons(project_id, ArtifactType.BUG_REPORT)
+            prompt = with_reviewer_feedback(prompt, clean(lessons, patterns))
             started = time.perf_counter()
             draft = self.llm_service.structured_generate(user=prompt, response_model=_BugReportDraft)
             seconds = time.perf_counter() - started
@@ -613,12 +663,34 @@ class BugReportService:
                 ai=True,
             )
             from_llm = True
+            content, refinement = self._refine(content, result, test_case, patterns, lessons)
         except Exception as exc:
             logger.warning("Bug report LLM draft failed, using the fallback: %s", exc)
             record_activity("Bug Reporter", "The LLM draft failed · using the run's own failure details")
             content = self._fallback(result, test_case, steps)
             from_llm = False
-        return self._normalize(content, patterns), from_llm
+        return self._normalize(content, patterns), from_llm, refinement
+
+    def _refine(self, content: dict, result, test_case, patterns, lessons: str) -> tuple[dict, tuple]:
+        from backend.services.quality_refinement import BugReportAdapter, RefinementContext
+
+        facts = "\n".join([
+            f"Test case: {getattr(test_case, 'title', None) or 'Unknown test case'}",
+            f"Test steps: {_block(list(getattr(test_case, 'steps', None) or []), 'N/A')}",
+            f"Test expected result: {_block(getattr(test_case, 'expected_result', None), 'N/A')}",
+            f"Failing step: {_block(result.failing_step, 'Unknown')}",
+            f"Root cause analysis: {_block(result.root_cause_summary, 'Not analysed')}",
+            f"Error message: {_block(result.error_message, 'No error message captured')}",
+            f"Environment: {_block([f'{k}: {v}' for k, v in self._environment(result).items()], 'Unknown')}",
+        ])
+        outcome = self.refiner.optimize(
+            [content], BugReportAdapter(clean(facts, patterns)), self.llm_service,
+            RefinementContext(lessons=clean(lessons, patterns)),
+        )
+        summary = outcome.summary("bug report")
+        if summary:
+            record_activity("Bug Reporter", summary, ai=True)
+        return outcome.items[0], (outcome.reports[0], outcome.provenance[0])
 
     @staticmethod
     def _fallback(result, test_case, steps) -> dict:
@@ -692,6 +764,7 @@ class BugReportService:
         )
         patterns = secret_patterns(project_id, test_case, self._vault)
         merged = {field: getattr(report, field) for field in EDITABLE_FIELDS}
+        before = dict(merged)
         merged.update({k: v for k, v in patch.items() if k in EDITABLE_FIELDS and v is not None})
         changed = False
         for field, value in self._normalize(merged, patterns).items():
@@ -702,6 +775,15 @@ class BugReportService:
         report.touch()
         self.bug_repo.save(report)
         logger.info("Bug report edited: report_id=%s by=%s", report.id, actor)
+        if changed:
+            from backend.models.quality import FeedbackDecision
+            from backend.services.generation_feedback_service import changed_fields
+
+            self._record_feedback(
+                report, FeedbackDecision.EDITED,
+                changes=changed_fields(before, {f: getattr(report, f) for f in EDITABLE_FIELDS}),
+                user_id=_user_id(actor),
+            )
         return report
 
     def dismiss(self, project_id: UUID, report_id: UUID, reason: str, actor: str) -> BugReport:
@@ -713,6 +795,9 @@ class BugReportService:
         report.touch()
         self.bug_repo.save(report)
         logger.info("Bug report dismissed: report_id=%s by=%s", report.id, actor)
+        from backend.models.quality import FeedbackDecision
+
+        self._record_feedback(report, FeedbackDecision.DISMISSED, reason=report.dismiss_reason, user_id=_user_id(actor))
         return report
 
     def mark_resolved_by_jira_key(self, jira_key: str) -> int:
@@ -745,6 +830,11 @@ class BugReportService:
         project = self._safe(lambda: self.project_repo.get_project(project_id))
         project_key = getattr(project, "jira_project_key", None) or self.jira_service.config.project_key or "QA"
         report.submitted_by = actor
+        if actor != "auto":
+            from backend.models.quality import FeedbackDecision
+
+            # A person filing the draft is an approval of it (spec 0027).
+            self._record_feedback(report, FeedbackDecision.SUBMITTED, user_id=user_id or _user_id(actor))
         try:
             duplicate = self._find_duplicate(report, project_key)
             if duplicate:

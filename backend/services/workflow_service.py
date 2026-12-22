@@ -94,6 +94,7 @@ def _test_case_generation_lock(
 class WorkflowService:
     def __init__(
         self, inspector=None, script_generator=None, template_recorder=None, trial_service=None, site_content=None,
+        quality_refiner=None, script_refine_llm=None,
     ):
         # Read only page inspector for grounded script generation; injectable for tests.
         self.inspector = inspector
@@ -105,6 +106,9 @@ class WorkflowService:
         self.trial_service = trial_service
         # Reads the project's pages for test data and recording (spec 0025); injectable for the same reason.
         self.site_content = site_content
+        # Scores and refines recorded scripts (spec 0027); injectable so tests skip the LLM.
+        self.quality_refiner = quality_refiner
+        self.script_refine_llm = script_refine_llm
 
     @property
     def repo(self):
@@ -567,12 +571,73 @@ class WorkflowService:
             )[:500]
 
     def _try_and_save(
-        self, project_id: UUID, project, requirement, test_case: TestCase, started: GenerationStart
+        self, project_id: UUID, project, requirement, test_case: TestCase, started: GenerationStart,
+        *, score_recorded: bool = False,
     ) -> TestCase:
-        """Run a new script once, then save it with the result (spec 0025, AC-9 to AC-11, AC-20)."""
+        """Run a new script once, then save it with the result (spec 0025, AC-9 to AC-11, AC-20).
+
+        `score_recorded` judges a recorded script after its trial (spec 0027,
+        AC-8a), so a script the trial repaired is the one scored and refined.
+        """
         trial = self.trial_service or ScriptTrialService(self.repo)
         trial.check(project, requirement, test_case, started)
+        if score_recorded:
+            self._refine_recorded_script(project_id, project, test_case, trial, started)
         return self._save_new_script(project_id, test_case, started)
+
+    def _refine_recorded_script(
+        self, project_id: UUID, project, test_case: TestCase, trial: ScriptTrialService, started: GenerationStart,
+    ) -> None:
+        """Spec 0027, AC-8a: a recorded script that passed its trial is refined,
+        and a rewrite replaces it only when it scores higher and passes a trial
+        run of its own, so the saved script is still verified on the live page.
+        A script that did not pass (or was not tried) has nothing to verify a
+        rewrite against, so it is only scored. A new report always replaces the
+        old one, which described another script; with the check off, the old one
+        is cleared."""
+        from backend.agents.playwright_agent import _looks_like_valid_code
+        from backend.models.quality import ArtifactType
+        from backend.services.generation_feedback_service import get_generation_feedback_service
+        from backend.services.llm import LLMService
+        from backend.services.quality_refinement import (
+            RefinementContext,
+            ScriptAdapter,
+            get_quality_refinement_service,
+        )
+
+        refiner = self.quality_refiner or get_quality_refinement_service()
+        framework = (test_case.automation_framework or "playwright").lower()
+        recorded = test_case.playwright_script or ""
+        verified = test_case.script_validation_status == ScriptValidationStatus.VALIDATED
+        adapter = ScriptAdapter(
+            test_case, framework,
+            looks_valid=lambda candidate: _looks_like_valid_code(candidate, framework),
+            verify=lambda candidate: trial.passes(project, test_case, candidate, started),
+        )
+        if verified:
+            refine_llm = self.script_refine_llm or LLMService(role="generation", agent="script_generator_agent")
+            lessons = get_generation_feedback_service().lessons(project_id, ArtifactType.SCRIPT)
+            outcome = refiner.optimize([recorded], adapter, refine_llm, RefinementContext(lessons=lessons))
+        else:
+            outcome = refiner.score([recorded], adapter)
+        report = outcome.reports[0]
+        test_case.script_quality_report = report
+        if report is None:
+            return
+        if outcome.items[0] != recorded:
+            test_case.playwright_script = outcome.items[0]
+            stamp(test_case, "script", outcome.provenance[0])
+        below = "" if report.final_score >= report.target_score else f" · below target {report.target_score:.0f}"
+        if report.best_iteration:
+            how = f"refined and passed its trial run · scored {report.initial_score:.0f} → {report.final_score:.0f}"
+        elif verified:
+            how = f"scored {report.final_score:.0f} of 100 · no rewrite scored higher and passed a trial run, so the recorded script is kept"
+        else:
+            how = (
+                f"scored {report.final_score:.0f} of 100 · score only, because the recorded script did not pass "
+                "a trial run to check a rewrite against"
+            )
+        record_activity("Script Quality Judge", f'"{test_case.title}": recorded script {how}{below}', True)
 
     def _save_new_script(self, project_id: UUID, test_case: TestCase, started: GenerationStart) -> TestCase:
         if test_case.script_validation_status == ScriptValidationStatus.UNVERIFIED:
@@ -1107,7 +1172,7 @@ class WorkflowService:
         test_case.automation_framework = automation_framework
         test_case.playwright_script = script
         stamp(test_case, "script", provenance.result())
-        return self._try_and_save(project_id, project, requirement, test_case, started)
+        return self._try_and_save(project_id, project, requirement, test_case, started, score_recorded=True)
 
     @staticmethod
     def _has_full_test_data(test_case: TestCase) -> bool:

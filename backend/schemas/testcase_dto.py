@@ -3,6 +3,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 from backend.models.ai_provenance import AIProvenance
 from backend.models.common import Priority
+from backend.models.quality import QualityReport
 from backend.models.test_case import TestCaseStatus, EvaluationStatus, ScriptValidationStatus
 
 
@@ -17,6 +18,8 @@ class TestCaseUpdate(BaseModel):
     evaluation_status: EvaluationStatus | None = None
     evaluation_reason: str | None = None
     record_video: bool | None = None
+    # What the reviewer wants changed; kept as feedback for later generations (spec 0027).
+    feedback: str | None = Field(default=None, max_length=1000)
 
 
 class ScriptHealResponse(BaseModel):
@@ -58,6 +61,9 @@ class TestCaseResponse(BaseModel):
     script_validation_diagnostic: str | None = None
     groundedness_score: float | None = None
     unsupported_claims: list[str] = Field(default_factory=list)
+    # Spec 0027: score before and after refinement, of the content and of the script.
+    quality_report: QualityReport | None = None
+    script_quality_report: QualityReport | None = None
     generated_at: datetime
     ai_provenance: dict[str, AIProvenance] = Field(default_factory=dict)
     reviewer: str | None = None

@@ -57,7 +57,7 @@ _store_folder = tempfile.TemporaryDirectory(prefix="agentic-tests-", ignore_clea
 os.environ["SQLITE_FALLBACK_URL"] = f"sqlite:///{Path(_store_folder.name, 'fallback.db').as_posix()}"
 
 from backend.repository import (
-    accessibility_repository, bug_report_repository, chat_repository, golden_repository,
+    accessibility_repository, bug_report_repository, chat_repository, feedback_repository, golden_repository,
     healing_digest_repository, healing_run_store, project_repository, script_heal_store, visual_repository,
 )
 from backend.services import report_service, vault_service, workspace_paths
@@ -68,6 +68,7 @@ for _module, _name in (
     (accessibility_repository, "ACCESSIBILITY_STORE_PATH"),
     (bug_report_repository, "BUG_REPORT_STORE_PATH"),
     (chat_repository, "CHAT_STORE_PATH"),
+    (feedback_repository, "FEEDBACK_STORE_PATH"),
     (golden_repository, "GOLDEN_STORE_PATH"),
     (healing_digest_repository, "HEALING_DIGEST_STORE_PATH"),
     (healing_run_store, "HEALING_RUN_STORE_PATH"),
@@ -627,6 +628,18 @@ def _no_script_trials():
     ScriptTrialService.enabled = property(lambda self: bool(self._enabled))
     yield
     ScriptTrialService.enabled = original
+
+
+@pytest.fixture(autouse=True)
+def _no_quality_refinement():
+    """Generated output is not scored or refined (spec 0027), so the stub LLMs need no
+    judge answers. A test of refinement passes `QualityRefinementService(enabled=True)`."""
+    from backend.services.quality_refinement.engine import QualityRefinementService
+
+    original = QualityRefinementService.enabled
+    QualityRefinementService.enabled = property(lambda self: bool(self._enabled))
+    yield
+    QualityRefinementService.enabled = original
 
 
 @pytest.fixture(autouse=True)

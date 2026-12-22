@@ -98,6 +98,11 @@ def _provenance_out(item) -> dict:
     }
 
 
+def _report_out(report) -> dict | None:
+    """A quality report as plain JSON for its column (spec 0027)."""
+    return report.model_dump(mode="json") if report is not None else None
+
+
 def _get_val(x):
     if x is None:
         return None
@@ -697,6 +702,7 @@ class PostgresProjectRepository(ProjectRepository):
                     priority=_get_val(s.priority),
                     confidence=s.confidence,
                     ai_provenance=_provenance_out(s),
+                    quality_report=_report_out(s.quality_report),
                     approved=s.approved,
                     rejected=s.rejected,
                     path_type=s.path_type,
@@ -719,6 +725,7 @@ class PostgresProjectRepository(ProjectRepository):
                 db_sc.priority = _get_val(s.priority)
                 db_sc.confidence = s.confidence
                 db_sc.ai_provenance = _provenance_out(s)
+                db_sc.quality_report = _report_out(s.quality_report)
                 db_sc.approved = s.approved
                 db_sc.rejected = s.rejected
                 db_sc.path_type = s.path_type
@@ -775,6 +782,7 @@ class PostgresProjectRepository(ProjectRepository):
         db_sc.priority = _get_val(scenario.priority)
         db_sc.confidence = scenario.confidence
         db_sc.ai_provenance = _provenance_out(scenario)
+        db_sc.quality_report = _report_out(scenario.quality_report)
         db_sc.approved = scenario.approved
         db_sc.rejected = scenario.rejected
         db_sc.path_type = scenario.path_type
@@ -884,6 +892,8 @@ class PostgresProjectRepository(ProjectRepository):
                     groundedness_score=tc.groundedness_score,
                     unsupported_claims=tc.unsupported_claims,
                     ai_provenance=_provenance_out(tc),
+                    quality_report=_report_out(tc.quality_report),
+                    script_quality_report=_report_out(tc.script_quality_report),
                 )
                 session.add(db_tc)
             else:
@@ -916,6 +926,8 @@ class PostgresProjectRepository(ProjectRepository):
                 db_tc.groundedness_score = tc.groundedness_score
                 db_tc.unsupported_claims = tc.unsupported_claims
                 db_tc.ai_provenance = _provenance_out(tc)
+                db_tc.quality_report = _report_out(tc.quality_report)
+                db_tc.script_quality_report = _report_out(tc.script_quality_report)
                 db_tc.is_deleted = False
         self._flush_or_commit()
 
@@ -954,6 +966,8 @@ class PostgresProjectRepository(ProjectRepository):
         db_tc.groundedness_score = test_case.groundedness_score
         db_tc.unsupported_claims = test_case.unsupported_claims
         db_tc.ai_provenance = _provenance_out(test_case)
+        db_tc.quality_report = _report_out(test_case.quality_report)
+        db_tc.script_quality_report = _report_out(test_case.script_quality_report)
         self._flush_or_commit()
         return test_case
 

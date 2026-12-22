@@ -25,6 +25,7 @@ Some inputs are never stored, so they have no limit. A golden case file uploaded
 | Golden scoring run progress (in memory) | 3600 seconds | `backend.services.golden_scoring_jobs:FINISHED_JOB_TTL_SECONDS` |
 | Jira defect details cache (in memory) | 300 seconds | `backend.services.defect_cache:DEFECT_CACHE_TTL_SECONDS` |
 | Site content of project pages: names, dropdown options, and field rules, never field values (in memory, per project, at most 200 pages; whether read locally or by TinyFish; cleared when the target URL changes or TinyFetch is switched off) | 3600 seconds | `config:site_reader.cache_ttl_seconds` |
+| Reviewer feedback on generated output (decisions, reasons, and changed fields of scenarios, test cases, scripts, and bug drafts, spec 0027), per project and artifact type; the oldest is dropped on insert, and all of it is deleted with the project | 500 entries | `config:refinement.feedback_retention_per_project` |
 | Prompts and answers held by LLM providers | set by the provider | `external` |
 | Traces held by LangSmith | set by the provider | `external` |
 | Page addresses and page content held by TinyFish (its documentation does not say how long) | set by the provider | `external` |

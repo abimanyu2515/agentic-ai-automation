@@ -5,6 +5,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CheckIcon, ChevronRightIcon, DownloadIcon, XIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { AiLabel } from '@/components/ai-label';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { QualityBadge } from '@/components/quality-badge';
+import { RejectWithFeedback } from '@/components/reject-with-feedback';
 import { ReviewNotes } from '@/components/review-notes';
 import { useCan } from '@/components/shell/providers';
 import {
@@ -60,11 +63,17 @@ export function TestCaseList(props: ListProps) {
   // Deciding needs the approve permission as well as the edit one (spec 0015, AC-6).
   const canDecide = useCanDecide();
   const section = useRef<HTMLElement>(null);
+  // A reviewer's reason for one reject, sent with it (spec 0027).
+  const feedbackFor = useRef(new Map<string, string>());
 
   const { selected, select, reasons, isSaving, decide } = useDecisions({
     mutationKey: ['decide-test-cases', projectId],
     save: async (id, decision) => {
-      const saved = await updateTestCase(projectId, id, { evaluation_status: decision === 'approve' ? 'approved' : 'rejected' });
+      const feedback = decision === 'reject' ? feedbackFor.current.get(id) : undefined;
+      feedbackFor.current.delete(id);
+      const saved = await updateTestCase(projectId, id, {
+        evaluation_status: decision === 'approve' ? 'approved' : 'rejected', ...(feedback ? { feedback } : {}),
+      });
       client.setQueryData<TestCase[]>(keys.testCases(projectId), (list) => list?.map((item) => (item.id === id ? saved : item)));
     },
     onSettled: () => client.invalidateQueries({ queryKey: keys.testCases(projectId) }),
@@ -152,7 +161,10 @@ export function TestCaseList(props: ListProps) {
                     onExport={() => exportCsv([testCase])}
                     reason={reasons.get(testCase.id) ?? null}
                     isSaving={isSaving}
-                    onDecide={(decision) => decide([testCase.id], decision)}
+                    onDecide={(decision, feedback) => {
+                      if (feedback) feedbackFor.current.set(testCase.id, feedback);
+                      decide([testCase.id], decision);
+                    }}
                     golden={golden && goldenMatchOf(golden, testCase.id)}
                   />
                 );
@@ -177,7 +189,8 @@ interface RowProps {
   /** Why the last decision was not saved. */
   reason: string | null;
   isSaving: boolean;
-  onDecide: (decision: 'approve' | 'reject') => void;
+  /** `feedback` is the reviewer's reason for a reject, if they gave one. */
+  onDecide: (decision: 'approve' | 'reject', feedback?: string) => void;
   /** This row's golden match, or null when the column is hidden. */
   golden: GoldenMatch | null;
 }
@@ -222,7 +235,10 @@ function TestCaseRows(props: RowProps) {
             <ChevronRightIcon aria-hidden className={isOpen ? 'mt-0.5 size-4 shrink-0 rotate-90' : 'mt-0.5 size-4 shrink-0'} />
             {title}
           </button>
-          <div className="mt-1 ml-6"><AiLabel provenance={testCase.ai_provenance?.steps} unknownIsAI /></div>
+          <div className="mt-1 ml-6 flex flex-wrap gap-1">
+            <AiLabel provenance={testCase.ai_provenance?.steps} unknownIsAI />
+            <QualityBadge report={testCase.quality_report} />
+          </div>
           {isQueue && (
             <p className="mt-1 ml-6 text-muted-foreground">
               {requirement ? requirementLabel(requirement) : 'Unknown requirement'}{scenario && ` · ${scenario.scenario_name}`}
@@ -233,7 +249,12 @@ function TestCaseRows(props: RowProps) {
         <TableCell>
           <div className="flex flex-col items-start gap-1">
             <Badge variant={EVALUATION[evaluation].variant}>{EVALUATION[evaluation].label}</Badge>
-            <span className="font-mono text-xs text-muted-foreground">Score {Math.round(testCase.confidence * 100)}%</span>
+            <Tooltip>
+              <TooltipTrigger render={<span className="cursor-help font-mono text-xs text-muted-foreground" tabIndex={0} />}>
+                Confidence {Math.round(testCase.confidence * 100)}%
+              </TooltipTrigger>
+              <TooltipContent>The generator&apos;s own rating of this test case. The Quality badge is the independent check.</TooltipContent>
+            </Tooltip>
             {evaluation === 'approved' && testCase.reviewer && (
               <span className="text-xs text-muted-foreground">
                 by {testCase.reviewer}{testCase.approved_at && ` on ${new Date(testCase.approved_at).toLocaleDateString()}`}
@@ -261,6 +282,11 @@ function TestCaseRows(props: RowProps) {
             <TestCaseDetails
               projectId={projectId} testCase={testCase} requirement={requirement} isQueue={isQueue} decisionButtons={decisionButtons}
             />
+            {canDecide && evaluation !== 'approved' && evaluation !== 'rejected' && (
+              <div className="pb-2">
+                <RejectWithFeedback title={title} disabled={isSaving} onReject={(feedback) => onDecide('reject', feedback)} />
+              </div>
+            )}
           </TableCell>
         </TableRow>
       )}
@@ -298,7 +324,10 @@ function TestCaseDetails({ projectId, testCase, requirement, isQueue, decisionBu
       <div className="grid grid-cols-[2fr_1fr] gap-4">
         <Detail title="Automation script">
           {testCase.playwright_script && (
-            <div className="mb-2"><AiLabel provenance={testCase.ai_provenance?.script} label="AI script" /></div>
+            <div className="mb-2 flex flex-wrap gap-1">
+              <AiLabel provenance={testCase.ai_provenance?.script} label="AI script" />
+              <QualityBadge report={testCase.script_quality_report} label="Script quality" />
+            </div>
           )}
           {requirement
             ? <ScriptActions projectId={projectId} requirementId={requirement.id} testCase={testCase} />

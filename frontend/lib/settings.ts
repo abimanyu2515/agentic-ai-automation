@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { Me } from '@/lib/api/auth';
 import type { Project, ProjectSettings } from '@/lib/api/projects';
-import type { Permission, PermissionMatrix, Settings, SettingsUpdate, StorageStatus } from '@/lib/api/settings';
+import type { Permission, PermissionMatrix, Refinement, Settings, SettingsUpdate, StorageStatus } from '@/lib/api/settings';
 import { formatBytes } from '@/lib/documents';
 import { type Need, can } from '@/lib/permissions';
 
@@ -63,6 +63,20 @@ export const LLM_ROLE_LABELS: Record<string, string> = {
 const fraction = (label: string) => z.number({ error: `${label} must be a number.` })
   .min(0, `${label} must be from 0 to 1.`).max(1, `${label} must be from 0 to 1.`);
 const yesNo = z.enum(['true', 'false']);
+const whole = (label: string, min: number, max: number) => z.number({ error: `${label} must be a number.` })
+  .int(`${label} must be a whole number.`).min(min, `${label} must be from ${min} to ${max}.`).max(max, `${label} must be from ${min} to ${max}.`);
+const between = (label: string, min: number, max: number) => z.number({ error: `${label} must be a number.` })
+  .min(min, `${label} must be from ${min} to ${max}.`).max(max, `${label} must be from ${min} to ${max}.`);
+
+export const REFINEMENT_ENABLED = [['true', 'On: score and refine before review'], ['false', 'Off: send output to review as generated']] as const;
+export const FEEDBACK_IN_PROMPTS = [['true', 'Learn from reviewer feedback'], ['false', 'Do not add feedback to prompts']] as const;
+
+/** Spec 0027 defaults, for a server that does not send `refinement` yet. */
+export const REFINEMENT_DEFAULTS: Refinement = {
+  enabled: true, target_score: 95, max_iterations: 3, min_gain: 1, time_budget_seconds: 240,
+  artifacts: { scenarios: true, test_cases: true, bug_reports: true, scripts: true },
+  feedback_in_prompts: true, feedback_examples: 8, feedback_retention_per_project: 500,
+};
 
 export const generalSchema = z.object({
   llmProvider: z.string().min(1, 'Choose an LLM provider.'),
@@ -75,6 +89,18 @@ export const generalSchema = z.object({
   evaluationThreshold: fraction('The evaluation threshold'),
   duplicateThreshold: fraction('The duplicate threshold'),
   rejectionFloor: fraction('The rejection floor'),
+  refineEnabled: yesNo,
+  refineTarget: between('The target score', 1, 100),
+  refineIterations: whole('The retry limit', 0, 10),
+  refineMinGain: between('The minimum gain', 0, 100),
+  refineBudget: between('The time budget', 1, 3600),
+  refineScenarios: yesNo,
+  refineTestCases: yesNo,
+  refineBugReports: yesNo,
+  refineScripts: yesNo,
+  feedbackInPrompts: yesNo,
+  feedbackExamples: whole('The number of feedback examples', 0, 50),
+  feedbackRetention: whole('The feedback kept per project', 10, 10000),
   browserType: z.string().min(1),
   headless: yesNo,
   ragEnabled: yesNo,
@@ -94,6 +120,8 @@ export type GeneralValues = z.infer<typeof generalSchema>;
 /** The form, filled from `GET /settings` with the old view's defaults. Keys are never shown. */
 export function generalValues(settings: Settings): GeneralValues {
   const jira = settings.jira;
+  const refine = settings.refinement ?? REFINEMENT_DEFAULTS;
+  const flag = (value: boolean) => (value ? 'true' : 'false');
   return {
     llmProvider: settings.llm.provider || 'openai',
     llmModel: settings.llm.model || '',
@@ -105,6 +133,18 @@ export function generalValues(settings: Settings): GeneralValues {
     evaluationThreshold: settings.workflow.evaluation_threshold ?? 0.75,
     duplicateThreshold: settings.evaluation.duplicate_similarity_threshold ?? 0.75,
     rejectionFloor: settings.evaluation.relevance_rejection_threshold ?? 0.3,
+    refineEnabled: flag(refine.enabled),
+    refineTarget: refine.target_score,
+    refineIterations: refine.max_iterations,
+    refineMinGain: refine.min_gain,
+    refineBudget: refine.time_budget_seconds,
+    refineScenarios: flag(refine.artifacts.scenarios),
+    refineTestCases: flag(refine.artifacts.test_cases),
+    refineBugReports: flag(refine.artifacts.bug_reports),
+    refineScripts: flag(refine.artifacts.scripts),
+    feedbackInPrompts: flag(refine.feedback_in_prompts),
+    feedbackExamples: refine.feedback_examples,
+    feedbackRetention: refine.feedback_retention_per_project,
     browserType: settings.browser.type || 'chromium',
     headless: settings.browser.headless ? 'true' : 'false',
     ragEnabled: settings.rag.enabled ? 'true' : 'false',
@@ -140,6 +180,23 @@ export function settingsUpdate(values: GeneralValues): SettingsUpdate {
     evaluation: {
       duplicate_similarity_threshold: values.duplicateThreshold,
       relevance_rejection_threshold: values.rejectionFloor,
+    },
+    // Sent every time: PUT /settings replaces the whole override file.
+    refinement: {
+      enabled: values.refineEnabled === 'true',
+      target_score: values.refineTarget,
+      max_iterations: values.refineIterations,
+      min_gain: values.refineMinGain,
+      time_budget_seconds: values.refineBudget,
+      artifacts: {
+        scenarios: values.refineScenarios === 'true',
+        test_cases: values.refineTestCases === 'true',
+        bug_reports: values.refineBugReports === 'true',
+        scripts: values.refineScripts === 'true',
+      },
+      feedback_in_prompts: values.feedbackInPrompts === 'true',
+      feedback_examples: values.feedbackExamples,
+      feedback_retention_per_project: values.feedbackRetention,
     },
     rag: {
       enabled: values.ragEnabled === 'true',

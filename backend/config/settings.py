@@ -58,6 +58,31 @@ class WorkflowConfig(BaseModel):
     evaluation_threshold: float = 0.75
 
 
+class RefinementArtifactsConfig(BaseModel):
+    """Which generated outputs are scored and refined before review (spec 0027)."""
+    scenarios: bool = True
+    test_cases: bool = True
+    bug_reports: bool = True
+    scripts: bool = True
+
+
+class RefinementConfig(BaseModel):
+    """Score, refine, and rescore generated output before a person reviews it (spec 0027).
+
+    Off restores the earlier behavior exactly: no judge or refine calls and no quality report."""
+    enabled: bool = True
+    target_score: float = Field(default=95.0, ge=1.0, le=100.0)
+    # 0 scores the output once and never refines it.
+    max_iterations: int = Field(default=3, ge=0, le=10)
+    # A round that adds less than this is a plateau, and the loop stops.
+    min_gain: float = Field(default=1.0, ge=0.0, le=100.0)
+    time_budget_seconds: float = Field(default=240.0, gt=0)
+    artifacts: RefinementArtifactsConfig = RefinementArtifactsConfig()
+    feedback_in_prompts: bool = True
+    feedback_examples: int = Field(default=8, ge=0, le=50)
+    feedback_retention_per_project: int = Field(default=500, ge=10, le=10000)
+
+
 class GuardrailsConfig(BaseModel):
     """What every LLM call is checked for before it leaves the server (spec 0016)."""
     pii_masking: bool = True
@@ -422,6 +447,7 @@ class Settings(BaseSettings):
     browser: BrowserConfig = BrowserConfig()
     rag: RAGConfig = RAGConfig()
     evaluation: EvaluationConfig = EvaluationConfig()
+    refinement: RefinementConfig = RefinementConfig()
     playwright: PlaywrightConfig = PlaywrightConfig()
     page_extraction: PageExtractionConfig = PageExtractionConfig()
     script_trial: ScriptTrialConfig = ScriptTrialConfig()

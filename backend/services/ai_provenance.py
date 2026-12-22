@@ -114,3 +114,16 @@ def mark_edited(item, key: str, user: str | None) -> None:
         "edited_by": user or "unknown", "edited_at": datetime.now(timezone.utc),
     })
     item.ai_provenance = current
+
+
+def note_provenance(provenance: AIProvenance | None) -> None:
+    """Note a finished call's model and prompts in the open record, as if it ran
+    here. Used when a later call (spec 0027 refinement) wrote the kept content."""
+    record = _current.get()
+    if record is None or provenance is None:
+        return
+    record.note_call(provenance.role, provenance.model)
+    with record._lock:
+        for entry in provenance.prompts:
+            if entry not in record._prompts:
+                record._prompts.append(entry)

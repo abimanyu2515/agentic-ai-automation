@@ -3,6 +3,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 from backend.models.ai_provenance import AIProvenance
 from backend.models.common import Priority
+from backend.models.quality import QualityReport
 
 
 class ScenarioUpdate(BaseModel):
@@ -11,6 +12,8 @@ class ScenarioUpdate(BaseModel):
     priority: Priority | None = None
     approved: bool | None = None
     rejected: bool | None = None
+    # What the reviewer wants changed; kept as feedback for later generations (spec 0027).
+    feedback: str | None = Field(default=None, max_length=1000)
 
 
 class ScenarioResponse(BaseModel):
@@ -37,3 +40,5 @@ class ScenarioResponse(BaseModel):
     last_jira_sync_status: str | None = None
     last_jira_sync_error: str | None = None
     jira_sync_retry_count: int = 0
+    # Spec 0027: score before and after refinement; null when it did not run.
+    quality_report: QualityReport | None = None

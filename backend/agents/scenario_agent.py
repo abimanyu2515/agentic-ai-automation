@@ -63,6 +63,19 @@ from backend.services.ai_provenance import collect_provenance, provenance_field
 from backend.services.llm import LLMService, LLMServiceError
 from backend.utils.prompts import load_prompt
 from backend.agents.knowledge_context import with_project_knowledge
+from backend.models.quality import ArtifactType
+from backend.services.ai_provenance import stamp
+from backend.services.generation_feedback_service import (
+    GenerationFeedbackService,
+    get_generation_feedback_service,
+    with_reviewer_feedback,
+)
+from backend.services.quality_refinement import (
+    QualityRefinementService,
+    RefinementContext,
+    ScenarioAdapter,
+    get_quality_refinement_service,
+)
 
 # Safety ceiling when no maximum is given. It is not a target.
 MAX_AUTO_SCENARIOS = 25
@@ -225,6 +238,8 @@ class ScenarioAgent(BaseAgent):
         llm_service: LLMService | None = None,
         scenario_count: int | None = None,
         existing_scenarios: list[Scenario] | None = None,
+        refiner: QualityRefinementService | None = None,
+        feedback: GenerationFeedbackService | None = None,
     ):
         """
         Initialize scenario agent with LLM service and generation limits.
@@ -237,6 +252,24 @@ class ScenarioAgent(BaseAgent):
         self.llm_service = llm_service or LLMService(role="analysis", agent="scenario_agent")
         self.scenario_count = scenario_count
         self.existing_scenarios = existing_scenarios or []
+        # Spec 0027: score and refine before review; injected in tests.
+        self.refiner = refiner
+        self.feedback = feedback
+
+    def _refine(self, state: WorkflowState, scenarios: list[Scenario], lessons: str) -> list[Scenario]:
+        """Spec 0027: the best version of each scenario, with its quality report."""
+        refiner = self.refiner or get_quality_refinement_service()
+        outcome = refiner.optimize(
+            scenarios, ScenarioAdapter(state.requirement), self.llm_service, RefinementContext(lessons=lessons),
+        )
+        for scenario, report, provenance in zip(outcome.items, outcome.reports, outcome.provenance):
+            scenario.quality_report = report
+            if provenance is not None:
+                stamp(scenario, "content", provenance)
+        summary = outcome.summary("scenario")
+        if summary:
+            self.report(state, summary, ai=True)
+        return outcome.items
 
     def run(self, state: WorkflowState) -> WorkflowState:
         """
@@ -281,6 +314,10 @@ class ScenarioAgent(BaseAgent):
                 ),
             )
             prompt = with_project_knowledge(prompt, state.retrieved_context)
+            lessons = (self.feedback or get_generation_feedback_service()).lessons(
+                state.project_id, ArtifactType.SCENARIO
+            )
+            prompt = with_reviewer_feedback(prompt, lessons)
             max_tokens = max(MIN_OUTPUT_TOKENS, limit * 512)
             context = f" · {len(state.retrieved_context)} knowledge chunk(s)" if state.retrieved_context else ""
             self.report(
@@ -322,8 +359,9 @@ class ScenarioAgent(BaseAgent):
             if uncovered:
                 state.add_log(f"{self.name}: not covered: {'; '.join(point.text for point in uncovered)}")
         ai_provenance = provenance_field("content", provenance.result())
+        generated = []
         for item in kept:
-            state.generated_scenarios.append(
+            generated.append(
                 Scenario(
                     requirement_id=state.requirement.id,
                     scenario_name=item.scenario_name,
@@ -335,6 +373,7 @@ class ScenarioAgent(BaseAgent):
                     ai_provenance=dict(ai_provenance),
                 )
             )
+        state.generated_scenarios.extend(self._refine(state, generated, lessons))
 
         if kept:
             paths = Counter(item.path_type.replace("_", " ") for item in kept).most_common()

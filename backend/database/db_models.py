@@ -161,6 +161,7 @@ class ScenarioDB(Base):
     rejected = Column(Boolean, nullable=False, default=False, index=True)
     path_type = Column(String(100), nullable=False, default="happy_path")
     tags = Column(JSON, nullable=False, default=list)
+    quality_report = Column(JSON, nullable=True)  # spec 0027
     reviewer = Column(String(100), nullable=True)
     approved_at = Column(DateTime(timezone=True), nullable=True)
     generated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
@@ -219,6 +220,9 @@ class TestCaseDB(Base):
     script_validation_diagnostic = Column(Text, nullable=True)
     groundedness_score = Column(Float, nullable=True)
     unsupported_claims = Column(JSON, nullable=False, default=list, server_default=text("'[]'"))
+    # Spec 0027: refinement before review, of the content and of the script.
+    quality_report = Column(JSON, nullable=True)
+    script_quality_report = Column(JSON, nullable=True)
 
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
@@ -918,6 +922,27 @@ class VisualBaselineDB(Base):
             postgresql_where=text("active"),
             sqlite_where=text("active"),
         ),
+    )
+
+
+class GenerationFeedbackDB(Base):
+    """One reviewer decision or edit on a generated item (spec 0027)."""
+    __tablename__ = "generation_feedback"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    artifact_type = Column(String(20), nullable=False)
+    # Not a foreign key: feedback outlives a deleted test case or scenario.
+    artifact_id = Column(UUID(as_uuid=True), nullable=False)
+    decision = Column(String(20), nullable=False)
+    reason = Column(Text, nullable=True)
+    changes = Column(JSON, nullable=False, default=dict)
+    quality_score_at_review = Column(Float, nullable=True)
+    user_id = Column(UUID(as_uuid=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index("ix_generation_feedback_project_type_created", "project_id", "artifact_type", "created_at"),
     )
 
 

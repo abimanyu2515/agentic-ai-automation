@@ -16,7 +16,8 @@ import { type LlmRole, type Settings, getSettings, saveSettings } from '@/lib/ap
 import { can } from '@/lib/permissions';
 import { keys } from '@/lib/query';
 import {
-  BROWSERS, type GeneralValues, HEADLESS, HUMAN_REVIEW, LLM_PROVIDERS, LLM_ROLE_LABELS, RAG_ENABLED, RAG_PROVIDERS, TRUE_FALSE, WORKFLOW_MODES,
+  BROWSERS, FEEDBACK_IN_PROMPTS, type GeneralValues, HEADLESS, HUMAN_REVIEW, LLM_PROVIDERS, LLM_ROLE_LABELS, RAG_ENABLED, RAG_PROVIDERS,
+  REFINEMENT_ENABLED, TRUE_FALSE, WORKFLOW_MODES,
   generalSchema, generalValues, settingsUpdate,
 } from '@/lib/settings';
 import { ChoiceField } from './fields';
@@ -143,6 +144,29 @@ function GeneralForm({ settings }: { settings: Settings }) {
           <Section title="Evaluation">
             <TextField {...field} name="duplicateThreshold" id="settings-eval-dup" label="Duplicate word overlap (Jaccard) threshold" type="number" step="0.05" />
             <TextField {...field} name="rejectionFloor" id="settings-eval-rej" label="Relevance rejection floor" type="number" step="0.05" />
+          </Section>
+          <Section
+            title="Quality refinement"
+            description="Before review, generated output is scored from 0 to 100 and refined until it reaches the target, stops improving, or hits the retry limit. People still approve every item."
+          >
+            <ChoiceField control={control} name="refineEnabled" id="settings-refine-enabled" label="Refinement" options={REFINEMENT_ENABLED} disabled={!canEdit} />
+            <TextField {...field} name="refineTarget" id="settings-refine-target" label="Target score (1 to 100)" type="number" step="1" />
+            <TextField
+              {...field} name="refineIterations" id="settings-refine-iterations" label="Retry limit (refinement rounds per item)" type="number" step="1"
+              description="0 scores the output without refining it."
+            />
+            <TextField
+              {...field} name="refineMinGain" id="settings-refine-gain" label="Minimum gain per round (points)" type="number" step="0.5"
+              description="A round that adds less ends the loop and keeps the best version."
+            />
+            <TextField {...field} name="refineBudget" id="settings-refine-budget" label="Time budget per generation (seconds)" type="number" step="10" />
+            <ChoiceField control={control} name="refineScenarios" id="settings-refine-scenarios" label="Refine scenarios" options={TRUE_FALSE} disabled={!canEdit} />
+            <ChoiceField control={control} name="refineTestCases" id="settings-refine-test-cases" label="Refine test cases" options={TRUE_FALSE} disabled={!canEdit} />
+            <ChoiceField control={control} name="refineBugReports" id="settings-refine-bugs" label="Refine bug report drafts" options={TRUE_FALSE} disabled={!canEdit} />
+            <ChoiceField control={control} name="refineScripts" id="settings-refine-scripts" label="Refine scripts" options={TRUE_FALSE} disabled={!canEdit} />
+            <ChoiceField control={control} name="feedbackInPrompts" id="settings-feedback-prompts" label="Reviewer feedback" options={FEEDBACK_IN_PROMPTS} disabled={!canEdit} />
+            <TextField {...field} name="feedbackExamples" id="settings-feedback-examples" label="Feedback examples per prompt" type="number" step="1" />
+            <TextField {...field} name="feedbackRetention" id="settings-feedback-retention" label="Feedback kept per project and kind" type="number" step="10" />
           </Section>
           <Section title="Test browser">
             <ChoiceField control={control} name="browserType" id="settings-browser-type" label="Browser" options={BROWSERS} disabled={!canEdit} />

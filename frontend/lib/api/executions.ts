@@ -1,4 +1,5 @@
 import type { ProvenanceMap } from '@/lib/ai-provenance';
+import type { QualityReport } from '@/lib/quality';
 import { api } from './client';
 
 // Backend runs, batches, self healing runs, bug reports, and reports (spec 0014, task 8).
@@ -125,6 +126,8 @@ export interface BugReport {
   updated_at: string;
   /** `draft`. Missing when the draft was written from rules, without AI (spec 0017, AC-3). */
   ai_provenance?: ProvenanceMap;
+  /** The quality check of the LLM draft before review (spec 0027). */
+  quality_report?: QualityReport | null;
 }
 
 export type BugChange = Pick<BugReport, 'title' | 'summary' | 'steps_to_reproduce' | 'expected_result' | 'actual_result' | 'severity' | 'priority'>;

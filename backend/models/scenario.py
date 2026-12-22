@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from backend.models.ai_provenance import AIProvenance
 from backend.models.common import Priority
+from backend.models.quality import QualityReport
 
 
 class Scenario(BaseModel):
@@ -49,6 +50,8 @@ class Scenario(BaseModel):
     jira_sync_retry_count: int = 0
     path_type: str = "happy_path"
     tags: list[str] = Field(default_factory=list)
+    # Score, rounds, and final score of the refinement before review (spec 0027).
+    quality_report: QualityReport | None = None
 
     @model_validator(mode="after")
     def sync_legacy_fields(self) -> "Scenario":
