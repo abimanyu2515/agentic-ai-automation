@@ -850,6 +850,16 @@ class ExecutionService:
 
         tc = self.repo.get_test_case(test_case_id)
 
+        # 1c2. Dashboard activity feed: a workspace run has no user. A repeated
+        #      webhook (a copy was saved first) writes no second entry, and a
+        #      batch member writes none at all.
+        if prior is None and batch_id is None and tc is not None:
+            from backend.services.activity_feed import ACTOR_WORKSPACE, record_run_finished
+
+            record_run_finished(
+                project_id, exec_id, tc, status.value, result.duration_seconds, actor_label=ACTOR_WORKSPACE,
+            )
+
         # 1d. Accessibility report and its bugs (spec 0021), from the persisted
         #     copy so the gate always uses the snapshot that was stored first.
         if result.project_config_snapshot is None:
