@@ -19,6 +19,7 @@ import { STEP_LOOK, domainRows, failRatio, formatSeconds, percentOf, scopeChoice
 import { keys } from '@/lib/query';
 import { useReleaseChoice } from '@/lib/use-project';
 import { cn } from '@/lib/utils';
+import { ActivityFeed } from './activity-feed';
 import { DomainChart, ProgressRows, RingGauge, type Slice, TrendChart } from './charts';
 
 // The dashboard in the look of docs/specs/nextjs-frontend/design/des_3.png:
@@ -64,6 +65,8 @@ export function ProjectDashboard({ projectId }: { projectId: string }) {
       <Metrics query={metrics} projectName={project.data?.name ?? ''}>
         <WorkflowProgress projectId={projectId} />
       </Metrics>
+      {/* Its own full width row; the release and cycle tabs never narrow it. */}
+      <ActivityFeed projectId={projectId} />
       {project.data && (
         <div className="grid gap-6 xl:grid-cols-2">
           <ScanPanel kind="accessibility" project={project.data} />

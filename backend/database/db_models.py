@@ -484,6 +484,18 @@ class AuditLogDB(Base):
     action = Column(String(50), nullable=False, index=True)
     module = Column(String(50), nullable=False, index=True)
     field_changes = Column(JSON, nullable=False, default=dict)
+    # Activity feed (spec dashboard-activity-feed). project_ref keeps the caller's
+    # project id even in JSON mode, where project_id stays empty; it has no foreign key.
+    project_ref = Column(UUID(as_uuid=True), nullable=True, index=True)
+    record_type = Column(String(40), nullable=True)
+    record_id = Column(String(64), nullable=True)
+    summary = Column(String(300), nullable=True)
+    actor_label = Column(String(80), nullable=True)
+
+    __table_args__ = (
+        Index("ix_audit_logs_feed", "project_ref", "timestamp", "id"),
+        Index("ix_audit_logs_feed_time", "timestamp", "id"),
+    )
 
 
 class ObjectPageDB(Base):

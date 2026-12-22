@@ -168,6 +168,7 @@ from backend.services.script_safety import UnsafeScriptError
 from backend.services.healing_run_service import HealingRunService
 from backend.repository.healing_run_store import HealingRunStoreCorrupt
 from backend.schemas.healing_run_dto import HealingRunResponse
+from backend.schemas.activity_dto import ActivityFeedResponse
 from backend.models.script_heal import SCRIPT_HEAL_STATUSES
 from backend.services.knowledge_service import (
     KnowledgeService,
@@ -1027,6 +1028,26 @@ def get_dashboard_metrics(
     if not project_service.get_project(project_id):
         raise HTTPException(status_code=404, detail="Project not found")
     return DashboardMetricsResponse(**compute_dashboard_metrics(project_service.repo, project_id, scope, id))
+
+
+@app.get("/api/v1/projects/{project_id}/activity", response_model=ActivityFeedResponse)
+def get_project_activity(
+    project_id: UUID,
+    cursor: str | None = None,
+    limit: int = Query(20, ge=1, le=50),
+    user: UserDB = Depends(require_project_permission("Dashboard", "view")),
+    db: Session = Depends(get_db),
+):
+    """The project's activity feed, newest first (spec dashboard-activity-feed)."""
+    from backend.services.activity_feed import InvalidCursor, read_feed
+
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        return read_feed(db, {project.id: project.name}, cursor, limit)
+    except InvalidCursor:
+        raise HTTPException(status_code=422, detail="Invalid cursor")
 
 
 @app.get("/api/v1/dashboard/all-metrics", response_model=DashboardMetricsResponse)

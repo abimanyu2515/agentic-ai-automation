@@ -1197,6 +1197,7 @@ def _run_execution(
     workflow_service, project_id, test_case_id, execution_id, background_tasks, project_config,
     requested_by_user_id, events,
 ) -> None:
+    from backend.services.activity_feed import record_run_finished
     from backend.services.run_file_service import RunFileService
     from backend.services.healing_run_service import HealingRunService
     from backend.services.healing_status import STAGE_PROGRESS, count_results, summarize_healing
@@ -1234,6 +1235,7 @@ def _run_execution(
             event["healing"] = healing
         events.append(event)
 
+    test_case = None  # read by the error path's feed entry
     try:
         log_event("Queued", "Queued in runner pipeline", "Waiting for runner slot allocation...")
         log_event("Preparing Environment", "Preparing execution runner environment", "Initiating process group for Playwright...")
@@ -1456,6 +1458,11 @@ def _run_execution(
 
         # Saved before `Completed`, so a page that reloads on that event sees the result.
         healing_runs.finish(project_id, execution_id, healing_summary, result.status.value)
+        # Dashboard activity feed: one finish entry per single run. Never raises.
+        record_run_finished(
+            project_id, result.id, test_case, result.status.value, result.duration_seconds,
+            user_id=requested_by_user_id,
+        )
         show_stage("completed")
         
         log_event(
@@ -1483,6 +1490,9 @@ def _run_execution(
             "locator_heals": [], "script_heals": [],
         }
         healing_runs.finish(project_id, execution_id, summary, "error")
+        if execution_id is not None and test_case is not None:
+            # The summary never carries the exception text (AC-10).
+            record_run_finished(project_id, execution_id, test_case, "error", None, user_id=requested_by_user_id)
         show_stage("completed")
         if not (progress["passed_count"] or progress["failed_count"] or progress["skipped_count"]):
             progress["failed_count"] = 1  # the run stopped before the test had a result

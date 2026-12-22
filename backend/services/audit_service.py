@@ -1,8 +1,16 @@
+import logging
+from datetime import datetime, timezone
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from datetime import datetime, timezone
+
 from backend.database.db_models import AuditLogDB, ProjectDB
-from uuid import UUID
+
+logger = logging.getLogger(__name__)
+
+SUMMARY_MAX_LENGTH = 300
+
 
 def log_audit(
     db: Session,
@@ -10,14 +18,24 @@ def log_audit(
     project_id: UUID | None,
     action: str,
     module: str,
-    field_changes: dict = None
+    field_changes: dict = None,
+    *,
+    record_type: str | None = None,
+    record_id: str | None = None,
+    summary: str | None = None,
+    actor_label: str | None = None,
 ) -> None:
     """Log an audit entry in the database.
-    
+
     Actions: CREATE, UPDATE, DELETE, APPROVE, REJECT, LOGIN, LOGOUT, EXECUTE, UPLOAD
     Modules: PROJECT, REQUIREMENT, SCENARIO, TESTCASE, PLAYWRIGHT, EXECUTION, REPORT, USER, ROLE, PERMISSION
+
+    The keyword arguments feed the dashboard activity feed (spec
+    dashboard-activity-feed). `project_ref` keeps the caller's project id even
+    when JSON mode moves `project_id` into `field_changes`.
     """
     try:
+        project_ref = project_id
         # Select only the id: an older SQLite `projects` table lacks newer model
         # columns, and loading the full ProjectDB row would fail and drop the entry.
         # Startup syncs those columns (spec 0019); this stays as a guard.
@@ -33,11 +51,16 @@ def log_audit(
             timestamp=datetime.now(timezone.utc),
             action=action.upper(),
             module=module.upper(),
-            field_changes=field_changes or {}
+            field_changes=field_changes or {},
+            project_ref=project_ref,
+            record_type=record_type,
+            record_id=None if record_id is None else str(record_id)[:64],
+            summary=None if summary is None else summary[:SUMMARY_MAX_LENGTH],
+            actor_label=actor_label,
         )
         db.add(log_entry)
         db.commit()
     except Exception as e:
         # Prevent audit logging failure from crashing the main transaction
         db.rollback()
-        print(f"[AUDIT LOG ERROR] Failed to record audit log: {e}")
+        logger.warning("Failed to record audit log: %s", e)

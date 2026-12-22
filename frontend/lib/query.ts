@@ -38,6 +38,8 @@ export const keys = {
   objectScan: (projectId: string, scanId: string) => ['object-scan', projectId, scanId],
   dashboard: (projectId: string, scope: string, id: string | null) => ['dashboard', projectId, scope, id],
   allDashboard: ['dashboard', 'all'],
+  /** The activity feed of one project, or `'all'` for every project the user may open. */
+  activity: (projectId: string) => ['activity', projectId],
   scanReports: (projectId: string, kind: string) => ['scan-reports', projectId, kind],
   scanReport: (projectId: string, kind: string, reportId: string) => ['scan-report', projectId, kind, reportId],
   runScan: (projectId: string, kind: string, executionId: string) => ['run-scan', projectId, kind, executionId],
