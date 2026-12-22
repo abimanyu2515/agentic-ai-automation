@@ -199,8 +199,15 @@ class ProjectService:
         updated = self.repo.update_scenario(scenario)
         new_status = self._scenario_status(scenario)
         if audit and updated is not None and new_status != old_status:
+            from backend.services.activity_feed import audit_with_feed, scenario_decision_feed
+
             action = {"approved": "APPROVE", "rejected": "REJECT"}.get(new_status, "APPROVAL_RESET")
-            audit(action, {"scenario_id": str(scenario_id), "old_status": old_status, "new_status": new_status})
+            # The only place an approve or reject gets its activity feed summary.
+            audit_with_feed(
+                audit, action,
+                {"scenario_id": str(scenario_id), "old_status": old_status, "new_status": new_status},
+                scenario_decision_feed(action, scenario),
+            )
         return updated
 
     @staticmethod
@@ -344,7 +351,14 @@ class ProjectService:
             action = "APPROVAL_RESET"
         else:
             return
-        audit(action, {"test_case_id": str(tc.id), "old_status": old_status.value, "new_status": new_status.value})
+        from backend.services.activity_feed import audit_with_feed, test_case_decision_feed
+
+        # The only place an approve or reject gets its activity feed summary.
+        audit_with_feed(
+            audit, action,
+            {"test_case_id": str(tc.id), "old_status": old_status.value, "new_status": new_status.value},
+            test_case_decision_feed(action, tc),
+        )
 
     def delete_test_case(self, test_case_id: UUID) -> bool:
         deleted = self.repo.delete_test_case(test_case_id)

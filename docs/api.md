@@ -124,6 +124,8 @@ Spec 0020. Every `GET` route checks its caller too: `401` without a login (a Bea
 | `/projects/{id}` | login | project access (no module permission) |
 | `/projects/{id}/dashboard-metrics` | `Dashboard.view` | access |
 | `/dashboard/all-metrics` | `Dashboard.view` | counts accessible projects only |
+| `/projects/{id}/activity` | `Dashboard.view` | access; `404` for a missing project |
+| `/dashboard/activity` | `Dashboard.view` | entries of existing, accessible projects only |
 | `/projects/{id}/requirements` | `Requirements.view` | access |
 | `/projects/{id}/scenarios`, `/scenarios/{sid}/notes` | `Scenarios.view` | access; notes resolve the project from the scenario |
 | `/projects/{id}/testcases` | `TestCases.view` | access; or the secret |
@@ -1272,6 +1274,48 @@ GET /api/v1/projects/{project_id}/dashboard-metrics?scope=project|release|cycle&
 ```
 
 ---
+
+### Get the project activity feed
+
+```
+GET /api/v1/projects/{project_id}/activity?cursor=optional&limit=20
+```
+
+The project's activity feed for the dashboard (spec dashboard-activity-feed), newest first. Entries are `audit_logs` rows of a catalog event that carry a summary; login, user and role changes, and rows written before the feed never appear. Needs a login, `Dashboard.view` and access to the project: `401`, `403`, `403`, and `404` for a missing project. `limit` is 1 to 50 (default 20). `cursor` is the `next_cursor` of the previous page; a cursor the server did not write, or a `limit` out of range, is `422`.
+
+**Response**: `200` — `ActivityFeedResponse`
+
+```json
+{
+  "items": [
+    {
+      "id": "9b0c…",
+      "timestamp": "2026-12-21T10:00:00.123456Z",
+      "category": "runs",
+      "summary": "Run of US01-TC01 passed in 12 s",
+      "outcome": "passed",
+      "actor": { "kind": "user", "name": "Ana Silva" },
+      "project": { "id": "4f1e…", "name": "Shop" },
+      "record": { "type": "execution", "id": "e2a7…", "requirement_id": null }
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+`category` is `authoring`, `approvals`, `runs` or `quality`. `outcome` is set only on run and batch finish entries. `actor.kind` is `user` (full name, else email), `source` (an automatic actor such as `Workspace` or `Jira`), or `system`. `record` names the page an entry links to, or is `null`. The response never carries `field_changes`. What each event writes is listed in [Dashboard activity feed](features/activity-feed.md).
+
+---
+
+### Get the activity feed of all projects
+
+```
+GET /api/v1/dashboard/activity?cursor=optional&limit=20
+```
+
+The same feed across every project the caller can access (spec 0020 rule), newest first, for the all projects dashboard. Superadmin and Admin get every existing project; other roles get the projects they own or are assigned to. Entries of a deleted project never appear. Needs a login and `Dashboard.view`: `401`, `403`. Any role with `Dashboard.view` may call it, though only Superadmin and Admin see the page. `limit` and `cursor` work as on the project feed, with the same `422` cases.
+
+**Response**: `200` — `ActivityFeedResponse`, as above. Each item's `project` names the project it belongs to, so a link opens that project's page.
 
 ## Token Usage
 

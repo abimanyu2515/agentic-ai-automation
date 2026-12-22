@@ -64,6 +64,9 @@ EU AI Act and GDPR documents live in `docs/compliance/` (spec 0018). `backend/te
 
 ## Agent skills
 
+- [supabase](.agents/skills/supabase/): `supabase/agent-skills`, Supabase database, Storage, CLI, logs, and troubleshooting
+- [supabase-postgres-best-practices](.agents/skills/supabase-postgres-best-practices/): `supabase/agent-skills`, Postgres schema, migrations, indexes, and slow queries
+
 Declined: vercel React best practices, Next.js best practices, web design guidelines, Vercel agent browser, Playwright MCP, Atlassian Remote MCP, LangSmith Remote MCP, Context7 MCP
 
 ## Context files

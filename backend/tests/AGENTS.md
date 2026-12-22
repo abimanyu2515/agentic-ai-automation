@@ -29,6 +29,7 @@ This area contains pytest coverage for API routes, workflow agents, repositories
 * Test JSON and PostgreSQL behavior separately when persistence or transaction handling is changed.
 * Keep credentials out of snapshots, logs, fixtures, and generated artifacts.
 * Tests never use the local data stores: `conftest.py` points the SQLite fallback, every JSON store, and the vault at a temporary folder. Add a new JSON store's path constant to its list, and read the constant when the store is created, not as a default argument. The report copy that `report_service` writes for the Next.js app goes to the same temporary folder.
+* Tests never reach Supabase (spec 0026, AC-20). `conftest.py` ignores `DATABASE_URL` from `.env` and uses SQLite, or `TEST_DATABASE_URL` when it names a local PostgreSQL. A Supabase `TEST_DATABASE_URL` stops the run. Without it the PostgreSQL tests skip, so a green default run does not cover them.
 * Swap the retriever with `set_retriever(InMemoryRetriever())` in knowledge tests.
 
 ## Gotchas

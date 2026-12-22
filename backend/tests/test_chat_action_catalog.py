@@ -484,7 +484,10 @@ def test_a_chat_batch_starts_with_no_test_cycle(world):
     assert kind == "batch"
     assert [str(case_id) for case_id in case_ids] == ids
     assert action["job_ref"] == {"kind": "batch", "id": str(batch_id)}
-    assert world.executor.execution_service.batch_options[-1] == {}
+    options = world.executor.execution_service.batch_options[-1]
+    assert "test_cycle_id" not in options
+    # The chat user is the actor of the batch's activity feed entries.
+    assert options.get("requested_by_user_id") is not None
 
 
 def test_a_batch_that_is_gone_fails_as_lost(world):

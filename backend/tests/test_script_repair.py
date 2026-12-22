@@ -163,7 +163,7 @@ def _repair(repo, artifacts, objrepo, agent=None, store=None, audits=None, valid
         validator=validator or (lambda script, dom, expected: []),
         execution_service=FakeExecutionService(objrepo),
         artifacts_root=artifacts,
-        audit=lambda project_id, action, changes: audits.append((action, changes)),
+        audit=lambda project_id, action, changes, **_feed: audits.append((action, changes)),
     )
 
 

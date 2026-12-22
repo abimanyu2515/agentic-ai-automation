@@ -121,7 +121,7 @@ def _healing(objrepo, artifacts, llm=None, audits=None, store=None):
         llm_service=llm or StubLLMService(),
         execution_service=FakeExecutionService(objrepo),
         artifacts_root=artifacts,
-        audit=lambda project_id, action, changes: audits.append((action, changes)),
+        audit=lambda project_id, action, changes, **_feed: audits.append((action, changes)),
     )
 
 
@@ -708,7 +708,7 @@ def _decisions_round_trip(objrepo, project_id, artifacts, store=None):
     store = store or objrepo.store
     healing = _healing(objrepo, artifacts, store=store)
     user, audits = uuid4(), []
-    audit = lambda action, changes: audits.append((action, changes))
+    audit = lambda action, changes, **_feed: audits.append((action, changes))
     before = _seed(objrepo, project_id)
     suggestion = _suggest(objrepo, project_id, artifacts, store)
 

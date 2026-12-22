@@ -94,6 +94,7 @@ from backend.models.state import WorkflowState
 from backend.models.test_case import TestCaseStatus
 from backend.services.jira_service import JiraService
 from backend.repository.project_repository import get_project_repository
+from backend.services.activity_feed import ACTOR_JIRA, record_jira_story_created
 from backend.services.audit_service import log_audit
 
 logger = logging.getLogger("backend.agents.jira_sync_agent")
@@ -225,16 +226,9 @@ class JiraSyncAgent(BaseAgent):
                 repo.update_scenario(s)
                 state.add_log(f"Synced User Story to Jira: {s.jira_issue_key}")
                 
-                # Write to platform audit logs
-                if db_session:
-                    log_audit(
-                        db_session,
-                        user_id,
-                        project_id,
-                        action="JIRA_CREATE",
-                        module="SCENARIO",
-                        field_changes={"jira_issue_key": s.jira_issue_key, "scenario_id": str(s.id)}
-                    )
+                # Platform audit log and dashboard activity feed entry, in
+                # its own session on both stores. Never raises.
+                record_jira_story_created(project_id, s, s.jira_issue_key, user_id=user_id)
             else:
                 logger.error(f"Failed to create Jira Story for scenario {s.id}")
 
@@ -263,6 +257,7 @@ class JiraSyncAgent(BaseAgent):
                 report = service.submit(
                     project_id, report.id, actor=actor,
                     reviewer=reviewer_name_for_id(user_id) if user_id else None,
+                    user_id=user_id, actor_label=ACTOR_JIRA,
                 )
             key = report.jira_key or report.duplicate_of_jira_key
             if not key:
@@ -275,6 +270,8 @@ class JiraSyncAgent(BaseAgent):
                 repo.update_test_case(tc)
             state.add_log(f"{self.name}: bug report {report.id} filed as {key} ({report.status.value})")
 
+            # Audit only: the bug's activity feed entry is the SUBMIT row above,
+            # so one bug never shows twice (AC-4).
             if db_session:
                 log_audit(
                     db_session,

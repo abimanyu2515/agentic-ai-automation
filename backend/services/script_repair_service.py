@@ -248,7 +248,10 @@ def failure_page(snapshot: str) -> dict | None:
     }
 
 
-def default_audit(project_id: UUID, action: str, changes: dict) -> None:
+from backend.services.activity_feed import audit_with_feed, script_heal_feed
+
+
+def default_audit(project_id: UUID, action: str, changes: dict, **feed) -> None:
     """One audit entry with no user, for automatic script heal changes (AC-13)."""
     try:
         from backend.database.request_session import data_session
@@ -256,7 +259,7 @@ def default_audit(project_id: UUID, action: str, changes: dict) -> None:
 
         with data_session() as session:
             try:
-                log_audit(session, None, project_id, action, "TESTCASE", changes)
+                log_audit(session, None, project_id, action, "TESTCASE", changes, **feed)
             except Exception:
                 session.rollback()
                 raise
@@ -623,7 +626,9 @@ class ScriptRepairService:
             heal.reason = (heal.reason + " The script could not be saved, so it was not applied.").strip()
             self._save_suggestion(heal)
             return heal
-        self.audit(heal.project_id, "script_heal_applied", _audit_changes(heal, rca_category=heal.rca_category))
+        self._audit_feed(
+            heal, "script_heal_applied", _audit_changes(heal, rca_category=heal.rca_category), current,
+        )
         return heal
 
     def _save_suggestion(self, heal: ScriptHeal) -> bool:
@@ -684,7 +689,8 @@ class ScriptRepairService:
         if heal is None:
             return
         current = self.project_repo.get_test_case(test_case_id)
-        if current is not None and current.playwright_script == heal.new_script:
+        restored = current is not None and current.playwright_script == heal.new_script
+        if restored:
             current.playwright_script = heal.old_script
             _label_script(current, heal, "old_script")
             current.script_validation_diagnostic = None
@@ -699,7 +705,16 @@ class ScriptRepairService:
         heal.status = "suggested"
         heal.reason = (heal.reason + " The rerun still failed, so the old script was restored.").strip()
         self._save_suggestion(heal)
-        self.audit(heal.project_id, "script_heal_reverted", _audit_changes(heal, reason="rerun failed"))
+        # Only a script really put back gets an activity feed entry.
+        self._audit_feed(
+            heal, "script_heal_reverted", _audit_changes(heal, reason="rerun failed"), current if restored else None,
+        )
+
+    def _audit_feed(self, heal: ScriptHeal, action: str, changes: dict, test_case: TestCase | None) -> None:
+        """An automatic script heal audit entry, with activity feed values when
+        the test case is known."""
+        feed = script_heal_feed(action, test_case, automatic=True) if test_case is not None else {}
+        audit_with_feed(lambda a, c, **f: self.audit(heal.project_id, a, c, **f), action, changes, feed)
 
     # ----------------------------------------------------------- tester decisions (AC-12, AC-13)
 
@@ -743,14 +758,20 @@ class ScriptRepairService:
         self.project_repo.update_test_case(test_case)
         decided = self._decide(heal, "accepted", decided_by)
         if audit:
-            audit("script_heal_accepted", _audit_changes(decided))
+            audit_with_feed(
+                audit, "script_heal_accepted", _audit_changes(decided),
+                script_heal_feed("script_heal_accepted", test_case, automatic=False),
+            )
         return decided
 
     def reject_heal(self, project_id: UUID, heal_id: UUID, decided_by: UUID | None, audit: RouteAudit | None = None) -> ScriptHeal:
-        heal, _ = self._require(project_id, heal_id, ("suggested",))
+        heal, test_case = self._require(project_id, heal_id, ("suggested",))
         decided = self._decide(heal, "rejected", decided_by)
         if audit:
-            audit("script_heal_rejected", _audit_changes(decided))
+            audit_with_feed(
+                audit, "script_heal_rejected", _audit_changes(decided),
+                script_heal_feed("script_heal_rejected", test_case, automatic=False),
+            )
         return decided
 
     def revert_heal(self, project_id: UUID, heal_id: UUID, decided_by: UUID | None, audit: RouteAudit | None = None) -> ScriptHeal:
@@ -763,7 +784,10 @@ class ScriptRepairService:
         self.project_repo.update_test_case(test_case)
         decided = self._decide(heal, "reverted", decided_by)
         if audit:
-            audit("script_heal_reverted", _audit_changes(decided))
+            audit_with_feed(
+                audit, "script_heal_reverted", _audit_changes(decided),
+                script_heal_feed("script_heal_reverted", test_case, automatic=False),
+            )
         return decided
 
 

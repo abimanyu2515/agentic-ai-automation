@@ -7,7 +7,7 @@ Tasks 5 and 8 (task 8 is at the end). Add the steps of the other tasks as they l
 ## UI / manual
 
 - [ ] Run an approved test case that takes a screenshot from the workspace, then open the run page → the result is saved and the screenshot shows → AC-7
-- [ ] Do the same with a backend run and with a batch run → each run has its own screenshots → AC-7
+- [x] Do the same with a backend run and with a batch run → each run has its own screenshots → AC-7
 - [ ] Run the same test case twice in a row, then open the first run → its screenshot is unchanged → AC-9
 - [x] Open a screenshot address with no login → 401. Open it as a user of another project → 403 → AC-10
 - [ ] Open a run page with the browser's network list showing → no request goes to a Supabase address → AC-10
@@ -47,10 +47,25 @@ Tasks 5 and 8 (task 8 is at the end). Add the steps of the other tasks as they l
 - AC-2: only the `run_files` migration.
 - AC-11, AC-12, AC-15, AC-18, and the bug evidence part of AC-16: covered in the task 8 sections below.
 
+## Proven live on Supabase (2026-12-21 and 2026-12-22)
+
+Run against the running app and the live project by `/check verify`. Evidence is the query or request named.
+
+- AC-7, batch path: batch `30a92a15` saved run `bc543e71` (passed) with 25 screenshots, a video, a trace, and its 3 reports, all `stored` and in the bucket.
+- AC-7, visual path: visual check `f906aa54` stored its `visual_current` image. The accessibility path stored no `a11y_shot`: element screenshots are taken only for critical and serious violations, and the target had none (two scans, 0 and 3 needs review).
+- AC-14: the first visual check adopted a baseline whose image is `stored` with no `expires_at`.
+- AC-17: with the PDF, HTML, and JUnit rows of run `41338a21` expired, all three opened (200). The PDF and HTML carried "Screenshots were removed after 7 days", and each report kept its one row and old size, so the rebuild was not stored.
+- AC-12: a stored screenshot with `created_at` set 25 hours back lost its local copy at the next check (02:50 UTC) and still opened from the bucket. Files younger than 24 hours kept theirs.
+- AC-21: `data/backups/20261221T063644Z/` holds 5,290 files moved by the backup command at the cutover.
+- AC-13 and AC-18: an expired screenshot and a deleted run's 30 files left the bucket and the disk at the next check (see the ticked steps).
+
 ## Accepted without a live run (2026-12-21)
 
 - AC-5, AC-8, and AC-11 were marked done by the project owner. Nobody ran them against live Supabase with a wrong key or an unreachable database. The evidence is automated: AC-5 in `backend/tests/test_supabase_database.py` (`test_a_lost_connection_answers_503`, `test_startup_stops_with_a_message_about_a_paused_project`), AC-8 and AC-11 in `backend/tests/test_run_file_cleanup.py` (the retry, restart, and worker tests). The ticked steps above for AC-8 and AC-11 rest on these tests, not on a live run.
 - [x] AC-5: a lost connection answers 503 with `Retry-After: 5`, and startup stops with a message when the database can't be reached → AC-5
+- AC-1, AC-2, AC-4 (log lines), and AC-15 were accepted by the project owner on 2026-12-22 without a live run. AC-1 and AC-4: `backend/tests/test_supabase_database.py` (both drivers encrypted, masked log lines); the browser side of AC-4 was proven live (no Supabase address or key in 5 pages and their 46 scripts). AC-2: `alembic current` on Supabase is `d8a4f6c2e170 (head)` and the row level security migration test passes; `compare_schemas.py` was not run against a local reference database. AC-15: `backend/tests/test_run_file_cleanup.py` (the space limit tests); proving it live would delete real files.
+- The accessibility part of AC-7 is accepted on `backend/tests/test_run_files.py` and the task 7 tests, since the target has no critical or serious violations to capture.
+- Seen while verifying: when the machine wakes from sleep, the first hourly check can run before the network is back and fail every step that needs Supabase; nothing tries again for an hour. Also, a backend started from another checkout (a git worktree) shares the database and bucket but cleans its own `data/run_files/`, which left 3 local report copies behind.
 
 ## Task 8: retries, local cleanup, space, deletions, bug evidence
 
@@ -58,7 +73,7 @@ Tasks 5 and 8 (task 8 is at the end). Add the steps of the other tasks as they l
 
 - [x] With `STORAGE_PROVIDER=supabase` and a wrong `SUPABASE_SECRET_KEY`, run a test → the row stays `pending`, `attempts` goes up after about 1, 5, 15, and 60 minutes, and after the 5th attempt the row is `failed`. The screenshot still opens the whole time → AC-11
 - [x] Put the right key back and restart the backend → the `pending` and `failed` rows of that run become `stored` without a new run → AC-11
-- [ ] Set `created_at` of a `stored` row more than 24 hours back and wait for the next check → its file is gone from `data/run_files/`, and it still opens (from storage) → AC-12
+- [x] Set `created_at` of a `stored` row more than 24 hours back and wait for the next check → its file is gone from `data/run_files/`, and it still opens (from storage) → AC-12
 - [ ] Same with a `pending` row → its local file stays → AC-12
 - [ ] With `STORAGE_PROVIDER=local`, a `stored` file older than 24 hours keeps its file in `data/run_files/` → AC-12, AC-22
 - [ ] Make a run folder under `frontend/artifacts/` and one under `frontend/public/artifacts/` older than 24 hours → the next check removes both. `sessions`, `.validation`, `visual`, `default`, and a run listed in `active_executions.json` stay → AC-12

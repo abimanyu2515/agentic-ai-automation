@@ -1,7 +1,7 @@
 # 0021. Dashboard activity feed built on the audit log
 
 **Date**: 2026-12-08
-**Status**: Proposed
+**Status**: Accepted
 
 ## Summary
 
