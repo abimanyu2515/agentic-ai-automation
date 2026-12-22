@@ -4,7 +4,7 @@ Nullable quality report columns on scenarios and test cases, and the
 generation_feedback table. Bug reports keep their report in `payload`.
 
 Revision ID: b4d1e7f9a027
-Revises: e3b9a7d5c482
+Revises: f7b2c4e9a031
 Create Date: 2026-12-22
 """
 from typing import Sequence, Union
@@ -15,7 +15,7 @@ from sqlalchemy.dialects import postgresql
 
 
 revision: str = "b4d1e7f9a027"
-down_revision: Union[str, Sequence[str], None] = "e3b9a7d5c482"
+down_revision: Union[str, Sequence[str], None] = "f7b2c4e9a031"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
