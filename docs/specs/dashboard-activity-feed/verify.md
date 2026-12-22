@@ -72,3 +72,10 @@ _The browser test fakes every FastAPI answer, so it needs only the app. The test
 - AC-1 (project card placement, tabs) · browser test 1
 - AC-2 (all projects card placement, project names) · browser test 4, plus the task 6 steps
 - AC-14 (docs) · the two docs steps
+
+## Verify run · 2026-12-22 · closed by the engineer
+_`/check verify` ran against a local backend on the JSON provider, driving the real app on port 3000._
+- Met at runtime: AC-1, AC-2, AC-3, AC-5, AC-6, AC-7, AC-9, AC-10, AC-13; AC-4 for requirements, imports, generation, edits, approvals, runs, batches, scans, and visual decisions; AC-8 for every link type.
+- Skipped by the engineer: AC-12 on PostgreSQL. Run `pytest -q backend/tests/test_activity_feed.py backend/tests/test_activity_feed_events.py` with `TEST_DATABASE_URL` set to a local PostgreSQL to prove it.
+- Not exercised at runtime (pytest only): Jira, bug filing, heals, and chat started runs; the deleted record state of AC-8 (the JSON provider keeps a deleted run readable).
+- The feature was marked done on the same day; `/test` was skipped.
