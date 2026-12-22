@@ -126,7 +126,7 @@ export interface BugReport {
   updated_at: string;
   /** `draft`. Missing when the draft was written from rules, without AI (spec 0017, AC-3). */
   ai_provenance?: ProvenanceMap;
-  /** The quality check of the LLM draft before review (spec 0027). */
+  /** The quality check of the LLM draft before review (spec 0028). */
   quality_report?: QualityReport | null;
 }
 

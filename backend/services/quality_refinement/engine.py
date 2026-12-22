@@ -1,4 +1,4 @@
-"""Score, refine, and rescore generated output before human review (spec 0027).
+"""Score, refine, and rescore generated output before human review (spec 0028).
 
 `QualityRefinementService.optimize(items, adapter, ...)` takes the items one
 generator call produced and returns the best version of each, with a

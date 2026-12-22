@@ -21,7 +21,7 @@ This area contains pytest coverage for API routes, workflow agents, repositories
 ## Conventions
 
 * `conftest.py` turns script trials off (spec 0025). A test of trials passes `ScriptTrialService(enabled=True)` with a fake runner.
-* `conftest.py` also turns quality refinement off (spec 0027), because `StubLLMService` raises on the judge's response model. A test of refinement passes `QualityRefinementService(enabled=True)`.
+* `conftest.py` also turns quality refinement off (spec 0028), because `StubLLMService` raises on the judge's response model. A test of refinement passes `QualityRefinementService(enabled=True)`.
 
 * Use `StubLLMService` for structured agent responses and generated Playwright code.
 * Use `FakePlaywrightRunner` for execution tests that do not need a real browser.

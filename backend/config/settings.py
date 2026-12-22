@@ -59,7 +59,7 @@ class WorkflowConfig(BaseModel):
 
 
 class RefinementArtifactsConfig(BaseModel):
-    """Which generated outputs are scored and refined before review (spec 0027)."""
+    """Which generated outputs are scored and refined before review (spec 0028)."""
     scenarios: bool = True
     test_cases: bool = True
     bug_reports: bool = True
@@ -67,7 +67,7 @@ class RefinementArtifactsConfig(BaseModel):
 
 
 class RefinementConfig(BaseModel):
-    """Score, refine, and rescore generated output before a person reviews it (spec 0027).
+    """Score, refine, and rescore generated output before a person reviews it (spec 0028).
 
     Off restores the earlier behavior exactly: no judge or refine calls and no quality report."""
     enabled: bool = True

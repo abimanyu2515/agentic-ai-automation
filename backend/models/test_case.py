@@ -77,7 +77,7 @@ class TestCase(BaseModel):
     # Spec 0006, AC-26: set only by EvaluationAgent when retrieved context exists. Reported, never enforced.
     groundedness_score: float | None = Field(default=None, ge=0.0, le=1.0)
     unsupported_claims: list[str] = Field(default_factory=list)
-    # Refinement before review (spec 0027): of the content, and of the generated script.
+    # Refinement before review (spec 0028): of the content, and of the generated script.
     quality_report: QualityReport | None = None
     script_quality_report: QualityReport | None = None
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

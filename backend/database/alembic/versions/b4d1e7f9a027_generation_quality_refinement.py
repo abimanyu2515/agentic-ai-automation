@@ -1,4 +1,4 @@
-"""Quality refinement before review and reviewer feedback (spec 0027).
+"""Quality refinement before review and reviewer feedback (spec 0028).
 
 Nullable quality report columns on scenarios and test cases, and the
 generation_feedback table. Bug reports keep their report in `payload`.

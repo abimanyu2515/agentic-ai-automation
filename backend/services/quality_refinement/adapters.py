@@ -1,4 +1,4 @@
-"""What the refinement loop needs to know about each kind of generated output (spec 0027).
+"""What the refinement loop needs to know about each kind of generated output (spec 0028).
 
 An adapter says how an item is shown to the judge and the refiner (`describe`),
 how a refined answer becomes a new version (`apply`), and when that version is
@@ -277,7 +277,7 @@ class ScriptAdapter(RefinementAdapter):
     verify_gap = "The refined script failed its trial run on the live site, so it was not used"
 
     def verify(self, candidate: str) -> bool:
-        """A recorded script's rewrite must pass a trial run (spec 0027, AC-8a)."""
+        """A recorded script's rewrite must pass a trial run (spec 0028, AC-8a)."""
         return self._verify(candidate) if self._verify is not None else True
 
     def prompt_variables(self, variables):

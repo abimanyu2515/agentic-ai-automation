@@ -16,7 +16,7 @@ interface Props {
 }
 
 /**
- * Reject with the reviewer's reason (spec 0027). The reason is kept per project and
+ * Reject with the reviewer's reason (spec 0028). The reason is kept per project and
  * shown to the generators of later scenarios, test cases, and scripts.
  */
 export function RejectWithFeedback({ title, disabled = false, onReject }: Props) {

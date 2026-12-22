@@ -12,7 +12,7 @@ Some values stay readable on purpose, so tests and pages still make sense to the
 - email addresses on any domain listed in `guardrails.allowed_email_domains` (empty by default; `LLM_PII_ALLOWED_EMAIL_DOMAINS` overrides it);
 - private and other non public IP addresses, and the host of the project's own target URL.
 
-Quality refinement (spec 0027) adds judge calls on the `analysis` role and refine calls on the generating agent's role, to the same providers. They carry the generated item and the project's recent reviewer feedback, masked like every other prompt. No new provider is added.
+Quality refinement (spec 0028) adds judge calls on the `analysis` role and refine calls on the generating agent's role, to the same providers. They carry the generated item and the project's recent reviewer feedback, masked like every other prompt. No new provider is added.
 
 Masking is on by default (`guardrails.pii_masking`). A deployment can turn it off with `LLM_PII_MASKING`; then all of the values above reach the provider and LangSmith as written. The removal of invisible characters and the prompt size limit still apply.
 

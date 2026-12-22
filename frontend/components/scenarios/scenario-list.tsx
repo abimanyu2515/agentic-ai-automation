@@ -46,7 +46,7 @@ export function ScenarioList({ projectId, scenarios, requirements, isQueue = fal
   const canDecide = useCanDecide();
   const section = useRef<HTMLElement>(null);
   const [isAsking, setIsAsking] = useState(false);
-  // A reviewer's reason for one reject, sent with it (spec 0027).
+  // A reviewer's reason for one reject, sent with it (spec 0028).
   const feedbackFor = useRef(new Map<string, string>());
 
   const { selected, select, reasons, isSaving, decide } = useDecisions({

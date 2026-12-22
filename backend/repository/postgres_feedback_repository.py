@@ -1,4 +1,4 @@
-"""PostgreSQL reviewer feedback store (spec 0027).
+"""PostgreSQL reviewer feedback store (spec 0028).
 
 Each call uses its own session from `data_session()` (the request's inside a
 request, spec 0022). Any failure rolls the session back before the error is

@@ -51,7 +51,7 @@ evaluation:
   duplicate_similarity_threshold: 0.75
   relevance_rejection_threshold: 0.3
 
-# Score, refine, and rescore generated output before human review (spec 0027).
+# Score, refine, and rescore generated output before human review (spec 0028).
 refinement:
   enabled: true
   target_score: 95            # 1 to 100; items scoring this or more are not refined

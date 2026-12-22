@@ -1,4 +1,4 @@
-"""Score, refine, and rescore generated output before human review (spec 0027)."""
+"""Score, refine, and rescore generated output before human review (spec 0028)."""
 
 from backend.services.quality_refinement.adapters import (
     BugReportAdapter,

@@ -50,7 +50,7 @@ class Scenario(BaseModel):
     jira_sync_retry_count: int = 0
     path_type: str = "happy_path"
     tags: list[str] = Field(default_factory=list)
-    # Score, rounds, and final score of the refinement before review (spec 0027).
+    # Score, rounds, and final score of the refinement before review (spec 0028).
     quality_report: QualityReport | None = None
 
     @model_validator(mode="after")

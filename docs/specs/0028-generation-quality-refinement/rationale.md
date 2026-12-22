@@ -1,4 +1,4 @@
-# 0027. Rationale: quality refinement before review
+# 0028. Rationale: quality refinement before review
 
 ## Context
 

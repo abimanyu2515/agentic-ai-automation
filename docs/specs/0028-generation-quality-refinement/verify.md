@@ -1,5 +1,5 @@
-# Verify: Quality refinement before review · spec 0027 · 2026-12-22
-_Steps derived from spec 0027 acceptance criteria. `/check verify` runs these; `/test` locks the durable ones._
+# Verify: Quality refinement before review · spec 0028 · 2026-12-22
+_Steps derived from spec 0028 acceptance criteria. `/check verify` runs these; `/test` locks the durable ones._
 
 Setup:
 - Run `alembic upgrade head` (PostgreSQL) or start on the JSON store, then start the backend and the app.

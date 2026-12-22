@@ -21,7 +21,7 @@ This area provides the common persistence interface and its JSON and PostgreSQL 
 | `backend/repository/visual_repository.py` / `postgres_visual_repository.py` | Visual reports and baselines (`backend/database/visual_store.json` or the `visual_reports` and `visual_baselines` tables); images are run files |
 | `backend/repository/accessibility_repository.py` / `postgres_accessibility_repository.py` | Accessibility reports, JSON (`backend/database/accessibility_report_store.json`) and SQL |
 | `backend/repository/golden_repository.py` / `postgres_golden_repository.py` | Golden cases and scores per project (spec 0023), JSON (`backend/database/golden_store.json`) and SQL |
-| `backend/repository/feedback_repository.py` / `postgres_feedback_repository.py` | Reviewer feedback on generated output (spec 0027), JSON (`backend/database/generation_feedback_store.json`) and SQL (`generation_feedback`); `add` trims each project and artifact type to the newest `keep` |
+| `backend/repository/feedback_repository.py` / `postgres_feedback_repository.py` | Reviewer feedback on generated output (spec 0028), JSON (`backend/database/generation_feedback_store.json`) and SQL (`generation_feedback`); `add` trims each project and artifact type to the newest `keep` |
 | `backend/repository/run_file_repository.py` | The `run_files` table (spec 0026). One SQL repository for both providers: the JSON provider uses its SQLite fallback |
 
 ## Conventions

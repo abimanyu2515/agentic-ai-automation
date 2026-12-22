@@ -175,7 +175,7 @@ class ScriptTrialService:
             self._not_tried(test_case, f"The trial run stopped after an error ({type(exc).__name__})")
 
     def passes(self, project, test_case: TestCase, script: str, started: GenerationStart) -> bool:
-        """Spec 0027, AC-8a: run a refined version of a script once, on the same
+        """Spec 0028, AC-8a: run a refined version of a script once, on the same
         terms as a trial. True only when it passed. No repair, no validation
         fields set, and `test_case` keeps its own script. Only a database error
         is raised."""

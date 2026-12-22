@@ -71,7 +71,7 @@ const between = (label: string, min: number, max: number) => z.number({ error: `
 export const REFINEMENT_ENABLED = [['true', 'On: score and refine before review'], ['false', 'Off: send output to review as generated']] as const;
 export const FEEDBACK_IN_PROMPTS = [['true', 'Learn from reviewer feedback'], ['false', 'Do not add feedback to prompts']] as const;
 
-/** Spec 0027 defaults, for a server that does not send `refinement` yet. */
+/** Spec 0028 defaults, for a server that does not send `refinement` yet. */
 export const REFINEMENT_DEFAULTS: Refinement = {
   enabled: true, target_score: 95, max_iterations: 3, min_gain: 1, time_budget_seconds: 240,
   artifacts: { scenarios: true, test_cases: true, bug_reports: true, scripts: true },

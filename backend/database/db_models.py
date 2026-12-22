@@ -204,7 +204,7 @@ class ScenarioDB(Base):
     rejected = Column(Boolean, nullable=False, default=False, index=True)
     path_type = Column(String(100), nullable=False, default="happy_path")
     tags = Column(JSON, nullable=False, default=list)
-    quality_report = Column(JSON, nullable=True)  # spec 0027
+    quality_report = Column(JSON, nullable=True)  # spec 0028
     reviewer = Column(String(100), nullable=True)
     approved_at = Column(DateTime(timezone=True), nullable=True)
     generated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
@@ -263,7 +263,7 @@ class TestCaseDB(Base):
     script_validation_diagnostic = Column(Text, nullable=True)
     groundedness_score = Column(Float, nullable=True)
     unsupported_claims = Column(JSON, nullable=False, default=list, server_default=text("'[]'"))
-    # Spec 0027: refinement before review, of the content and of the script.
+    # Spec 0028: refinement before review, of the content and of the script.
     quality_report = Column(JSON, nullable=True)
     script_quality_report = Column(JSON, nullable=True)
 
@@ -1008,7 +1008,7 @@ class VisualBaselineDB(Base):
 
 
 class GenerationFeedbackDB(Base):
-    """One reviewer decision or edit on a generated item (spec 0027)."""
+    """One reviewer decision or edit on a generated item (spec 0028)."""
     __tablename__ = "generation_feedback"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)

@@ -18,7 +18,7 @@ class TestCaseUpdate(BaseModel):
     evaluation_status: EvaluationStatus | None = None
     evaluation_reason: str | None = None
     record_video: bool | None = None
-    # What the reviewer wants changed; kept as feedback for later generations (spec 0027).
+    # What the reviewer wants changed; kept as feedback for later generations (spec 0028).
     feedback: str | None = Field(default=None, max_length=1000)
 
 
@@ -61,7 +61,7 @@ class TestCaseResponse(BaseModel):
     script_validation_diagnostic: str | None = None
     groundedness_score: float | None = None
     unsupported_claims: list[str] = Field(default_factory=list)
-    # Spec 0027: score before and after refinement, of the content and of the script.
+    # Spec 0028: score before and after refinement, of the content and of the script.
     quality_report: QualityReport | None = None
     script_quality_report: QualityReport | None = None
     generated_at: datetime

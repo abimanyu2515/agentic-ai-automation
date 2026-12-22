@@ -118,7 +118,7 @@ def mark_edited(item, key: str, user: str | None) -> None:
 
 def note_provenance(provenance: AIProvenance | None) -> None:
     """Note a finished call's model and prompts in the open record, as if it ran
-    here. Used when a later call (spec 0027 refinement) wrote the kept content."""
+    here. Used when a later call (spec 0028 refinement) wrote the kept content."""
     record = _current.get()
     if record is None or provenance is None:
         return

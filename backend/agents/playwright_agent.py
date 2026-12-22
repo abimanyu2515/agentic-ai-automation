@@ -493,7 +493,7 @@ class PlaywrightAgent(BaseAgent):
         self.template_recorder = template_recorder
         self.object_repository = object_repository
         self._object_project = None
-        # Spec 0027: score and refine each new script before review; injected in tests.
+        # Spec 0028: score and refine each new script before review; injected in tests.
         self.refiner = refiner
         self.feedback = feedback
         self._script_reports: dict = {}
@@ -519,7 +519,7 @@ class PlaywrightAgent(BaseAgent):
         return (self.feedback or get_generation_feedback_service()).lessons(project_id, ArtifactType.SCRIPT)
 
     def _refine_script(self, test_case: TestCase, framework: str, code: str, post, lessons: str) -> str:
-        """Spec 0027: the best version of a new script. Its report waits in
+        """Spec 0028: the best version of a new script. Its report waits in
         `take_script_report`; the refine call's model and prompt join the open
         provenance record, so the script's AI label names what wrote it."""
         from backend.services.ai_provenance import note_provenance
@@ -1553,7 +1553,7 @@ class PlaywrightAgent(BaseAgent):
             timeout=180,
         )
         # Post-process generated code to guarantee required environment variables are defined
-        # and that expect is always imported. A refined script (spec 0027) gets the same.
+        # and that expect is always imported. A refined script (spec 0028) gets the same.
         def post(code: str) -> str:
             if framework == "playwright":
                 return _normalize_playwright_code(code, base_url)

@@ -99,7 +99,7 @@ def _provenance_out(item) -> dict:
 
 
 def _report_out(report) -> dict | None:
-    """A quality report as plain JSON for its column (spec 0027)."""
+    """A quality report as plain JSON for its column (spec 0028)."""
     return report.model_dump(mode="json") if report is not None else None
 
 

@@ -1,4 +1,4 @@
-"""Reviewer feedback persistence (spec 0027).
+"""Reviewer feedback persistence (spec 0028).
 
 `FeedbackRepository` is the interface. `InMemoryFeedbackRepository` keeps
 entries in a list (tests). `JsonFeedbackRepository` stores them in

@@ -1,4 +1,4 @@
-# 0027. Quality refinement before review, and learning from reviewers
+# 0028. Quality refinement before review, and learning from reviewers
 
 **Date**: 2026-12-22
 **Status**: Accepted

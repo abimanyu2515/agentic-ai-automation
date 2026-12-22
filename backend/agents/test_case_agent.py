@@ -164,7 +164,7 @@ class TestCaseAgent(BaseAgent):
         if max_workers < 1:
             raise ValueError("max_workers must be at least 1")
         self.max_workers = max_workers
-        # Spec 0027: score and refine each batch before review; injected in tests.
+        # Spec 0028: score and refine each batch before review; injected in tests.
         self.refiner = refiner
         self.feedback = feedback
 
@@ -287,7 +287,7 @@ class TestCaseAgent(BaseAgent):
             return refine_batch(generated_batch, scenario_batch)
 
         def refine_batch(generated_batch: list[TestCase], scenario_batch: list[Scenario]) -> list[TestCase]:
-            """Spec 0027: the best version of each test case, with its quality report."""
+            """Spec 0028: the best version of each test case, with its quality report."""
             outcome = refiner.optimize(
                 generated_batch,
                 TestCaseAdapter(state.requirement, {scenario.id: scenario for scenario in scenario_batch}),

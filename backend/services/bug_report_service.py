@@ -221,7 +221,7 @@ class BugReportService:
         self, llm_service=None, bug_repo=None, project_repo=None, jira_service=None, vault=None,
         accessibility_repo=None, refiner=None, feedback=None,
     ):
-        # Spec 0027: score and refine LLM drafts before review, and learn from reviewers.
+        # Spec 0028: score and refine LLM drafts before review, and learn from reviewers.
         self._refiner = refiner
         self._feedback = feedback
         self._accessibility_repo = accessibility_repo
@@ -617,7 +617,7 @@ class BugReportService:
     def _generate(
         self, result, test_case, retrieved_context, patterns, project_id: UUID | None = None,
     ) -> tuple[dict, bool, tuple]:
-        """The draft content, whether the LLM wrote it, and the refinement (spec 0027):
+        """The draft content, whether the LLM wrote it, and the refinement (spec 0028):
         its quality report and the provenance of the refine call that wrote the kept
         version, each None when there is none. Only an LLM draft is refined."""
         steps = list(getattr(test_case, "steps", None) or [])
@@ -833,7 +833,7 @@ class BugReportService:
         if actor != "auto":
             from backend.models.quality import FeedbackDecision
 
-            # A person filing the draft is an approval of it (spec 0027).
+            # A person filing the draft is an approval of it (spec 0028).
             self._record_feedback(report, FeedbackDecision.SUBMITTED, user_id=user_id or _user_id(actor))
         try:
             duplicate = self._find_duplicate(report, project_key)

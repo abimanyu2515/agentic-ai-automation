@@ -41,7 +41,7 @@ def _content_text(value) -> str:
 
 def _record_review(project_id, artifact_type, item, old_status, new_status, reason, user_id, changes) -> None:
     """Keep a person's decision or edit of a generated item as reviewer feedback
-    (spec 0027). A status reset with no edits teaches nothing and is skipped."""
+    (spec 0028). A status reset with no edits teaches nothing and is skipped."""
     if project_id is None:
         return
     if new_status != old_status and new_status == "approved":
@@ -84,7 +84,7 @@ def _in_background(work) -> None:
 
 
 class ProjectService:
-    # Spec 0027: injectable so tests score a hand edit with a fake judge, at once.
+    # Spec 0028: injectable so tests score a hand edit with a fake judge, at once.
     quality_refiner = None
     run_in_background = staticmethod(_in_background)
 
@@ -218,7 +218,7 @@ class ProjectService:
         `audit(action, changes)` records a decision (spec 0015, AC-7). `editor`
         names who changed the text, for its AI label (spec 0017). With `project_id`,
         the decision and edits are kept as reviewer feedback, with `feedback` as the
-        reason (spec 0027)."""
+        reason (spec 0028)."""
         scenario = self.repo.get_scenario(scenario_id)
         if not scenario:
             return None
@@ -343,7 +343,7 @@ class ProjectService:
         user_id: UUID | None = None,
     ) -> TestCase | None:
         """A person's edit or review decision. With `project_id` it is kept as
-        reviewer feedback, with `feedback` as the reason (spec 0027). `reviewer` names who approves and is
+        reviewer feedback, with `feedback` as the reason (spec 0028). `reviewer` names who approves and is
         required when the status changes to approved. Changing what was approved
         sends the case back to review (spec 0015, AC-7 and AC-8)."""
         tc = self.repo.get_test_case(test_case_id)
@@ -464,7 +464,7 @@ class ProjectService:
             from backend.repository.chat_repository import get_chat_repository
 
             get_chat_repository().delete_threads_for_project(project_id)
-            # Spec 0027: reviewer feedback goes with its project.
+            # Spec 0028: reviewer feedback goes with its project.
             get_generation_feedback_service().delete_project(project_id)
 
             # Spec 0021, AC-15: accessibility reports are kept until their project is deleted.
@@ -574,13 +574,13 @@ class ProjectService:
         if script_changed:
             reset_approval(tc)
             mark_edited(tc, "script", editor)
-            # Spec 0027, AC-8b: the old score described another script.
+            # Spec 0028, AC-8b: the old score described another script.
             tc.script_quality_report = None
         tc.playwright_script = stripped
         updated = self.repo.update_test_case(tc)
         if updated is not None:
             self._audit_test_case_status(audit, tc, old_status)
-            # Spec 0027: a hand edit of a generated script teaches later scripts.
+            # Spec 0028: a hand edit of a generated script teaches later scripts.
             if script_changed and before_script and project_id is not None:
                 get_generation_feedback_service().record(
                     project_id, ArtifactType.SCRIPT, tc.id, FeedbackDecision.EDITED,
@@ -592,7 +592,7 @@ class ProjectService:
         return updated
 
     def _score_edited_script(self, test_case_id: UUID, script: str) -> None:
-        """Spec 0027, AC-8b: score a script a person edited, after the save, so
+        """Spec 0028, AC-8b: score a script a person edited, after the save, so
         the save never waits for the judge. Score only: a person's script is
         never rewritten. The score is saved only while the stored script is still
         this one; a later edit has its own. Never raises."""

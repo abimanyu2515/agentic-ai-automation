@@ -1,4 +1,4 @@
-"""Quality refinement records and reviewer feedback (spec 0027).
+"""Quality refinement records and reviewer feedback (spec 0028).
 
 `QualityReport` is what the refinement loop leaves on a generated item: the
 score it started with, every round, the score it ended with, and why the loop

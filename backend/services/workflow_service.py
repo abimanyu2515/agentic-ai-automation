@@ -106,7 +106,7 @@ class WorkflowService:
         self.trial_service = trial_service
         # Reads the project's pages for test data and recording (spec 0025); injectable for the same reason.
         self.site_content = site_content
-        # Scores and refines recorded scripts (spec 0027); injectable so tests skip the LLM.
+        # Scores and refines recorded scripts (spec 0028); injectable so tests skip the LLM.
         self.quality_refiner = quality_refiner
         self.script_refine_llm = script_refine_llm
 
@@ -576,7 +576,7 @@ class WorkflowService:
     ) -> TestCase:
         """Run a new script once, then save it with the result (spec 0025, AC-9 to AC-11, AC-20).
 
-        `score_recorded` judges a recorded script after its trial (spec 0027,
+        `score_recorded` judges a recorded script after its trial (spec 0028,
         AC-8a), so a script the trial repaired is the one scored and refined.
         """
         trial = self.trial_service or ScriptTrialService(self.repo)
@@ -588,7 +588,7 @@ class WorkflowService:
     def _refine_recorded_script(
         self, project_id: UUID, project, test_case: TestCase, trial: ScriptTrialService, started: GenerationStart,
     ) -> None:
-        """Spec 0027, AC-8a: a recorded script that passed its trial is refined,
+        """Spec 0028, AC-8a: a recorded script that passed its trial is refined,
         and a rewrite replaces it only when it scores higher and passes a trial
         run of its own, so the saved script is still verified on the live page.
         A script that did not pass (or was not tried) has nothing to verify a
