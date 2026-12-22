@@ -42,6 +42,8 @@ You are in the workflow agent area when you change how requirements become scena
 
 ## Gotchas
 
+* Generators refine their output through `QualityRefinementService` before returning it (spec 0027). Inject `refiner=` and `feedback=` in tests; refinement only changes content fields and never sets an approval. A new generator of reviewed content gets an adapter in `backend/services/quality_refinement/adapters.py`.
+
 * You may find `HumanApprovalAgent` used twice, once after scenarios and once after evaluation, with auto approval when human review is off
 * You may find `TestDataAgent` and `ApplicationReconnaissanceAgent` are not graph nodes. `WorkflowService` runs `TestDataAgent`, and `WorkflowService`, `GroundedPlaywrightScriptService`, and object repository scans run reconnaissance
 * You may find `EvaluationAgent` marks duplicates by word overlap and low relevance items for review, then sorts the rest by confidence

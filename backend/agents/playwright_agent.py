@@ -67,6 +67,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import difflib
 import json
+import threading
 import re
 import time
 from typing import Callable
@@ -474,6 +475,8 @@ class PlaywrightAgent(BaseAgent):
         test_data_template: bool = False,
         template_recorder: Callable[..., str] | None = None,
         object_repository=None,
+        refiner=None,
+        feedback=None,
     ):
         """object_repository, when given, is the ObjectRepositoryService whose
         stored elements are listed in the prompt (spec 0004); by default one is
@@ -490,6 +493,56 @@ class PlaywrightAgent(BaseAgent):
         self.template_recorder = template_recorder
         self.object_repository = object_repository
         self._object_project = None
+        # Spec 0027: score and refine each new script before review; injected in tests.
+        self.refiner = refiner
+        self.feedback = feedback
+        self._script_reports: dict = {}
+        self._script_reports_lock = threading.Lock()
+
+    def take_script_report(self, test_case_id):
+        """The quality report of the script last written for this test case, once."""
+        with self._script_reports_lock:
+            return self._script_reports.pop(test_case_id, None)
+
+    def _script_lessons(self) -> str:
+        from backend.models.quality import ArtifactType
+        from backend.services.generation_feedback_service import get_generation_feedback_service
+        from backend.services.llm_context import current_llm_context
+
+        project_id = getattr(self._object_project, "id", None) or current_llm_context().get("project_id")
+        if project_id is None:
+            return ""
+        try:
+            project_id = UUID(str(project_id))
+        except ValueError:
+            return ""
+        return (self.feedback or get_generation_feedback_service()).lessons(project_id, ArtifactType.SCRIPT)
+
+    def _refine_script(self, test_case: TestCase, framework: str, code: str, post, lessons: str) -> str:
+        """Spec 0027: the best version of a new script. Its report waits in
+        `take_script_report`; the refine call's model and prompt join the open
+        provenance record, so the script's AI label names what wrote it."""
+        from backend.services.ai_provenance import note_provenance
+        from backend.services.quality_refinement import (
+            RefinementContext,
+            ScriptAdapter,
+            get_quality_refinement_service,
+        )
+
+        refiner = self.refiner or get_quality_refinement_service()
+        adapter = ScriptAdapter(
+            test_case, framework, postprocess=post,
+            looks_valid=lambda candidate: _looks_like_valid_code(candidate, framework),
+        )
+        outcome = refiner.optimize([code], adapter, self.llm_service, RefinementContext(lessons=lessons))
+        with self._script_reports_lock:
+            self._script_reports[test_case.id] = outcome.reports[0]
+        if outcome.provenance[0] is not None:
+            note_provenance(outcome.provenance[0])
+        summary = outcome.summary("script")
+        if summary:
+            record_activity(self.display_name or self.name, f'"{test_case.title}": {summary}', True)
+        return outcome.items[0]
 
     def _object_repository_prompt(self, test_case: TestCase, framework: str) -> str | None:
         """The OBJECT REPOSITORY prompt section for this case, or None."""
@@ -597,6 +650,7 @@ class PlaywrightAgent(BaseAgent):
                         test_case, framework, target_url, state
                     )
                 stamp(test_case, "script", provenance.result())
+                test_case.script_quality_report = self.take_script_report(test_case.id)
                 self.report(
                     state,
                     "Generated "
@@ -614,6 +668,7 @@ class PlaywrightAgent(BaseAgent):
                     ),
                 )
             template_provenance = provenance.result()
+            template_report = self.take_script_report(template_case.id)
             for test_case in approved:
                 scenario = (
                     self.repo.get_scenario(test_case.scenario_id)
@@ -648,6 +703,7 @@ class PlaywrightAgent(BaseAgent):
                     replacements,
                 )
                 stamp(test_case, "script", template_provenance)
+                test_case.script_quality_report = template_report
 
             state.add_log(
                 f"{self.name} finished: generated one reusable Playwright "
@@ -686,6 +742,7 @@ class PlaywrightAgent(BaseAgent):
             for test_case, (script, provenance) in zip(approved, results):
                 test_case.playwright_script = script
                 stamp(test_case, "script", provenance)
+                test_case.script_quality_report = self.take_script_report(test_case.id)
         else:
             with ThreadPoolExecutor(max_workers=min(self.max_workers, len(approved))) as executor:
                 # run_in_context keeps token usage attribution (project, run) in worker threads.
@@ -693,6 +750,7 @@ class PlaywrightAgent(BaseAgent):
                 for test_case, (script, provenance) in zip(approved, results):
                     test_case.playwright_script = script
                     stamp(test_case, "script", provenance)
+                    test_case.script_quality_report = self.take_script_report(test_case.id)
 
         state.add_log(f"{self.name} finished: generated {len(approved)} {framework.capitalize()} script(s)")
         return state
@@ -1483,33 +1541,39 @@ class PlaywrightAgent(BaseAgent):
                 + "\nReturn a complete corrected script. Do not repeat the failed approach."
             )
 
+        lessons = "" if repair_feedback else self._script_lessons()
+        if lessons:
+            from backend.services.generation_feedback_service import with_reviewer_feedback
+
+            prompt = with_reviewer_feedback(prompt, lessons)
         note_prompt("playwright_agent/system", system_prompt)
         raw_output = self.llm_service.generate(
             system=system_prompt,
             user=prompt,
             timeout=180,
         )
-        code = _strip_code_fences(raw_output)
-
         # Post-process generated code to guarantee required environment variables are defined
-        # and that expect is always imported
-        if framework == "playwright":
-            code = _normalize_playwright_code(code, base_url)
-        elif framework == "selenium":
-            decl_lines = []
-            if "BASE_URL =" not in code and "BASE_URL" in code:
-                decl_lines.append(
-                    f"BASE_URL = os.environ.get('TARGET_URL', {json.dumps(base_url)})"
-                )
-            
-            if decl_lines:
-                lines = code.split("\n")
-                insert_idx = 0
-                for idx, line in enumerate(lines):
-                    if "import " in line:
-                        insert_idx = idx + 1
-                lines.insert(insert_idx, "\n" + "\n".join(decl_lines) + "\n")
-                code = "\n".join(lines)
+        # and that expect is always imported. A refined script (spec 0027) gets the same.
+        def post(code: str) -> str:
+            if framework == "playwright":
+                return _normalize_playwright_code(code, base_url)
+            if framework == "selenium":
+                decl_lines = []
+                if "BASE_URL =" not in code and "BASE_URL" in code:
+                    decl_lines.append(
+                        f"BASE_URL = os.environ.get('TARGET_URL', {json.dumps(base_url)})"
+                    )
+                if decl_lines:
+                    lines = code.split("\n")
+                    insert_idx = 0
+                    for idx, line in enumerate(lines):
+                        if "import " in line:
+                            insert_idx = idx + 1
+                    lines.insert(insert_idx, "\n" + "\n".join(decl_lines) + "\n")
+                    code = "\n".join(lines)
+            return code
+
+        code = post(_strip_code_fences(raw_output))
 
         if not _looks_like_valid_code(code, framework):
             if framework == "playwright":
@@ -1523,4 +1587,7 @@ class PlaywrightAgent(BaseAgent):
                     f"{framework.capitalize()} script - got: {code[:200]!r}"
                 )
 
-        return code
+        # A repair keeps its own verify loop (live validation, self healing).
+        if repair_feedback:
+            return code
+        return self._refine_script(test_case, framework, code, post, lessons)

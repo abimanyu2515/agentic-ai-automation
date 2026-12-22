@@ -30,6 +30,16 @@ Spec 0017. Content an agent writes with an LLM is stored with `ai_provenance`: t
 
 ---
 
+## Quality Refinement Before Review
+
+Spec 0027. ScenarioAgent, TestCaseAgent (inside each parallel batch), PlaywrightAgent (`_generate_script`), and the bug report drafter in `BugReportService` hand their output to `QualityRefinementService` (`backend/services/quality_refinement/`) before they return it. One batched judge call on the `analysis` role scores every item from 0 to 100 against the artifact's rubric and lists its gaps. Each item below `refinement.target_score` (95) gets a refine call on the generator's own role, and only refined items are scored again. A refined version is kept only when it passes the artifact's checks and scores at least `min_gain` more. The loop stops at the target, at no gain, at `max_iterations` (3), at the time budget (240 seconds), or on an error, and never fails generation.
+
+The kept version's AI label names the refine call that wrote it. The item stores a `quality_report` (a script `script_quality_report`) with the initial score, each round, the final score, the stop reason, and the remaining gaps. Refinement never sets an approval: every item still goes to the same human review. Script repairs are not refined. A script recorded against the live page (the Generate Script button on a Playwright project with a target URL) is refined only when it passed its trial run, and a rewrite is kept only when it scores higher and passes a trial run of its own, so the saved script is always one that worked on the live site. A recording that did not pass is only scored. A script a person edits gets a new score after the save; it is never rewritten. The activity panel shows one line per call, such as "Quality check of 6 test case(s): avg 78 → 94 · 4 refined".
+
+Reviewer decisions, reasons, and edits are stored per project (`GenerationFeedbackService`). The newest ones with a reason or an edit go into the generator and refine prompts in a `<reviewer_feedback>` block, never into the judge prompt.
+
+---
+
 ## Personal Data in LLM Calls
 
 Agents never mask anything themselves. Every LLM call goes through `LLMService`, which runs `PromptGuard` from `backend/services/llm_guardrails.py` (spec 0016). Emails, phone numbers, card numbers, IBANs, public IP addresses and the project's vault username and password become placeholders such as `<EMAIL_1>` before the prompt leaves the server, and the answer gets the real values back. An agent therefore sees real values in its results, and a prompt may tell the model to copy a placeholder as written. The agent spans in LangSmith are masked one way: they keep the placeholders.

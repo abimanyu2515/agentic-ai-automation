@@ -5,6 +5,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CheckIcon, ChevronRightIcon, XIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { AiLabel } from '@/components/ai-label';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { QualityBadge } from '@/components/quality-badge';
+import { RejectWithFeedback } from '@/components/reject-with-feedback';
 import { SyncToJiraDialog } from '@/components/requirements/sync-to-jira-dialog';
 import { useCan } from '@/components/shell/providers';
 import {
@@ -43,11 +46,18 @@ export function ScenarioList({ projectId, scenarios, requirements, isQueue = fal
   const canDecide = useCanDecide();
   const section = useRef<HTMLElement>(null);
   const [isAsking, setIsAsking] = useState(false);
+  // A reviewer's reason for one reject, sent with it (spec 0027).
+  const feedbackFor = useRef(new Map<string, string>());
 
   const { selected, select, reasons, isSaving, decide } = useDecisions({
     mutationKey: ['decide-scenarios', projectId],
     save: async (id, decision) => {
-      const saved = await updateScenario(projectId, id, decision === 'approve' ? { approved: true } : { approved: false, rejected: true });
+      const feedback = decision === 'reject' ? feedbackFor.current.get(id) : undefined;
+      feedbackFor.current.delete(id);
+      const saved = await updateScenario(
+        projectId, id,
+        decision === 'approve' ? { approved: true } : { approved: false, rejected: true, ...(feedback ? { feedback } : {}) },
+      );
       client.setQueryData<Scenario[]>(keys.scenarios(projectId), (list) => list?.map((item) => (item.id === id ? saved : item)));
     },
     onSettled: () => client.invalidateQueries({ queryKey: keys.scenarios(projectId) }),
@@ -100,7 +110,14 @@ export function ScenarioList({ projectId, scenarios, requirements, isQueue = fal
                 )}
                 <TableHead>ID</TableHead>
                 <TableHead>Scenario</TableHead>
-                <TableHead>Score</TableHead>
+                <TableHead>
+                  <Tooltip>
+                    <TooltipTrigger render={<span className="cursor-help underline decoration-dotted underline-offset-4" tabIndex={0} />}>
+                      Confidence
+                    </TooltipTrigger>
+                    <TooltipContent>The generator&apos;s own rating of this scenario. The Quality badge is the independent check.</TooltipContent>
+                  </Tooltip>
+                </TableHead>
                 <TableHead>Type</TableHead>
                 <TableHead>{isQueue ? 'Decision' : 'Status'}</TableHead>
               </TableRow>
@@ -117,7 +134,10 @@ export function ScenarioList({ projectId, scenarios, requirements, isQueue = fal
                   onSelect={(isSelected) => select([scenario.id], isSelected)}
                   reason={reasons.get(scenario.id) ?? null}
                   isSaving={isSaving}
-                  onDecide={(decision) => decide([scenario.id], decision)}
+                  onDecide={(decision, feedback) => {
+                    if (feedback) feedbackFor.current.set(scenario.id, feedback);
+                    decide([scenario.id], decision);
+                  }}
                 />
               ))}
             </TableBody>
@@ -161,7 +181,8 @@ interface RowProps {
   /** Why the last decision was not saved. */
   reason: string | null;
   isSaving: boolean;
-  onDecide: (decision: 'approve' | 'reject') => void;
+  /** `feedback` is the reviewer's reason for a reject, if they gave one. */
+  onDecide: (decision: 'approve' | 'reject', feedback?: string) => void;
 }
 
 function ScenarioRows({ projectId, scenario, requirement, isQueue, isSelected, onSelect, reason, isSaving, onDecide }: RowProps) {
@@ -203,7 +224,10 @@ function ScenarioRows({ projectId, scenario, requirement, isQueue, isSelected, o
             <ChevronRightIcon aria-hidden className={isOpen ? 'mt-0.5 size-4 shrink-0 rotate-90' : 'mt-0.5 size-4 shrink-0'} />
             {name}
           </button>
-          <div className="mt-1 ml-6"><AiLabel provenance={scenario.ai_provenance?.content} unknownIsAI /></div>
+          <div className="mt-1 ml-6 flex flex-wrap gap-1">
+            <AiLabel provenance={scenario.ai_provenance?.content} unknownIsAI />
+            <QualityBadge report={scenario.quality_report} />
+          </div>
           {isQueue && <p className="mt-1 ml-6 text-muted-foreground">{requirement ? requirementLabel(requirement) : 'Unknown requirement'}</p>}
           {reason && <p className="mt-1 text-destructive">Not saved: {reason}</p>}
         </TableCell>
@@ -223,6 +247,9 @@ function ScenarioRows({ projectId, scenario, requirement, isQueue, isSelected, o
                 <Detail title="Jira"><JiraStory projectId={projectId} scenario={scenario} requirement={requirement} /></Detail>
               </div>
               <Detail title="Review comments"><ScenarioNotes projectId={projectId} scenarioId={id} /></Detail>
+              {canDecide && !approved && !rejected && (
+                <RejectWithFeedback title={name} disabled={isSaving} onReject={(feedback) => onDecide('reject', feedback)} />
+              )}
               <div className="flex flex-wrap justify-end gap-2">
                 {!isQueue && decisionButtons}
                 <ScenarioActions projectId={projectId} scenario={scenario} />

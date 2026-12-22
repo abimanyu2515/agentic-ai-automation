@@ -12,6 +12,8 @@ from backend.models.execution_result import ExecutionResult
 from backend.repository.project_repository import get_project_repository
 from backend.services.ai_provenance import mark_edited
 from backend.services.approval_service import approve, clear_approval, normalized_script, reset_approval
+from backend.models.quality import MAX_CHANGE_CHARS, ArtifactType, FeedbackDecision
+from backend.services.generation_feedback_service import changed_fields, get_generation_feedback_service
 logger = logging.getLogger(__name__)
 
 
@@ -37,7 +39,55 @@ def _content_text(value) -> str:
     return "\n".join(line.strip() for line in str(value or "").splitlines() if line.strip())
 
 
+def _record_review(project_id, artifact_type, item, old_status, new_status, reason, user_id, changes) -> None:
+    """Keep a person's decision or edit of a generated item as reviewer feedback
+    (spec 0027). A status reset with no edits teaches nothing and is skipped."""
+    if project_id is None:
+        return
+    if new_status != old_status and new_status == "approved":
+        decision = FeedbackDecision.APPROVED
+    elif new_status != old_status and new_status == "rejected":
+        decision = FeedbackDecision.REJECTED
+    elif changes:
+        decision = FeedbackDecision.EDITED
+    else:
+        return
+    get_generation_feedback_service().record(
+        project_id, artifact_type, item.id, decision,
+        reason=reason, changes=changes, quality_report=getattr(item, "quality_report", None), user_id=user_id,
+    )
+
+
+def _script_change(before: str, after: str) -> dict[str, str]:
+    """The changed lines of a script edit, as a compact before and after."""
+    import difflib
+
+    old_lines, new_lines = [], []
+    for line in difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=0):
+        if line.startswith(("---", "+++", "@@")):
+            continue
+        (old_lines if line.startswith("-") else new_lines).append(line[1:].strip())
+    return {
+        "before": "\n".join(old_lines)[:MAX_CHANGE_CHARS],
+        "after": "\n".join(new_lines)[:MAX_CHANGE_CHARS],
+    }
+
+
+def _in_background(work) -> None:
+    """Run `work` on its own thread, keeping the request's attribution (and
+    leaving its database session behind, spec 0022)."""
+    import threading
+
+    from backend.services.llm_context import run_in_context
+
+    threading.Thread(target=run_in_context(work), name="script-quality", daemon=True).start()
+
+
 class ProjectService:
+    # Spec 0027: injectable so tests score a hand edit with a fake judge, at once.
+    quality_refiner = None
+    run_in_background = staticmethod(_in_background)
+
     @property
     def repo(self):
         return get_project_repository()
@@ -160,14 +210,20 @@ class ProjectService:
         reviewer: str | None = None,
         editor: str | None = None,
         audit=None,
+        project_id: UUID | None = None,
+        feedback: str | None = None,
+        user_id: UUID | None = None,
     ) -> Scenario | None:
         """`reviewer` names who approves and is required with `approved=True`.
         `audit(action, changes)` records a decision (spec 0015, AC-7). `editor`
-        names who changed the text, for its AI label (spec 0017)."""
+        names who changed the text, for its AI label (spec 0017). With `project_id`,
+        the decision and edits are kept as reviewer feedback, with `feedback` as the
+        reason (spec 0027)."""
         scenario = self.repo.get_scenario(scenario_id)
         if not scenario:
             return None
         old_status = self._scenario_status(scenario)
+        before = {"scenario_name": scenario.scenario_name, "description": scenario.description}
         if any(
             new is not None and new != old
             for new, old in ((scenario_name, scenario.scenario_name), (description, scenario.description))
@@ -198,6 +254,11 @@ class ProjectService:
 
         updated = self.repo.update_scenario(scenario)
         new_status = self._scenario_status(scenario)
+        if updated is not None:
+            _record_review(
+                project_id, ArtifactType.SCENARIO, scenario, old_status, new_status, feedback, user_id,
+                changed_fields(before, {"scenario_name": scenario_name, "description": description}),
+            )
         if audit and updated is not None and new_status != old_status:
             from backend.services.activity_feed import audit_with_feed, scenario_decision_feed
 
@@ -277,14 +338,22 @@ class ProjectService:
         reviewer: str | None = None,
         editor: str | None = None,
         audit=None,
+        project_id: UUID | None = None,
+        feedback: str | None = None,
+        user_id: UUID | None = None,
     ) -> TestCase | None:
-        """A person's edit or review decision. `reviewer` names who approves and is
+        """A person's edit or review decision. With `project_id` it is kept as
+        reviewer feedback, with `feedback` as the reason (spec 0027). `reviewer` names who approves and is
         required when the status changes to approved. Changing what was approved
         sends the case back to review (spec 0015, AC-7 and AC-8)."""
         tc = self.repo.get_test_case(test_case_id)
         if not tc:
             return None
         old_status = EvaluationStatus(tc.evaluation_status)
+        before = {
+            "title": tc.title, "preconditions": list(tc.preconditions), "steps": list(tc.steps),
+            "expected_result": tc.expected_result, "test_data": dict(tc.test_data),
+        }
         content_changed = any(
             new is not None and _content_text(new) != _content_text(old)
             for new, old in (
@@ -336,6 +405,14 @@ class ProjectService:
         updated = self.repo.update_test_case(tc)
         if updated is not None:
             self._audit_test_case_status(audit, tc, old_status)
+            _record_review(
+                project_id, ArtifactType.TEST_CASE, tc, old_status.value,
+                EvaluationStatus(tc.evaluation_status).value, feedback, user_id,
+                changed_fields(before, {
+                    "title": title, "preconditions": preconditions, "steps": steps,
+                    "expected_result": expected_result, "test_data": test_data,
+                }),
+            )
         return updated
 
     @staticmethod
@@ -387,6 +464,8 @@ class ProjectService:
             from backend.repository.chat_repository import get_chat_repository
 
             get_chat_repository().delete_threads_for_project(project_id)
+            # Spec 0027: reviewer feedback goes with its project.
+            get_generation_feedback_service().delete_project(project_id)
 
             # Spec 0021, AC-15: accessibility reports are kept until their project is deleted.
             from backend.repository.accessibility_repository import get_accessibility_repository
@@ -474,6 +553,7 @@ class ProjectService:
 
     def update_test_case_script(
         self, test_case_id: UUID, script: str, *, editor: str | None = None, audit=None,
+        project_id: UUID | None = None, user_id: UUID | None = None,
     ) -> TestCase | None:
         tc = self.repo.get_test_case(test_case_id)
         if not tc:
@@ -488,14 +568,68 @@ class ProjectService:
         require_safe_to_save(stripped)
         old_status = EvaluationStatus(tc.evaluation_status)
         # Spec 0015, AC-8: a script changed by hand needs approval again.
-        if normalized_script(stripped) != normalized_script(tc.playwright_script):
+        script_changed = normalized_script(stripped) != normalized_script(tc.playwright_script)
+        before_script = tc.playwright_script
+        before_report = getattr(tc, "script_quality_report", None)
+        if script_changed:
             reset_approval(tc)
             mark_edited(tc, "script", editor)
+            # Spec 0027, AC-8b: the old score described another script.
+            tc.script_quality_report = None
         tc.playwright_script = stripped
         updated = self.repo.update_test_case(tc)
         if updated is not None:
             self._audit_test_case_status(audit, tc, old_status)
+            # Spec 0027: a hand edit of a generated script teaches later scripts.
+            if script_changed and before_script and project_id is not None:
+                get_generation_feedback_service().record(
+                    project_id, ArtifactType.SCRIPT, tc.id, FeedbackDecision.EDITED,
+                    changes={"script": _script_change(before_script, stripped)},
+                    quality_report=before_report, user_id=user_id,
+                )
+            if script_changed and stripped.strip():
+                self._score_edited_script(tc.id, stripped)
         return updated
+
+    def _score_edited_script(self, test_case_id: UUID, script: str) -> None:
+        """Spec 0027, AC-8b: score a script a person edited, after the save, so
+        the save never waits for the judge. Score only: a person's script is
+        never rewritten. The score is saved only while the stored script is still
+        this one; a later edit has its own. Never raises."""
+        from backend.services.quality_refinement import ScriptAdapter, get_quality_refinement_service
+
+        refiner = self.quality_refiner or get_quality_refinement_service()
+        if not refiner.enabled_for(ScriptAdapter):
+            return
+        repo = self.repo
+
+        def still_this_script():
+            current = repo.get_test_case(test_case_id)
+            if current is None or normalized_script(current.playwright_script) != normalized_script(script):
+                return None
+            return current
+
+        def score() -> None:
+            try:
+                from backend.agents.playwright_agent import _looks_like_valid_code
+
+                case = still_this_script()
+                if case is None:
+                    return
+                framework = (case.automation_framework or "playwright").lower()
+                adapter = ScriptAdapter(
+                    case, framework, looks_valid=lambda candidate: _looks_like_valid_code(candidate, framework),
+                )
+                report = refiner.score([script], adapter).reports[0]
+                # Read again: the judge call took a while, and the script may have changed.
+                current = still_this_script() if report is not None else None
+                if current is not None:
+                    current.script_quality_report = report
+                    repo.update_test_case(current)
+            except Exception:
+                logger.warning("Scoring an edited script failed: test_case_id=%s", test_case_id, exc_info=True)
+
+        self.run_in_background(score)
 
     def get_execution_result(self, project_id: UUID, execution_id: UUID) -> ExecutionResult | None:
         return self.repo.get_execution_result(project_id, execution_id)

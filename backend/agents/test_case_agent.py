@@ -67,6 +67,19 @@ from backend.services.llm_context import run_in_context
 from backend.services.llm import LLMService, LLMServiceError
 from backend.utils.prompts import load_prompt
 from backend.agents.knowledge_context import with_project_knowledge
+from backend.models.quality import ArtifactType
+from backend.services.ai_provenance import stamp
+from backend.services.generation_feedback_service import (
+    GenerationFeedbackService,
+    get_generation_feedback_service,
+    with_reviewer_feedback,
+)
+from backend.services.quality_refinement import (
+    QualityRefinementService,
+    RefinementContext,
+    TestCaseAdapter,
+    get_quality_refinement_service,
+)
 
 
 _MAX_SCENARIOS_PER_LLM_CALL = 5
@@ -134,7 +147,13 @@ class TestCaseAgent(BaseAgent):
     name = "TestCase Agent"
     display_name = "Test Case Designer"
 
-    def __init__(self, llm_service: LLMService | None = None, max_workers: int = 1):
+    def __init__(
+        self,
+        llm_service: LLMService | None = None,
+        max_workers: int = 1,
+        refiner: QualityRefinementService | None = None,
+        feedback: GenerationFeedbackService | None = None,
+    ):
         """
         Initialize test case agent with LLM service.
         
@@ -145,6 +164,9 @@ class TestCaseAgent(BaseAgent):
         if max_workers < 1:
             raise ValueError("max_workers must be at least 1")
         self.max_workers = max_workers
+        # Spec 0027: score and refine each batch before review; injected in tests.
+        self.refiner = refiner
+        self.feedback = feedback
 
     def run(self, state: WorkflowState) -> WorkflowState:
         """
@@ -195,6 +217,10 @@ class TestCaseAgent(BaseAgent):
         )
         progress_lock = threading.Lock()
         scenarios_done = 0
+        lessons = (self.feedback or get_generation_feedback_service()).lessons(
+            state.project_id, ArtifactType.TEST_CASE
+        )
+        refiner = self.refiner or get_quality_refinement_service()
 
         def report_batch(generated_batch: list[TestCase], seconds: float) -> None:
             nonlocal scenarios_done
@@ -221,6 +247,7 @@ class TestCaseAgent(BaseAgent):
                     count=str(len(scenario_batch)),
                 )
                 prompt = with_project_knowledge(prompt, state.retrieved_context)
+                prompt = with_reviewer_feedback(prompt, lessons)
 
                 started = time.perf_counter()
                 batch = self.llm_service.structured_generate(
@@ -257,7 +284,25 @@ class TestCaseAgent(BaseAgent):
                     )
                 )
             report_batch(generated_batch, seconds)
-            return generated_batch
+            return refine_batch(generated_batch, scenario_batch)
+
+        def refine_batch(generated_batch: list[TestCase], scenario_batch: list[Scenario]) -> list[TestCase]:
+            """Spec 0027: the best version of each test case, with its quality report."""
+            outcome = refiner.optimize(
+                generated_batch,
+                TestCaseAdapter(state.requirement, {scenario.id: scenario for scenario in scenario_batch}),
+                self.llm_service,
+                RefinementContext(lessons=lessons),
+            )
+            for test_case, report, provenance in zip(outcome.items, outcome.reports, outcome.provenance):
+                test_case.quality_report = report
+                if provenance is not None:
+                    stamp(test_case, "steps", provenance)
+            summary = outcome.summary("test case")
+            if summary:
+                with progress_lock:
+                    self.report(state, summary, ai=True)
+            return outcome.items
 
         if self.max_workers == 1 or len(scenario_batches) == 1:
             generated_batches = map(generate_batch, scenario_batches)

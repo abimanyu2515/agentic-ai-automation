@@ -6,7 +6,8 @@ from uuid import uuid4
 
 from backend.models.requirement import Requirement
 from backend.models.scenario import Scenario
-from backend.models.test_case import TestCase, EvaluationStatus, TestCaseStatus
+from backend.models.test_case import TestCase, EvaluationStatus, ScriptValidationStatus, TestCaseStatus
+from backend.services.script_trial_service import set_result
 from backend.services.workflow_service import (
     WorkflowService,
     active_execution_events,
@@ -801,3 +802,183 @@ def test_live_verified_generator_gets_the_site_content():
     assert received[0].count("<<<UNTRUSTED_SITE_CONTENT>>>") == 1
     body = received[0].split("<<<UNTRUSTED_SITE_CONTENT>>>\n", 1)[1]
     assert "Coupon 0" in body and len(body) <= 3_100
+
+
+class _ScriptJudge:
+    """Scores every script it sees, and counts the calls (spec 0027)."""
+
+    def __init__(self, score):
+        self.score, self.calls = score, 0
+
+    def structured_generate(self, *, user, response_model, **kwargs):
+        from backend.services.quality_refinement.engine import _JudgeBatch, _JudgeResult
+
+        self.calls += 1
+        return _JudgeBatch(results=[_JudgeResult(item_number=1, score=self.score, gaps=["Assert the cart badge"])])
+
+
+class _NoVault:
+    def get_credentials(self, project_id):
+        return None, None
+
+
+RECORDED = "import { test, expect } from '@playwright/test';\ntest('live', async () => {});"
+
+
+async def _recorder(target_url, steps, test_title, username=None, password=None, **kwargs):
+    return RECORDED
+
+
+class _ScoresJudge:
+    """Gives the scores in turn, one per judge call (spec 0027)."""
+
+    def __init__(self, *scores):
+        self.scores, self.calls = list(scores), 0
+
+    def structured_generate(self, *, user, response_model, **kwargs):
+        from backend.services.quality_refinement.engine import _JudgeBatch, _JudgeResult
+
+        self.calls += 1
+        return _JudgeBatch(results=[_JudgeResult(item_number=1, score=self.scores.pop(0), gaps=["Assert the badge"])])
+
+
+class _PassedTrial:
+    """The recorded script passed its trial; each refined one passes or not, as told."""
+
+    def __init__(self, refined_passes):
+        self.refined_passes, self.tried = refined_passes, []
+
+    def check(self, project, requirement, test_case, started):
+        set_result(test_case, ScriptValidationStatus.VALIDATED, 1)
+
+    def passes(self, project, test_case, script, started):
+        self.tried.append(script)
+        # The trial runs the candidate, never the test case's own script.
+        assert test_case.playwright_script == RECORDED
+        return self.refined_passes
+
+
+class _Rewriter:
+    def __init__(self):
+        self.calls = 0
+
+    def generate(self, *, system, user, **kwargs):
+        self.calls += 1
+        return f"```ts\n{REFINED}\n```"
+
+
+REFINED = (
+    "import { test, expect } from '@playwright/test';\n"
+    "test('live', async ({ page }) => { await expect(page.getByTestId('badge')).toHaveText('1'); });"
+)
+
+
+def _recorded_refinement(judge, trial):
+    from backend.services.quality_refinement import QualityRefinementService
+
+    rewriter = _Rewriter()
+    ws = WorkflowService(
+        script_generator=_recorder, trial_service=trial, script_refine_llm=rewriter,
+        quality_refiner=QualityRefinementService(judge, enabled=True, target_score=95, max_iterations=3, min_gain=1),
+    )
+    project, tc = _data_driven_case(ws)
+    with mock.patch("backend.services.vault_service.VaultService", _NoVault):
+        return ws, rewriter, ws.generate_playwright_script(project.id, tc.id)
+
+
+def test_a_verified_recorded_script_is_refined_and_the_rewrite_kept_once_its_trial_passes():
+    """Spec 0027, AC-8a: a rewrite that scores higher and passes its own trial run replaces the recording."""
+    from backend.models.quality import StopReason
+
+    trial = _PassedTrial(refined_passes=True)
+    ws, rewriter, updated = _recorded_refinement(_ScoresJudge(74, 96), trial)
+
+    assert rewriter.calls == 1 and trial.tried == [REFINED]
+    assert updated.playwright_script == REFINED
+    assert updated.script_validation_status == ScriptValidationStatus.VALIDATED
+    report = updated.script_quality_report
+    assert (report.initial_score, report.final_score, report.best_iteration) == (74, 96, 1)
+    assert report.stopped_reason == StopReason.TARGET_REACHED
+    stored = ws.repo.get_test_case(updated.id)
+    assert stored.playwright_script == REFINED and stored.script_quality_report.final_score == 96
+
+
+def test_a_rewrite_that_fails_its_trial_run_is_never_saved():
+    from backend.models.quality import StopReason
+
+    trial = _PassedTrial(refined_passes=False)
+    ws, _, updated = _recorded_refinement(_ScoresJudge(74, 96), trial)
+
+    assert trial.tried == [REFINED]
+    assert updated.playwright_script == RECORDED
+    report = updated.script_quality_report
+    assert (report.initial_score, report.final_score, report.best_iteration) == (74, 74, 0)
+    assert report.stopped_reason == StopReason.NO_IMPROVEMENT
+    assert report.rounds[1].accepted is False and "failed its trial run" in report.rounds[1].gaps[0]
+
+
+def test_a_rewrite_that_scores_no_higher_is_never_tried_on_the_site():
+    trial = _PassedTrial(refined_passes=True)
+    _, _, updated = _recorded_refinement(_ScoresJudge(74, 74), trial)
+
+    assert trial.tried == []
+    assert updated.playwright_script == RECORDED and updated.script_quality_report.final_score == 74
+
+
+def test_a_recorded_script_is_scored_but_kept_exactly_as_recorded():
+    """Spec 0027, AC-8a: a recording that did not pass a trial (conftest turns
+    trials off) has nothing to check a rewrite against: one judge call, no
+    refine call, the script unchanged."""
+    from backend.models.quality import StopReason
+    from backend.services.quality_refinement import QualityRefinementService
+
+    judge = _ScriptJudge(82)
+    ws = WorkflowService(script_generator=_recorder, quality_refiner=QualityRefinementService(judge, enabled=True))
+    project, tc = _data_driven_case(ws)
+
+    with mock.patch("backend.services.vault_service.VaultService", _NoVault), \
+         mock.patch.object(LLMService, "generate", side_effect=AssertionError("a recorded script is never rewritten")):
+        updated = ws.generate_playwright_script(project.id, tc.id)
+
+    assert judge.calls == 1
+    assert updated.playwright_script == RECORDED
+    report = updated.script_quality_report
+    assert (report.initial_score, report.final_score, report.best_iteration) == (82, 82, 0)
+    assert report.stopped_reason == StopReason.SCORE_ONLY
+    assert report.remaining_gaps == ["Assert the cart badge"]
+    assert ws.repo.get_test_case(tc.id).script_quality_report.final_score == 82
+
+
+def test_a_recorded_script_at_the_target_says_so_and_a_judge_failure_never_blocks_the_save():
+    from backend.models.quality import StopReason
+    from backend.services.quality_refinement import QualityRefinementService
+
+    ws = WorkflowService(script_generator=_recorder, quality_refiner=QualityRefinementService(_ScriptJudge(97), enabled=True))
+    project, tc = _data_driven_case(ws)
+    with mock.patch("backend.services.vault_service.VaultService", _NoVault):
+        updated = ws.generate_playwright_script(project.id, tc.id)
+    assert updated.script_quality_report.stopped_reason == StopReason.TARGET_REACHED
+
+    class BrokenJudge:
+        def structured_generate(self, **kwargs):
+            raise RuntimeError("provider down")
+
+    ws.quality_refiner = QualityRefinementService(BrokenJudge(), enabled=True)
+    with mock.patch("backend.services.vault_service.VaultService", _NoVault):
+        again = ws.generate_playwright_script(project.id, tc.id)
+    assert again.playwright_script == RECORDED
+    # The old report described the earlier script, so it is cleared.
+    assert again.script_quality_report is None
+    assert ws.repo.get_test_case(tc.id).script_quality_report is None
+
+
+def test_a_recorded_script_is_not_scored_with_refinement_off():
+    """conftest turns refinement off: no judge call, no report."""
+    judge = _ScriptJudge(50)
+    from backend.services.quality_refinement import QualityRefinementService
+
+    ws = WorkflowService(script_generator=_recorder, quality_refiner=QualityRefinementService(judge))
+    project, tc = _data_driven_case(ws)
+    with mock.patch("backend.services.vault_service.VaultService", _NoVault):
+        updated = ws.generate_playwright_script(project.id, tc.id)
+    assert judge.calls == 0 and updated.script_quality_report is None

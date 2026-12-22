@@ -174,6 +174,35 @@ class ScriptTrialService:
             logger.exception("Script trial stopped: test_case_id=%s", test_case.id)
             self._not_tried(test_case, f"The trial run stopped after an error ({type(exc).__name__})")
 
+    def passes(self, project, test_case: TestCase, script: str, started: GenerationStart) -> bool:
+        """Spec 0027, AC-8a: run a refined version of a script once, on the same
+        terms as a trial. True only when it passed. No repair, no validation
+        fields set, and `test_case` keeps its own script. Only a database error
+        is raised."""
+        if not self.enabled:
+            return False
+        title = f'"{test_case.title}"'
+        original = test_case.playwright_script
+        try:
+            if self._blocker(project, test_case, started):
+                return False
+            record_activity(ACTIVITY_NAME, f"{title}: running the refined script once on the target app")
+            test_case.playwright_script = script
+            passed = self._try(project, test_case).outcome == PASSED
+        except SQLAlchemyError:
+            raise
+        except Exception:
+            logger.exception("Trial of a refined script stopped: test_case_id=%s", test_case.id)
+            passed = False
+        finally:
+            test_case.playwright_script = original
+        record_activity(
+            ACTIVITY_NAME,
+            f"{title}: the refined script "
+            + ("passed its trial run" if passed else "did not pass its trial run, so the recorded one is kept"),
+        )
+        return passed
+
     def _check(self, project, requirement, test_case: TestCase, started: GenerationStart) -> None:
         if not self.enabled:
             set_result(test_case, ScriptValidationStatus.UNVERIFIED)

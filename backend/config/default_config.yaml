@@ -51,6 +51,22 @@ evaluation:
   duplicate_similarity_threshold: 0.75
   relevance_rejection_threshold: 0.3
 
+# Score, refine, and rescore generated output before human review (spec 0027).
+refinement:
+  enabled: true
+  target_score: 95            # 1 to 100; items scoring this or more are not refined
+  max_iterations: 3           # refine rounds per item; 0 scores only
+  min_gain: 1.0               # a round adding less than this many points ends the loop
+  time_budget_seconds: 240    # per generator call
+  artifacts:
+    scenarios: true
+    test_cases: true
+    bug_reports: true
+    scripts: true
+  feedback_in_prompts: true   # add recent reviewer feedback of the project to generator prompts
+  feedback_examples: 8
+  feedback_retention_per_project: 500
+
 playwright:
   # No default target application. Set per project via target_url
   # (Project Settings UI or PUT /api/v1/projects/{id}).

@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, Field, model_validator
 
 from backend.models.ai_provenance import AIProvenance
+from backend.models.quality import QualityReport
 
 
 def _utc_now() -> datetime:
@@ -86,6 +87,8 @@ class BugReport(BaseModel):
     confidence: float | None = None
     # Which model and prompt wrote each AI-written field (spec 0017).
     ai_provenance: dict[str, AIProvenance] = Field(default_factory=dict)
+    # Refinement of the LLM draft before review (spec 0027).
+    quality_report: QualityReport | None = None
     flaky_score: float | None = None
     failure_category: str | None = None
 

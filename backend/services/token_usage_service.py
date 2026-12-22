@@ -46,6 +46,7 @@ AGENT_STAGES: dict[str, str] = {
     "test_case_agent": "Test cases",
     "evaluation_agent": "Test cases",
     "golden_dataset_agent": "Test cases",
+    "quality_judge": "Quality refinement",  # spec 0027: the judge of every generator
     "test_data_agent": "Test data",
     "automation_orchestrator_agent": "Scripts",
     "playwright_agent": "Scripts",

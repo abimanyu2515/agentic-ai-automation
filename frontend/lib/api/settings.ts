@@ -21,10 +21,26 @@ export interface Settings {
   browser: { type: string; headless: boolean };
   rag: { enabled: boolean; vector_db_provider: string; ragflow_api_base: string; ragflow_api_key_set: boolean };
   evaluation: { duplicate_similarity_threshold: number; relevance_rejection_threshold: number };
+  /** Score, refine, and rescore generated output before review (spec 0027). Missing from older servers. */
+  refinement?: Refinement;
   jira: {
     base_url: string; email: string; api_token: string; project_key: string; default_issue_type: string;
     verify_ssl: boolean; resolved_statuses: string[];
   } | null;
+}
+
+export interface Refinement {
+  enabled: boolean;
+  /** 1 to 100. */
+  target_score: number;
+  /** 0 to 10; 0 scores only. */
+  max_iterations: number;
+  min_gain: number;
+  time_budget_seconds: number;
+  artifacts: { scenarios: boolean; test_cases: boolean; bug_reports: boolean; scripts: boolean };
+  feedback_in_prompts: boolean;
+  feedback_examples: number;
+  feedback_retention_per_project: number;
 }
 
 /** What `PUT /settings` writes to `override.yaml`. It replaces the whole file. */
@@ -33,6 +49,7 @@ export interface SettingsUpdate {
   workflow: Settings['workflow'];
   browser: Settings['browser'];
   evaluation: Settings['evaluation'];
+  refinement: Refinement;
   /** `ragflow_api_key` only when a new one was typed (spec 0006). */
   rag: { enabled: boolean; vector_db_provider: string; ragflow_api_base: string; ragflow_api_key?: string };
   jira: NonNullable<Settings['jira']>;

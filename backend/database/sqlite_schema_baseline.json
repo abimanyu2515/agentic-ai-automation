@@ -160,6 +160,18 @@
     "updated_at",
     "video_path"
   ],
+  "generation_feedback": [
+    "artifact_id",
+    "artifact_type",
+    "changes",
+    "created_at",
+    "decision",
+    "id",
+    "project_id",
+    "quality_score_at_review",
+    "reason",
+    "user_id"
+  ],
   "golden_scores": [
     "ai_provenance",
     "golden_ref_id",

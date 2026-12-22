@@ -1,5 +1,6 @@
 import type { TestDataResult } from './test-data';
 import type { ProvenanceMap } from '@/lib/ai-provenance';
+import type { QualityReport } from '@/lib/quality';
 import { ApiError, api } from './client';
 
 export type EvaluationStatus = 'pending' | 'approved' | 'needs_review' | 'rejected';
@@ -56,9 +57,15 @@ export interface TestCase {
   approved_at?: string | null;
   /** `steps`, `test_data`, and `script` (spec 0017). */
   ai_provenance?: ProvenanceMap;
+  /** The quality check before review, of the content and of the script (spec 0027). */
+  quality_report?: QualityReport | null;
+  script_quality_report?: QualityReport | null;
 }
 
-export type TestCaseChange = Partial<Pick<TestCase, 'title' | 'steps' | 'expected_result' | 'evaluation_status' | 'confidence' | 'record_video'>>;
+export type TestCaseChange = Partial<Pick<TestCase, 'title' | 'steps' | 'expected_result' | 'evaluation_status' | 'confidence' | 'record_video'>> & {
+  /** What the reviewer wants changed; teaches later generations (spec 0027). */
+  feedback?: string;
+};
 
 const inProject = (projectId: string) => `/api/v1/projects/${encodeURIComponent(projectId)}`;
 const at = (projectId: string) => `${inProject(projectId)}/testcases`;

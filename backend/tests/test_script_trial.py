@@ -324,3 +324,29 @@ def test_the_runner_passes_grep_only_when_asked(monkeypatch, tmp_path):
 
     assert "--grep" not in commands[0]
     assert commands[1][-2:] == ["--grep", "TD-1-01"]
+
+
+def test_a_refined_script_is_tried_once_and_the_case_keeps_its_own_script(tmp_path):
+    """Spec 0027, AC-8a: `passes` runs the candidate, never repairs, sets no field."""
+    world = _World(tmp_path)
+    runner = _Runner(PASS, FAIL, root=world.root)
+    service = ScriptTrialService(world.repo, runner=runner, artifacts_root=world.root, enabled=True)
+    status = _status(world.case)
+
+    assert service.passes(world.project, world.case, REPAIRED, world.started) is True
+    assert service.passes(world.project, world.case, REPAIRED, world.started) is False
+    assert [call["script"] for call in runner.calls] == [REPAIRED, REPAIRED]
+    assert world.case.playwright_script == SCRIPT and _status(world.case) == status
+    assert not any(world.root.iterdir())
+
+
+def test_a_refined_script_is_never_tried_when_the_trial_may_not_run(tmp_path):
+    world = _World(tmp_path, safe=False)
+    runner = _Runner()
+    service = ScriptTrialService(world.repo, runner=runner, artifacts_root=world.root, enabled=True)
+    assert service.passes(world.project, world.case, REPAIRED, world.started) is False
+
+    world = _World(tmp_path / "off")
+    assert ScriptTrialService(world.repo, runner=runner, enabled=False).passes(
+        world.project, world.case, REPAIRED, world.started) is False
+    assert runner.calls == []
