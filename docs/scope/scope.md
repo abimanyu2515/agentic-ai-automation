@@ -35,7 +35,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 22 | Script containment | Quality checks | done |
 | 23 | One database session per request | Platform reliability | done |
 | 24 | Next.js frontend and workspace | Frontend platform | in-progress |
-| 25 | Dashboard activity feed | Frontend platform | in-progress |
+| 25 | Dashboard activity feed | Frontend platform | done |
 | 26 | Supabase database and run file storage | Platform reliability | done |
 
 ## Existing product
@@ -364,7 +364,7 @@ Move the whole user interface from the HTML and JavaScript served on port 8000 t
 - [ ] Verify it: `/check verify Next.js frontend and workspace`
 - [ ] Test it: `/test Next.js frontend and workspace`
 
-### 25. Dashboard activity feed · in-progress
+### 25. Dashboard activity feed · done
 Both dashboards show a "who did what, when" timeline of the project's meaningful events (authoring, approvals, runs, scans, heals, Jira sync, bugs filed), read from `audit_logs` and refreshed every 30 seconds.
 **Done when:** every catalog event writes one entry with a summary and actor, both dashboards show the feed with Load more and links, and a user sees only entries from projects they can open, on the JSON provider and PostgreSQL alike.
 - [x] Design it (spec): `/architect dashboard activity feed`
@@ -375,8 +375,8 @@ Both dashboards show a "who did what, when" timeline of the project's meaningful
   - [x] Every event: runs and batches, authoring, approvals, and quality events (tasks 2 to 5), covering AC-4 and AC-5
   - [x] All projects feed and card (task 6), covering AC-2 and AC-9
   - [x] Browser test and docs (task 7), covering AC-1, AC-2, and AC-14
-- [ ] Verify it: `/check verify dashboard activity feed`
-- [ ] Test it: `/test dashboard activity feed`
+- [x] Verify it: `/check verify dashboard activity feed` (2026-12-22: verified on the JSON provider; PostgreSQL skipped by the engineer)
+- [ ] Test it: `/test dashboard activity feed` (skipped by the engineer, 2026-12-22)
 
 ## Hosting and storage
 
