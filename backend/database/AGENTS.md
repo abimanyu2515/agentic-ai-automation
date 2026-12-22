@@ -15,6 +15,7 @@ This area owns SQLAlchemy engine setup, ORM models, sessions, and Alembic migrat
 | `backend/database/alembic/versions/f4c2d8e6a915_add_test_case_script_heals.py` | Script healing table and the one pending suggestion constraint |
 | `backend/database/sqlite_schema_sync.py` | Startup sync of the SQLite fallback: creates tables, adds missing columns and indexes (spec 0019) |
 | `backend/database/sqlite_schema_baseline.json` | Columns of each model table when it was first listed, read by the addable column lint test |
+| `backend/scripts/compare_schemas.py` | Read only schema diff of `DATABASE_URL` against `SCHEMA_REFERENCE_URL` (spec 0026) |
 
 ## Conventions
 
@@ -31,9 +32,12 @@ This area owns SQLAlchemy engine setup, ORM models, sessions, and Alembic migrat
 * A new column on an existing table must be nullable, have a constant `server_default`, or have a constant Python `default` (a scalar, `dict` or `list`), which the sync turns into a SQLite DEFAULT. Otherwise `backend/tests/test_sqlite_schema_sync.py` fails, and startup on an older SQLite file stops with `SchemaSyncError`.
 * A uniqueness rule on an existing table is a named unique `Index` in `__table_args__`, not a `UniqueConstraint`, so the SQLite sync can add it to an older file. The sync skips it with a warning when existing rows break it; the Alembic migration removes duplicates before creating it (see `c3a9e7d15b20` for `project_users`).
 * After adding a model table, run `python -m backend.database.sqlite_schema_sync --write-baseline`. It lists only new tables and never changes a listed one.
+* The app's database is Supabase PostgreSQL (spec 0026), reached through `DATABASE_URL` from `.env`. `database_connection()` in `db.py` adds `sslmode=require` to a Supabase URL. Supabase's free plan allows few connections: keep `DB_POOL_SIZE=5` and `DB_MAX_OVERFLOW=5`, or startup logs a warning.
+* Before a schema change, a migration, or a slow query, load the `supabase-postgres-best-practices` skill. For Supabase connection, Storage, or log problems, load the `supabase` skill.
 
 ## Gotchas
 
+* `alembic upgrade head` can't build an empty database: an old migration expects `scenarios.rejected`, which no migration adds. Build one with `python create_fresh_db.py` instead, then check it with `python -m backend.scripts.compare_schemas`.
 * A PostgreSQL transaction stays failed after one query or flush error until rollback. Later queries can raise `InFailedSqlTransaction`.
 * Windows Smart App Control can block psycopg2's DLL. `resolve_postgres_driver()` in `db.py` then switches the URL to the pure Python `pg8000` driver, which must be installed.
 * The execution table stores the immutable project configuration snapshot without passwords.
