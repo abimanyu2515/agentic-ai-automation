@@ -213,6 +213,7 @@ from backend.services.artifact_manager import find_run_artifact, find_untracked_
 from backend.services.file_storage import StorageObjectMissing, StorageUnavailable
 from backend.services.run_file_service import RunFileService
 from backend.services.run_file_worker import get_run_file_worker, run_file_cleanup_worker
+from backend.services import activity_feed
 from backend.services.audit_service import log_audit
 from backend.services.project_membership import assign_user, release_deleted_project
 from backend.services.role_permissions import replace_role_permissions
@@ -1050,6 +1051,29 @@ def get_project_activity(
         raise HTTPException(status_code=422, detail="Invalid cursor")
 
 
+@app.get("/api/v1/dashboard/activity", response_model=ActivityFeedResponse)
+def get_all_projects_activity(
+    cursor: str | None = None,
+    limit: int = Query(20, ge=1, le=50),
+    user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    authorized: bool = Depends(has_permission("Dashboard", "view")),
+):
+    """The feed of every existing project the caller can access, newest first
+    (spec dashboard-activity-feed, AC-2). Deleted projects drop out because
+    only ids from `list_projects()` are allowed."""
+    from backend.services.activity_feed import InvalidCursor, project_names, read_feed
+
+    projects = project_service.repo.list_projects()
+    allowed = accessible_project_ids(user, db, projects=project_service.repo)
+    if allowed is not None:
+        projects = [p for p in projects if p.id in allowed]
+    try:
+        return read_feed(db, project_names(projects), cursor, limit)
+    except InvalidCursor:
+        raise HTTPException(status_code=422, detail="Invalid cursor")
+
+
 @app.get("/api/v1/dashboard/all-metrics", response_model=DashboardMetricsResponse)
 def get_all_projects_dashboard_metrics(
     user: UserDB = Depends(get_current_user),
@@ -1621,6 +1645,7 @@ def create_requirement(
             requirement_title=data.title,
             release_id=data.release_id
         )
+        activity_feed.record_requirement_added(project_id, r, user_id=user.id)
         return RequirementResponse(
             id=r.id,
             title=r.title,
@@ -1659,14 +1684,14 @@ def import_requirements(
     file_bytes = file.file.read()
     filename = file.filename
 
+    finalized_requirements = []
     try:
         parsed_blocks = project_service.parse_requirements_from_file(filename, file_bytes)
         record_activity(
             "Requirement Importer",
             f"Parsed {filename}: {len(file_bytes) / 1024:,.1f} KB → {len(parsed_blocks)} requirement(s)",
         )
-        
-        finalized_requirements = []
+
         for block in parsed_blocks:
             # 1. Create a draft requirement in DB
             req = project_service.add_requirement(
@@ -1688,6 +1713,11 @@ def import_requirements(
 
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"File import failed: {exc}")
+    finally:
+        # One entry for the whole file, counting the requirements actually created.
+        activity_feed.record_requirements_imported(
+            project_id, len(finalized_requirements), filename, user_id=user.id,
+        )
 
     res = []
     for r in finalized_requirements:
@@ -1759,7 +1789,8 @@ def import_jira_story(
         "jira_last_synced_at": datetime.now(timezone.utc)
     })
     project_service.save_requirement(req)
-    
+    activity_feed.record_requirement_imported_from_jira(project_id, req, issue_key, user_id=user.id)
+
     # Run analyst pipeline to enrich the requirement
     final_req = workflow_service.ingest_requirement(project_id, req)
     queue_knowledge_source(project_id, "jira_story", issue_key)
@@ -1800,6 +1831,7 @@ def generate_scenarios(
     _require_requirement_in_project(project_id, requirement_id)
     try:
         scenarios = workflow_service.generate_scenarios(project_id, requirement_id, payload.count, payload.mode)
+        activity_feed.record_generated(project_id, requirement_id, "scenario", len(scenarios), user_id=user.id)
         return [resolve_scenario_response(s) for s in scenarios]
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
@@ -1835,8 +1867,9 @@ def get_scenarios(project_id: UUID, user: UserDB = Depends(require_project_permi
 
 
 def _approval_audit(db: Session, user_id: UUID, project_id: UUID, module: str):
-    """Who approved, rejected, or reset an approval (spec 0015, AC-7)."""
-    return lambda action, changes: log_audit(db, user_id, project_id, action, module, changes)
+    """Who approved, rejected, or reset an approval (spec 0015, AC-7). `feed`
+    carries the activity feed keywords (summary, record) the service adds."""
+    return lambda action, changes, **feed: log_audit(db, user_id, project_id, action, module, changes, **feed)
 
 
 @app.put("/api/v1/projects/{project_id}/scenarios/{scenario_id}", response_model=ScenarioResponse)
@@ -1931,6 +1964,7 @@ def generate_test_cases(
     _require_requirement_in_project(project_id, requirement_id)
     try:
         test_cases = workflow_service.generate_test_cases(project_id, requirement_id)
+        activity_feed.record_generated(project_id, requirement_id, "test_case", len(test_cases), user_id=user.id)
         renderer = object_repository_service.renderer()
         return [
             _test_case_response(tc, renderer, latest_heals={})  # new cases have no script heals
@@ -2267,7 +2301,7 @@ def get_golden_scoring_run(
 # /testcases/{test_case_id} routes so `script-heals` is never read as an id.
 
 def _script_heal_audit(db: Session, user: UserDB, project_id: UUID):
-    return lambda action, changes: log_audit(db, user.id, project_id, action, "TESTCASE", changes)
+    return lambda action, changes, **feed: log_audit(db, user.id, project_id, action, "TESTCASE", changes, **feed)
 
 
 @app.get("/api/v1/projects/{project_id}/testcases/script-heals", response_model=list[ScriptHealResponse])
@@ -2392,6 +2426,8 @@ def update_test_case(
         current = project_service.get_test_case(test_case_id)
         if current is None or current.evaluation_status != data.evaluation_status:
             authorize_project(user, db, project_id, "TestCases", "approve", request)
+    before = project_service.get_test_case(test_case_id)
+    before = before.model_copy(deep=True) if before is not None else None
     updated = project_service.update_test_case(
         test_case_id=test_case_id,
         title=data.title,
@@ -2410,6 +2446,10 @@ def update_test_case(
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Test case not found")
+    if before is not None:
+        activity_feed.record_test_case_edited(
+            project_id, before, updated, data.model_dump(exclude_unset=True), user_id=user.id,
+        )
     queue_knowledge_source(project_id, "test_case", updated.id)
     return _test_case_response(updated)
 
@@ -2492,12 +2532,14 @@ def update_test_case_script(
 ):
     require_project_access(user, project_id, db, projects=project_service)
     _require_test_case_in_project(project_id, test_case_id)
+    before_script = getattr(project_service.get_test_case(test_case_id), "playwright_script", None)
     updated = project_service.update_test_case_script(
         test_case_id, payload.script, editor=reviewer_name(user),
         audit=_approval_audit(db, user.id, project_id, "TESTCASE"),
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Test case not found")
+    activity_feed.record_script_edited(project_id, before_script, updated, user_id=user.id)
     # An approval reset removes the case from the knowledge index.
     queue_knowledge_source(project_id, "test_case", updated.id)
     return _test_case_response(updated)
@@ -2791,6 +2833,7 @@ def generate_playwright_script(
     _require_test_case_in_project(project_id, test_case_id)
     try:
         updated_tc = workflow_service.generate_playwright_script(project_id, test_case_id, automation_framework=payload.framework)
+        activity_feed.record_script_generated(project_id, updated_tc, payload.framework, user_id=user.id)
         return _test_case_response(updated_tc)
     except ValueError as exc:
         message = str(exc)
@@ -2823,7 +2866,7 @@ def start_script_generation_job(
 ):
     """Start script generation in the background; poll the returned job until it finishes."""
     _require_test_case_in_project(project_id, test_case_id)
-    job = script_generation_jobs.start(project_id, test_case_id, payload.framework)
+    job = script_generation_jobs.start(project_id, test_case_id, payload.framework, user_id=user.id)
     return _script_generation_job_response(job)
 
 
@@ -2979,7 +3022,7 @@ def execute_batch(
     try:
         batch_id = service.start_batch_run(
             project_id, unique_ids, background_tasks, enforce_project_scope=False,
-            test_cycle_id=test_cycle_id,
+            test_cycle_id=test_cycle_id, requested_by_user_id=user.id,
         )
     except ProjectConfigurationError as exc:
         return JSONResponse(status_code=exc.status_code, content=exc.as_detail())
@@ -4049,7 +4092,9 @@ def _objrepo_error(exc: ObjectRepositoryError) -> HTTPException:
 
 
 def _objrepo_audit(db: Session, user: UserDB, project_id: UUID):
-    return lambda action, changes: log_audit(db, user.id, project_id, action, "OBJECT_REPOSITORY", changes)
+    return lambda action, changes, **feed: log_audit(
+        db, user.id, project_id, action, "OBJECT_REPOSITORY", changes, **feed
+    )
 
 
 def _page_response(page, counts: dict | None = None, score: dict | None = None) -> PageResponse:
@@ -4648,9 +4693,7 @@ def jira_webhook(
     resolved_statuses = settings.jira.resolved_statuses
     if status_name not in resolved_statuses:
         return {"status": "ignored", "reason": f"Status '{status_name}' is not in resolved list."}
-        
-    from backend.database.db import provider
-    
+
     repo = get_project_repository()
     projects = repo.list_projects()
     updated_count = 0
@@ -4662,11 +4705,8 @@ def jira_webhook(
                 tc.status = "retest_pending"
                 repo.update_test_case(tc)
                 updated_count += 1
-                if provider in ["sql", "postgres"] and db:
-                    log_audit(db, None, proj.id, "JIRA_UPDATE", "TESTCASE", {"jira_issue_key": key, "status": "retest_pending"})
-                    
-    if updated_count > 0 and provider in ["sql", "postgres"] and db:
-        db.commit()
+                # Audit entry and activity feed entry, on both stores. Never raises.
+                activity_feed.record_jira_retest(proj.id, tc, key)
 
     try:
         resolved_reports = bug_reports.mark_resolved_by_jira_key(key)
@@ -4827,7 +4867,7 @@ def submit_bug_report(
 ):
     """File the report in Jira. A Jira failure returns the report with status submit_failed."""
     return _run_bug_report_action(lambda: service.submit(
-        project_id, report_id, actor=str(user.id), reviewer=reviewer_name(user),
+        project_id, report_id, actor=str(user.id), reviewer=reviewer_name(user), user_id=user.id,
     ))
 
 
@@ -5288,11 +5328,12 @@ def reset_demo_data(
 # Chat assistant (spec 0005)
 # ==========================================================
 
-def _chat_approval_audit(user_id, project_id, action: str, module: str, changes: dict) -> None:
-    """Chat decisions get the same audit entries as the review screens (spec 0015, AC-7)."""
+def _chat_approval_audit(user_id, project_id, action: str, module: str, changes: dict, **feed) -> None:
+    """Chat decisions get the same audit entries as the review screens (spec 0015,
+    AC-7), activity feed keywords included."""
     with data_session() as db:
         try:
-            log_audit(db, UUID(str(user_id)) if user_id else None, project_id, action, module, changes)
+            log_audit(db, UUID(str(user_id)) if user_id else None, project_id, action, module, changes, **feed)
         except Exception:
             db.rollback()
             raise

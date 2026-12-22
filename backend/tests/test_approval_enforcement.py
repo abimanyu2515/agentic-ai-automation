@@ -43,8 +43,11 @@ def world(tmp_path, monkeypatch):
     audits = []
     monkeypatch.setattr(
         main_module, "log_audit",
-        lambda db, user_id, project_id, action, module, changes=None: audits.append(
-            SimpleNamespace(user_id=user_id, project_id=project_id, action=action, module=module, changes=changes)
+        lambda db, user_id, project_id, action, module, changes=None, **feed: audits.append(
+            SimpleNamespace(
+                user_id=user_id, project_id=project_id, action=action, module=module, changes=changes,
+                summary=feed.get("summary"),
+            )
         ),
     )
 
@@ -144,9 +147,13 @@ def test_a_manager_approves_and_rejects_a_test_case(client, world, sign_in):
     assert [(a.action, a.module, a.user_id) for a in world.audits] == [
         ("APPROVE", "TESTCASE", manager.id), ("REJECT", "TESTCASE", manager.id),
     ]
-    assert world.audits[0].changes == {
+    changes = dict(world.audits[0].changes)
+    # The activity feed links the entry to the test case list of its requirement.
+    assert changes.pop("requirement_id")
+    assert changes == {
         "test_case_id": str(case.id), "old_status": "needs_review", "new_status": "approved",
     }
+    assert world.audits[0].summary.startswith("Approved test case ")
 
 
 # covers: AC-6, AC-7

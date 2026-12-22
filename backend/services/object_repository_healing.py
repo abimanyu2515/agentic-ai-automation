@@ -327,7 +327,10 @@ def _replace_suggestion(element: ObjectElement, now: datetime) -> None:
             heal.decided_at = now
 
 
-def default_audit(project_id: UUID, action: str, changes: dict) -> None:
+from backend.services.activity_feed import locator_heal_feed
+
+
+def default_audit(project_id: UUID, action: str, changes: dict, **feed) -> None:
     """One audit entry with no user, for automatic heal changes (AC-13)."""
     try:
         from backend.database.request_session import data_session
@@ -335,7 +338,7 @@ def default_audit(project_id: UUID, action: str, changes: dict) -> None:
 
         with data_session() as session:
             try:
-                log_audit(session, None, project_id, action, "OBJECT_REPOSITORY", changes)
+                log_audit(session, None, project_id, action, "OBJECT_REPOSITORY", changes, **feed)
             except Exception:
                 session.rollback()
                 raise
@@ -475,7 +478,7 @@ class LocatorHealingService:
                     "entity": "object_locator_heal", "id": str(plan.heal_id), "key": plan.key,
                     "before": {"main_locator": plan.candidate.get("_old_main")},
                     "after": {"main_locator": _main_locator(plan.new_locators)},
-                })
+                }, **locator_heal_feed("heal_applied", plan.key, automatic=True))
         if any(plan.applied for plan in saved):
             applied_cases = {t for plan in saved if plan.applied for t in plan.test_case_ids}
             for result in failed_results:
@@ -848,7 +851,7 @@ class LocatorHealingService:
                     "before": {"main_locator": entry.get("new_main_locator")},
                     "after": {"main_locator": entry.get("old_main_locator")},
                     "reason": "rerun failed",
-                })
+                }, **locator_heal_feed("heal_reverted", entry["key"], automatic=True))
         return reverted
 
     # ----------------------------------------------------------- tester decisions (AC-12, AC-13)
@@ -940,7 +943,7 @@ class LocatorHealingService:
                     "entity": "object_locator_heal", "id": str(heal.id), "key": key,
                     "before": {"main_locator": captured["before"]},
                     "after": {"main_locator": _main_locator(_locator_dicts(element))},
-                })
+                }, **locator_heal_feed(action, key, automatic=False))
             except Exception:
                 logger.warning("Could not write the heal audit entry: heal_id=%s action=%s", heal.id, action)
         return page, element, heal

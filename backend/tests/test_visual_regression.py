@@ -48,7 +48,7 @@ class Audit:
     def __init__(self):
         self.calls = []
 
-    def __call__(self, project_id, user_id, action, changes):
+    def __call__(self, project_id, user_id, action, changes, **feed):
         self.calls.append((action, changes))
 
 
@@ -385,7 +385,7 @@ def test_approve_all_skips_pages_already_reviewed_and_audits_only_what_it_approv
 
 def test_an_audit_failure_never_undoes_a_review(world, tmp_path, offline_visual_store):
     # covers: AC-6 (audit logging is best effort)
-    def broken_audit(*args):
+    def broken_audit(*args, **_feed):
         raise RuntimeError("audit database down")
 
     visual = VisualRegressionService(repo=offline_visual_store, storage_root=tmp_path / "s", audit=broken_audit)

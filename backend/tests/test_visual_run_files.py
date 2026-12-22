@@ -35,7 +35,7 @@ def queued(monkeypatch):
 @pytest.fixture
 def visual(tmp_path, offline_visual_store, service, queued):  # noqa: F811
     return VisualRegressionService(
-        repo=offline_visual_store, storage_root=tmp_path / "old", audit=lambda *a: None, run_files=service,
+        repo=offline_visual_store, storage_root=tmp_path / "old", audit=lambda *a, **_feed: None, run_files=service,
     )
 
 

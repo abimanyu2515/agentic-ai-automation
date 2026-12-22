@@ -327,6 +327,10 @@ class ExecutionService:
         HealingRunService().start(
             project_id, execution_id, test_case_id, getattr(test_case, "title", ""), requested_by_user_id
         )
+        # Dashboard activity feed: one start entry per single run. Never raises.
+        from backend.services.activity_feed import record_run_started
+
+        record_run_started(project_id, execution_id, test_case, user_id=requested_by_user_id)
         # Reset the test case's event log before queueing, so a reader never
         # mistakes the previous run's "Completed" event for this run's.
         active_execution_events[str(test_case_id)] = []
@@ -356,12 +360,16 @@ class ExecutionService:
         *,
         enforce_project_scope: bool = True,
         test_cycle_id: UUID | None = None,
+        requested_by_user_id: UUID | None = None,
     ) -> UUID:
         """Run the existing sequential batch workflow and expose its event stream.
 
         Spec 0012: every run of the batch is saved with the returned `batch_id`,
-        and with `test_cycle_id` when the caller checked a real cycle (AC-1, AC-2)."""
+        and with `test_cycle_id` when the caller checked a real cycle (AC-1, AC-2).
+        `requested_by_user_id` is the actor of the batch's activity feed entries;
+        its member runs write none of their own."""
         from threading import Thread
+        from backend.services.activity_feed import record_batch_error, record_batch_finished, record_batch_started
         from backend.models.batch_context import BatchContext, QueueItem
         from backend.models.execution_result import ExecutionStatus
         from backend.services.batch_queue_manager import BatchQueueManager
@@ -577,11 +585,17 @@ class ExecutionService:
                         queued_analyses.append(result.id)
                         append_event("Running", f"Failure analysis queued for {case.title}", item)
 
+                record_batch_finished(
+                    project_id, batch_id, context.passed, context.failed, context.skipped,
+                    user_id=requested_by_user_id,
+                )
                 append_event("Completed", completed_message(queued_analyses))
             except Exception as error:
                 logger.exception("Batch execution failed: batch_id=%s", batch_id_text)
+                record_batch_error(project_id, batch_id, user_id=requested_by_user_id)
                 append_event("Error", f"Batch execution failed: {error}")
 
+        record_batch_started(project_id, batch_id, len(runnable), user_id=requested_by_user_id)
         if background_tasks is not None:
             background_tasks.add_task(run)
         else:

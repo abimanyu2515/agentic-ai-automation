@@ -85,7 +85,7 @@ export function AllProjectsDashboard() {
       <PageHeader title="QA Testing Dashboard" description="All projects, combined">
         <LastRun metrics={metrics.data} />
       </PageHeader>
-      <Metrics query={metrics} projectName="All projects (combined)" />
+      <Metrics query={metrics} projectName="All projects (combined)" beside={<ActivityFeed />} />
     </div>
   );
 }
@@ -100,9 +100,11 @@ function LastRun({ metrics }: { metrics: DashboardMetrics | undefined }) {
   );
 }
 
-function Metrics({ query, projectName, children }: {
+function Metrics({ query, projectName, beside, children }: {
   query: { data?: DashboardMetrics; error: Error | null; isPending: boolean; refetch: () => unknown };
   projectName: string;
+  /** A card that takes the half row beside Recent executions; the execution summary then moves below them. */
+  beside?: ReactNode;
   children?: ReactNode;
 }) {
   const data = query.data;
@@ -178,28 +180,46 @@ function Metrics({ query, projectName, children }: {
         </DashCard>
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-5">
-        <RecentExecutions data={data} />
-        <DashCard className="xl:col-span-2" title="Execution summary" description="Everything in this scope">
-          <Table>
-            <caption className="sr-only">Execution summary</caption>
-            <TableBody>
-              <SummaryRow label="Project">{<span className="font-semibold">{projectName}</span>}</SummaryRow>
-              <SummaryRow label="Requirements">{data.totalReqs}</SummaryRow>
-              <SummaryRow label="Scenarios">{data.totalScenarios}</SummaryRow>
-              <SummaryRow label="Test cases">{data.totalTestCases}</SummaryRow>
-              <SummaryRow label="Executed">{data.totalExecutions}</SummaryRow>
-              <SummaryRow label="Passed">{data.passedCount}</SummaryRow>
-              <SummaryRow label="Failed">{data.failedCount}</SummaryRow>
-              <SummaryRow label="Yet to execute">{data.yetToExecuteCount}</SummaryRow>
-              <SummaryRow label="Pass rate"><Pill tone="success">{data.passRatio}</Pill></SummaryRow>
-            </TableBody>
-          </Table>
-        </DashCard>
-      </div>
+      {beside ? (
+        <>
+          <div className="grid gap-6 xl:grid-cols-2">
+            <RecentExecutions data={data} />
+            {beside}
+          </div>
+          <div className="grid gap-6 xl:grid-cols-2">
+            <ExecutionSummary data={data} projectName={projectName} />
+          </div>
+        </>
+      ) : (
+        <div className="grid gap-6 xl:grid-cols-5">
+          <RecentExecutions data={data} className="xl:col-span-3" />
+          <ExecutionSummary data={data} projectName={projectName} className="xl:col-span-2" />
+        </div>
+      )}
 
       {children}
     </>
+  );
+}
+
+function ExecutionSummary({ data, projectName, className }: { data: DashboardMetrics; projectName: string; className?: string }) {
+  return (
+    <DashCard className={className} title="Execution summary" description="Everything in this scope">
+      <Table>
+        <caption className="sr-only">Execution summary</caption>
+        <TableBody>
+          <SummaryRow label="Project">{<span className="font-semibold">{projectName}</span>}</SummaryRow>
+          <SummaryRow label="Requirements">{data.totalReqs}</SummaryRow>
+          <SummaryRow label="Scenarios">{data.totalScenarios}</SummaryRow>
+          <SummaryRow label="Test cases">{data.totalTestCases}</SummaryRow>
+          <SummaryRow label="Executed">{data.totalExecutions}</SummaryRow>
+          <SummaryRow label="Passed">{data.passedCount}</SummaryRow>
+          <SummaryRow label="Failed">{data.failedCount}</SummaryRow>
+          <SummaryRow label="Yet to execute">{data.yetToExecuteCount}</SummaryRow>
+          <SummaryRow label="Pass rate"><Pill tone="success">{data.passRatio}</Pill></SummaryRow>
+        </TableBody>
+      </Table>
+    </DashCard>
   );
 }
 
@@ -372,9 +392,9 @@ function SummaryRow({ label, children }: { label: string; children: ReactNode })
   );
 }
 
-function RecentExecutions({ data }: { data: DashboardMetrics }) {
+function RecentExecutions({ data, className }: { data: DashboardMetrics; className?: string }) {
   return (
-    <DashCard className="xl:col-span-3" title="Recent executions" description="The five latest runs, newest first">
+    <DashCard className={className} title="Recent executions" description="The five latest runs, newest first">
       {data.recentExecutions.length ? (
         <div className="overflow-x-auto">
           <Table>

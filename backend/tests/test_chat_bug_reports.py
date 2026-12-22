@@ -38,7 +38,7 @@ class FakeBugReports:
         self.calls.append(("report", execution_id, actor))
         return self.add()
 
-    def submit(self, project_id, report_id, actor, reviewer=None):
+    def submit(self, project_id, report_id, actor, reviewer=None, **feed):
         self.calls.append(("submit", report_id, actor))
         self.reviewers.append(reviewer)
         report = self.reports[report_id]

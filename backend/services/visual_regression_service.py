@@ -113,13 +113,13 @@ def run_dir_for(execution_result=None, report: VisualReport | None = None) -> Pa
     return ARTIFACTS_ROOT / str(test_case_id)
 
 
-def _default_audit(project_id: UUID, user_id: UUID | None, action: str, changes: dict) -> None:
+def _default_audit(project_id: UUID, user_id: UUID | None, action: str, changes: dict, **feed) -> None:
     from backend.database.request_session import data_session
     from backend.services.audit_service import log_audit
 
     with data_session() as db:
         try:
-            log_audit(db, user_id, project_id, action, "VISUAL", changes)
+            log_audit(db, user_id, project_id, action, "VISUAL", changes, **feed)
         except Exception:
             db.rollback()
             raise
@@ -585,7 +585,7 @@ class VisualRegressionService:
                     approved.append(page.path_key)
             self.repo.save(report)
         if approved:
-            self._audit(project_id, user_id, "APPROVE", report, approved)
+            self._audit(project_id, user_id, "APPROVE", report, approved, approve_all=True)
         return report
 
     def reject(self, project_id: UUID, report_id: UUID, page_id: str, user_id: UUID | None) -> VisualReport:
@@ -600,11 +600,15 @@ class VisualRegressionService:
         self._audit(project_id, user_id, "REJECT", report, [page.path_key])
         return report
 
-    def _audit(self, project_id, user_id, action: str, report: VisualReport, pages: list[str]) -> None:
+    def _audit(
+        self, project_id, user_id, action: str, report: VisualReport, pages: list[str], *, approve_all: bool = False,
+    ) -> None:
+        from backend.services.activity_feed import visual_feed
+
         try:
             self.audit(project_id, user_id, action, {
                 "entity": "visual_review", "report_id": str(report.id), "pages": pages[:50],
-            })
+            }, **visual_feed(action, pages, approve_all=approve_all))
         except Exception:
             logger.exception("Recording the visual review audit entry failed: report_id=%s", report.id)
 
@@ -690,10 +694,12 @@ class VisualRegressionService:
                 raise VisualReviewError("This page has no older baseline")
             self._retire_baseline(baseline)
         try:
+            from backend.services.activity_feed import visual_feed
+
             self.audit(project_id, user_id, "REVERT", {
                 "entity": "visual_baseline", "path_key": baseline.path_key,
                 "from_version": baseline.version, "to_version": reverted.version,
-            })
+            }, **visual_feed("REVERT", [baseline.path_key]))
         except Exception:
             logger.exception("Recording the baseline revert audit entry failed")
         return reverted

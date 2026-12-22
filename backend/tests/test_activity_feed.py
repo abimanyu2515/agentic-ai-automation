@@ -443,6 +443,86 @@ def test_the_project_feed_answers_422_for_a_bad_cursor_or_limit(client, world, f
     assert client.get(_url(world.a_project, **query), headers=admin.headers).status_code == 422
 
 
+# ---------------------------------------------------------------- AC-2 and AC-9: the all projects feed
+
+ALL_URL = "/api/v1/dashboard/activity"
+
+
+def _summaries(response):
+    return [(i["project"]["name"], i["summary"]) for i in response.json()["items"]]
+
+
+# covers: AC-2, AC-9
+def test_an_admin_reads_every_project_in_the_all_projects_feed(client, world, feed_on_rbac, sign_in):
+    admin = sign_in("Admin")
+    record_run_finished(world.a_project, uuid4(), _case(), "passed", 5, user_id=admin.id)
+    record_run_finished(world.b_project, uuid4(), _case(), "failed", 7, user_id=admin.id)
+
+    response = client.get(ALL_URL, headers=admin.headers)
+
+    assert response.status_code == 200
+    assert _summaries(response) == [
+        ("Beta", "Run of US01-TC01 failed in 7 s"),
+        ("Alpha", "Run of US01-TC01 passed in 5 s"),
+    ]
+    assert "field_changes" not in response.text
+
+
+# covers: AC-2, AC-9
+def test_a_tester_reads_only_their_own_projects_in_the_all_projects_feed(client, world, feed_on_rbac, sign_in):
+    tester = sign_in("Tester", projects=[world.a_project])
+    record_run_finished(world.a_project, uuid4(), _case(), "passed", 5, user_id=tester.id)
+    record_run_finished(world.b_project, uuid4(), _case(), "passed", 5, user_id=tester.id)
+
+    response = client.get(ALL_URL, headers=tester.headers)
+
+    assert response.status_code == 200
+    assert _summaries(response) == [("Alpha", "Run of US01-TC01 passed in 5 s")]
+
+
+# covers: AC-2
+def test_a_deleted_project_drops_out_of_the_all_projects_feed(client, world, feed_on_rbac, sign_in):
+    admin = sign_in("Admin")
+    record_run_finished(world.a_project, uuid4(), _case(), "passed", 5, user_id=admin.id)
+    record_run_finished(world.b_project, uuid4(), _case(), "passed", 5, user_id=admin.id)
+    record_run_finished(uuid4(), uuid4(), _case(), "passed", 5, user_id=admin.id)  # a project long gone
+    world.repo.delete_project(world.b_project)
+
+    response = client.get(ALL_URL, headers=admin.headers)
+
+    assert _summaries(response) == [("Alpha", "Run of US01-TC01 passed in 5 s")]
+
+
+# covers: AC-2, AC-6
+def test_the_all_projects_feed_pages_across_projects(client, world, feed_on_rbac, sign_in):
+    admin = sign_in("Admin")
+    for minute in range(3):
+        _row(feed_on_rbac, world.a_project, at=BASE + timedelta(minutes=2 * minute), summary=f"a{minute}")
+        _row(feed_on_rbac, world.b_project, at=BASE + timedelta(minutes=2 * minute + 1), summary=f"b{minute}")
+
+    first = client.get(f"{ALL_URL}?limit=4", headers=admin.headers).json()
+    second = client.get(f"{ALL_URL}?limit=4&cursor={first['next_cursor']}", headers=admin.headers).json()
+
+    assert [i["summary"] for i in first["items"]] == ["b2", "a2", "b1", "a1"]
+    assert [i["summary"] for i in second["items"]] == ["b0", "a0"]
+    assert second["next_cursor"] is None
+
+
+# covers: AC-9
+def test_the_all_projects_feed_refuses_without_a_login(client, world, feed_on_rbac, monkeypatch):
+    monkeypatch.setattr(auth_module, "is_running_tests", lambda: False)
+
+    assert client.get(ALL_URL).status_code == 401
+
+
+# covers: AC-9
+@pytest.mark.parametrize("query", ["cursor=%25%25%25", "limit=0", "limit=51"])
+def test_the_all_projects_feed_answers_422_for_a_bad_cursor_or_limit(client, world, feed_on_rbac, sign_in, query):
+    admin = sign_in("Admin")
+
+    assert client.get(f"{ALL_URL}?{query}", headers=admin.headers).status_code == 422
+
+
 # ---------------------------------------------------------------- AC-6 and AC-12 on PostgreSQL
 
 

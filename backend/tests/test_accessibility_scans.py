@@ -172,7 +172,7 @@ def scans(repo, world, store, tmp_path, monkeypatch):
     service = AccessibilityScanService(
         accessibility_service=_a11y(repo, store), project_repo=repo, repo=store,
         runner_factory=lambda: runner, bug_report_service=bugs,
-        audit=lambda project_id, user_id, changes: audits.append(changes),
+        audit=lambda project_id, user_id, changes, **_feed: audits.append(changes),
         settings=_settings(), launcher=launched.append,
     )
     yield SimpleNamespace(service=service, runner=runner, audits=audits, launched=launched, bugs=bugs,
@@ -305,7 +305,7 @@ def test_start_refuses_unknown_projects_and_projects_without_a_target_url(scans)
 
 
 def test_an_audit_failure_never_stops_a_scan(scans):
-    def broken(*args):
+    def broken(*args, **_feed):
         raise RuntimeError("audit table locked")
 
     scans.service.audit = broken
