@@ -29,13 +29,16 @@ STALE_AFTER_SECONDS = 600
 _ACTIVE = ("queued", "running")
 
 
-def _default_audit(project_id: UUID, user_id: UUID | None, changes: dict) -> None:
+from backend.services.activity_feed import scan_feed
+
+
+def _default_audit(project_id: UUID, user_id: UUID | None, changes: dict, **feed) -> None:
     from backend.database.request_session import data_session
     from backend.services.audit_service import log_audit
 
     with data_session() as db:
         try:
-            log_audit(db, user_id, project_id, "SCAN", "OBJECT_REPOSITORY", changes)
+            log_audit(db, user_id, project_id, "SCAN", "OBJECT_REPOSITORY", changes, **feed)
         except Exception:
             db.rollback()
             raise
@@ -148,7 +151,7 @@ class ObjectRepositoryScanService:
             with self._lock:
                 scan["finished_at"] = time.time()
         try:
-            self.audit(project_id, scan.get("user_id"), {
+            changes = {
                 "entity": "object_repository_scan",
                 "scan_id": scan_id,
                 "status": scan["status"],
@@ -156,6 +159,10 @@ class ObjectRepositoryScanService:
                 "added": scan["added"],
                 "updated": scan["updated"],
                 "marked_missing": scan["marked_missing"],
-            })
+            }
+            self.audit(
+                project_id, scan.get("user_id"), changes,
+                **scan_feed("object_repository", scan.get("user_id"), changes),
+            )
         except Exception:
             logger.exception("Recording the scan audit entry failed: scan_id=%s", scan_id)

@@ -369,12 +369,12 @@ Both dashboards show a "who did what, when" timeline of the project's meaningful
 **Done when:** every catalog event writes one entry with a summary and actor, both dashboards show the feed with Load more and links, and a user sees only entries from projects they can open, on the JSON provider and PostgreSQL alike.
 - [x] Design it (spec): `/architect dashboard activity feed`
 - Spec: [dashboard-activity-feed](../specs/dashboard-activity-feed/index.md)
-- Code: `backend/services/audit_service.py`, `backend/services/activity_feed.py`, `backend/database/db_models.py`, `backend/database/alembic/`, `backend/main.py`, `backend/services/execution_service.py`, `backend/services/workflow_service.py`, `backend/services/bug_report_service.py`, `backend/services/chat_actions.py`, `frontend/components/dashboard/`, `frontend/lib/api/activity.ts`
-- [ ] Build it: `/develop dashboard activity feed`
-  - [ ] Thread: schema, write path, project feed route, and the project dashboard card with run finish entries (task 1), covering AC-1, AC-3, AC-6 to AC-13
-  - [ ] Every event: runs and batches, authoring, approvals, and quality events (tasks 2 to 5), covering AC-4 and AC-5
-  - [ ] All projects feed and card (task 6), covering AC-2 and AC-9
-  - [ ] Browser test and docs (task 7), covering AC-1, AC-2, and AC-14
+- Code: `backend/services/audit_service.py`, `backend/services/activity_feed.py`, `backend/database/db_models.py`, `backend/database/alembic/`, `backend/main.py`, `backend/services/execution_service.py`, `backend/services/workflow_service.py`, `backend/services/bug_report_service.py`, `backend/services/chat_actions.py`, `frontend/components/dashboard/`, `frontend/lib/api/activity.ts`, `frontend/e2e/activity-feed.spec.ts`, `docs/features/activity-feed.md`
+- [x] Build it: `/develop dashboard activity feed`
+  - [x] Thread: schema, write path, project feed route, and the project dashboard card with run finish entries (task 1), covering AC-1, AC-3, AC-6 to AC-13
+  - [x] Every event: runs and batches, authoring, approvals, and quality events (tasks 2 to 5), covering AC-4 and AC-5
+  - [x] All projects feed and card (task 6), covering AC-2 and AC-9
+  - [x] Browser test and docs (task 7), covering AC-1, AC-2, and AC-14
 - [ ] Verify it: `/check verify dashboard activity feed`
 - [ ] Test it: `/test dashboard activity feed`
 

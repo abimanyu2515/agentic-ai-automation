@@ -34,3 +34,8 @@ function withCursor(path: string, cursor?: string | null): string {
 export function getProjectActivity(projectId: string, cursor?: string | null) {
   return api<ActivityPage>(withCursor(`/api/v1/projects/${encodeURIComponent(projectId)}/activity`, cursor));
 }
+
+/** Every existing project the user may open, together. Each item names its project. */
+export function getAllActivity(cursor?: string | null) {
+  return api<ActivityPage>(withCursor('/api/v1/dashboard/activity', cursor));
+}

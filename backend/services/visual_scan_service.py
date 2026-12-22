@@ -79,13 +79,16 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _default_audit(project_id: UUID, user_id: UUID | None, changes: dict) -> None:
+from backend.services.activity_feed import scan_feed
+
+
+def _default_audit(project_id: UUID, user_id: UUID | None, changes: dict, **feed) -> None:
     from backend.database.request_session import data_session
     from backend.services.audit_service import log_audit
 
     with data_session() as db:
         try:
-            log_audit(db, user_id, project_id, "SCAN", "VISUAL", changes)
+            log_audit(db, user_id, project_id, "SCAN", "VISUAL", changes, **feed)
         except Exception:
             db.rollback()
             raise
@@ -232,12 +235,13 @@ class VisualScanService:
             raise VisualScanConflict("A visual check is already running for this project") from exc
 
         try:
-            self.audit(project_id, user_id, {
+            changes = {
                 "entity": "visual_scan",
                 "report_id": str(report.id),
                 "pages": len(urls),
                 "include_login": bool(include_login),
-            })
+            }
+            self.audit(project_id, user_id, changes, **scan_feed("visual", user_id, changes))
         except Exception:
             logger.exception("Recording the visual check audit entry failed: report_id=%s", report.id)
 

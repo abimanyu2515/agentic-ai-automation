@@ -11,7 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   CATEGORY_LABEL, OUTCOME_LABEL, PAGE_SIZE, POLL_MS, activityLink, exactTime, feedEntries, relativeTime,
 } from '@/lib/activity-feed';
-import { type ActivityItem, type ActivityOutcome, getProjectActivity } from '@/lib/api/activity';
+import { type ActivityItem, type ActivityOutcome, getAllActivity, getProjectActivity } from '@/lib/api/activity';
 import { keys } from '@/lib/query';
 import { cn } from '@/lib/utils';
 
@@ -34,10 +34,12 @@ function useNow(): number {
   return now;
 }
 
-export function ActivityFeed({ projectId, className }: { projectId: string; className?: string }) {
+/** One project's feed, or with no `projectId` every project the user may open, each entry labelled with its project. */
+export function ActivityFeed({ projectId, className }: { projectId?: string; className?: string }) {
+  const isAll = projectId === undefined;
   const feed = useInfiniteQuery({
-    queryKey: keys.activity(projectId),
-    queryFn: ({ pageParam }) => getProjectActivity(projectId, pageParam),
+    queryKey: keys.activity(projectId ?? 'all'),
+    queryFn: ({ pageParam }) => (isAll ? getAllActivity(pageParam) : getProjectActivity(projectId, pageParam)),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor,
     refetchInterval: POLL_MS,
@@ -52,7 +54,7 @@ export function ActivityFeed({ projectId, className }: { projectId: string; clas
     <Card className={cn('h-full shadow-sm dark:shadow-none', className)}>
       <CardHeader>
         <CardTitle><h2>Activity</h2></CardTitle>
-        <CardDescription>Whole project</CardDescription>
+        <CardDescription>{isAll ? 'Every project you can open' : 'Whole project'}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3">
         {feed.isPending ? (
@@ -70,7 +72,9 @@ export function ActivityFeed({ projectId, className }: { projectId: string; clas
           </Alert>
         ) : entries.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No activity yet. What you and your team do in this project appears here.
+            {isAll
+              ? 'No activity yet. What you and your team do in your projects appears here.'
+              : 'No activity yet. What you and your team do in this project appears here.'}
           </p>
         ) : (
           <>
@@ -78,7 +82,7 @@ export function ActivityFeed({ projectId, className }: { projectId: string; clas
               <p role="status" className="text-xs text-muted-foreground">Couldn&apos;t refresh. Trying again shortly.</p>
             )}
             <ol aria-label="Activity" className="flex flex-col divide-y">
-              {entries.map((item) => <Entry key={item.id} item={item} now={now} />)}
+              {entries.map((item) => <Entry key={item.id} item={item} now={now} showProject={isAll} />)}
             </ol>
             {feed.isFetchNextPageError && (
               <p role="status" className="text-xs text-destructive">Older activity could not be loaded.</p>
@@ -98,7 +102,7 @@ export function ActivityFeed({ projectId, className }: { projectId: string; clas
   );
 }
 
-function Entry({ item, now }: { item: ActivityItem; now: number }) {
+function Entry({ item, now, showProject }: { item: ActivityItem; now: number; showProject: boolean }) {
   const href = activityLink(item);
   return (
     <li className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0">
@@ -115,6 +119,12 @@ function Entry({ item, now }: { item: ActivityItem; now: number }) {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+        {showProject && (
+          <>
+            <span className="font-medium text-foreground">{item.project.name}</span>
+            <span aria-hidden>·</span>
+          </>
+        )}
         <span>{item.actor.name}</span>
         <span aria-hidden>·</span>
         <time dateTime={item.timestamp} title={exactTime(item.timestamp)}>{relativeTime(item.timestamp, now)}</time>

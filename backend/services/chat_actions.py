@@ -522,7 +522,7 @@ class ChatActionExecutor:
     def _approval_audit_for(self, user_id, project_id, module: str):
         if self._approval_audit is None:
             return None
-        return lambda action, changes: self._approval_audit(user_id, project_id, action, module, changes)
+        return lambda action, changes, **feed: self._approval_audit(user_id, project_id, action, module, changes, **feed)
 
     def audit(self, event: str, *, user_id, project_id, action: dict) -> None:
         """AC-22: one entry per confirm, cancel, and final result."""
@@ -766,7 +766,8 @@ class ChatActionExecutor:
 
     def _run_run_batch(self, project, action: dict, user_id) -> dict:
         batch_id = self.execution_service.start_batch_run(
-            project.id, [UUID(value) for value in action["params"]["test_case_ids"]]
+            project.id, [UUID(value) for value in action["params"]["test_case_ids"]],
+            requested_by_user_id=user_id,
         )
         return {"job_ref": {"kind": "batch", "id": str(batch_id)}}
 
@@ -1136,6 +1137,7 @@ class ChatActionExecutor:
         try:
             report = self.bug_reports.submit(
                 project.id, report_id, actor=str(user_id), reviewer=self._reviewer_name(user_id),
+                user_id=UUID(str(user_id)) if user_id else None,
             )
         except (LookupError, BugReportError) as exc:
             raise ActionInvalid(str(exc)) from None

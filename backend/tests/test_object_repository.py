@@ -615,7 +615,7 @@ def test_scan_guards_and_status(repo, service, project):
                 {"url": "https://app.example.test/login", "elements": [_recon("Log in")]},
             ]}
 
-    scanner = ObjectRepositoryScanService(service, inspector=Inspector(), audit=lambda *args: audits.append(args))
+    scanner = ObjectRepositoryScanService(service, inspector=Inspector(), audit=lambda *args, **_feed: audits.append(args))
     with pytest.raises(ObjectRepositoryConflict):
         scanner.start(project.id)
 

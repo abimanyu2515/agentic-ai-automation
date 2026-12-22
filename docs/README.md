@@ -15,6 +15,7 @@ This directory contains comprehensive documentation for the Agentic AI Automatio
 ### Core Features
 - [**LangSmith Tracing**](features/langsmith-tracing.md) - Unified observability and tracing
 - [**Token Utilization**](features/token-utilization.md) - Real LLM token usage and cost per agent, model and project
+- [**Dashboard Activity Feed**](features/activity-feed.md) - Who did what, when, on both dashboards
 - [**Professional Reporting**](features/professional-reporting.md) - Enhanced HTML report generation
 - [**Report Specification**](features/report-specification.md) - Report engine design and capabilities
 - [**Locator Fallback**](features/locator-fallback.md) - Hierarchical locator resolution

@@ -729,11 +729,14 @@ class BugReportService:
 
     def submit(
         self, project_id: UUID, report_id: UUID, actor: str, reviewer: str | None = None,
+        *, user_id: UUID | None = None, actor_label: str | None = None,
     ) -> BugReport:
         """File the report in Jira. Jira failures are stored on the report, not raised.
 
         `actor` is stored as `submitted_by` for the audit trail; `reviewer` is the
-        person's name the Jira text shows (spec 0017).
+        person's name the Jira text shows (spec 0017). `user_id`, else
+        `actor_label`, else the bug reporting agent is the actor of the
+        dashboard activity feed entry a filed bug writes.
         """
         report = self._require(project_id, report_id)
         if report.status not in EDITABLE_STATUSES:
@@ -784,6 +787,10 @@ class BugReportService:
             self._link_runs(project_id, report, linked_key, report.jira_url, sync_status)
         self._safe(lambda: self._queue_defect(project_id, linked_key))
         logger.info("Bug report submitted: report_id=%s jira=%s status=%s", report.id, linked_key, report.status.value)
+        from backend.services.activity_feed import record_bug_submitted
+
+        test_case = self._safe(lambda: self.project_repo.get_test_case(report.test_case_id)) if report.test_case_id else None
+        record_bug_submitted(project_id, report, test_case, user_id=user_id, actor_label=actor_label)
         return report
 
     def _find_duplicate(self, report: BugReport, project_key: str) -> dict | None:

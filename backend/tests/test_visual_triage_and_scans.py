@@ -25,7 +25,7 @@ from backend.tests.test_visual_regression import ON, _capture, _result, png, rep
 
 @pytest.fixture
 def visual(tmp_path, offline_visual_store):
-    return VisualRegressionService(repo=offline_visual_store, storage_root=tmp_path / "store", audit=lambda *a: None)
+    return VisualRegressionService(repo=offline_visual_store, storage_root=tmp_path / "store", audit=lambda *a, **_feed: None)
 
 
 def _changed_report(visual, world, tmp_path):
@@ -155,7 +155,7 @@ def scans(tmp_path, monkeypatch, visual, repo, world):
     lister = SimpleNamespace(scan_pages=lambda project_id: [{"url": "https://shop.example.test/", "source": "target_url"}])
     service = VisualScanService(
         visual_service=visual, project_repo=repo, runner_factory=lambda: runner,
-        audit=lambda *args: audits.append(args), launcher=launched.append, page_lister=lister,
+        audit=lambda *args, **_feed: audits.append(args), launcher=launched.append, page_lister=lister,
     )
     VisualScanService._pending.clear()
     return SimpleNamespace(service=service, runner=runner, launched=launched, audits=audits, **vars(world))

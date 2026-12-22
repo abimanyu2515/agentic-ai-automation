@@ -49,6 +49,8 @@ class ScriptGenerationJob:
     error_status: Optional[int] = None
     # Activity feeds following this job: one per page that started or joined it.
     sinks: list[Sink] = field(default_factory=list)
+    # Who started it: the actor of its dashboard activity feed entry.
+    user_id: Optional[UUID] = None
 
     def publish(self, agent: str, message: str, ai: bool) -> None:
         for sink in list(self.sinks):
@@ -72,7 +74,9 @@ class ScriptGenerationJobs:
         self._jobs: dict[UUID, ScriptGenerationJob] = {}
         self._lock = threading.Lock()
 
-    def start(self, project_id: UUID, test_case_id: UUID, framework: str) -> ScriptGenerationJob:
+    def start(
+        self, project_id: UUID, test_case_id: UUID, framework: str, *, user_id: Optional[UUID] = None,
+    ) -> ScriptGenerationJob:
         """Start a job, or return the one already running for this test case.
 
         Reusing the running job keeps a double click or a page reload from
@@ -103,6 +107,7 @@ class ScriptGenerationJobs:
                 test_case_id=test_case_id,
                 framework=framework,
                 sinks=[sink] if sink is not None else [],
+                user_id=user_id,
             )
             self._jobs[job.id] = job
         threading.Thread(
@@ -138,6 +143,10 @@ class ScriptGenerationJobs:
         with self._lock:
             job.test_case = test_case
             job.status, job.finished_at = COMPLETED, time.time()
+        # Dashboard activity feed: never raises.
+        from backend.services.activity_feed import record_script_generated
+
+        record_script_generated(job.project_id, test_case, job.framework, user_id=job.user_id)
         logger.info(
             "Script generation job completed: job_id=%s seconds=%.0f",
             job.id,
