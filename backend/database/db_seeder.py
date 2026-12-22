@@ -1,6 +1,6 @@
 from sqlalchemy.orm import Session
 from backend.database.db_models import UserDB, RoleDB, PermissionDB, RolePermissionDB
-from backend.services.auth_service import hash_password
+from backend.services.auth_service import set_credential_password
 from backend.config.settings import get_settings
 
 DEFAULT_ROLES = ["Superadmin", "Admin", "Project Manager", "Tester", "Stakeholder"]
@@ -8,6 +8,13 @@ DEVELOPMENT_USER_PASSWORD = "admin123"
 
 MODULES = ["Dashboard", "Requirements", "Scenarios", "TestCases", "Playwright", "Executions", "Reports", "Settings", "Users", "Roles", "Permissions", "Projects", "ObjectRepository", "TokenUsage", "Knowledge", "GoldenDataset"]
 ACTIONS = ["view", "create", "edit", "delete", "approve"]
+
+def _is_supabase(db: Session) -> bool:
+    from backend.database.db import is_supabase_url
+
+    bind = db.get_bind()
+    return bind.dialect.name != "sqlite" and is_supabase_url(bind.url)
+
 
 def seed_database(db: Session) -> None:
     settings = get_settings()
@@ -84,6 +91,8 @@ def seed_database(db: Session) -> None:
                 assign_perm("Admin", module, action)
         else:
             assign_perm("Admin", module, "view")
+    # Admins decide sign up requests (spec 0027).
+    assign_perm("Admin", "Users", "approve")
 
     # Project Manager gets view, create, edit, delete, approve for business models
     for module in ["Dashboard", "Requirements", "Scenarios", "TestCases", "Playwright", "Executions", "Reports"]:
@@ -117,8 +126,9 @@ def seed_database(db: Session) -> None:
 
     db.commit()
 
-    # 4. Seed Development Users
-    if settings.app_env in ["development", "testing"]:
+    # 4. Seed Development Users, on a local database only (spec 0027). On
+    # Supabase people sign up through Better Auth and an Admin approves them.
+    if settings.app_env in ["development", "testing"] and not _is_supabase(db):
         dev_users = [
             {"email": "dev@agenticai.com", "name": "Admin", "role": "Admin"},
             {"email": "admin@agenticai.com", "name": "Superadmin", "role": "Superadmin"},
@@ -128,21 +138,17 @@ def seed_database(db: Session) -> None:
             {"email": "bmw250406@gmail.com", "name": "Admin User", "role": "Admin"},
         ]
         for du in dev_users:
-            exists = db.query(UserDB).filter(UserDB.email == du["email"]).first()
-            if not exists:
-                user = UserDB(
-                    email=du["email"],
-                    password_hash=hash_password(DEVELOPMENT_USER_PASSWORD),
-                    full_name=du["name"],
-                    role=du["role"],
-                    is_active=True
-                )
+            user = db.query(UserDB).filter(UserDB.email == du["email"]).first()
+            if not user:
+                user = UserDB(email=du["email"], password_hash="")
                 db.add(user)
-            else:
-                # Keep the documented development accounts usable after an
-                # existing database is reused between application restarts.
-                exists.password_hash = hash_password(DEVELOPMENT_USER_PASSWORD)
-                exists.role = du["role"]
-                exists.full_name = du["name"]
-                exists.is_active = True
+            # Keep the documented development accounts usable after an
+            # existing database is reused between application restarts.
+            user.role = du["role"]
+            user.full_name = du["name"]
+            user.is_active = True
+            user.email_verified = True
+            user.approval_status = "approved"
+            db.flush()
+            set_credential_password(db, user.id, DEVELOPMENT_USER_PASSWORD)
         db.commit()

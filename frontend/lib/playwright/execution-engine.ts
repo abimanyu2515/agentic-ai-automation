@@ -76,7 +76,7 @@ function compileScript(javaScript: string): (executionContext: any) => Promise<v
   `)();
 }
 
-function scriptProcess(username: string, password: string) {
+export function scriptProcess(username: string, password: string) {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env)) {
     if (name.startsWith('TARGET_') && value !== undefined) env[name] = value;

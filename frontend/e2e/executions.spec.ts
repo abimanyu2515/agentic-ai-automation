@@ -49,7 +49,7 @@ async function fakeBackend(page: Page, { permissions = EVERYTHING, healing = [],
   let bugs = [bug()];
   const writes: { method: string; path: string; body: unknown }[] = [];
 
-  await page.context().addCookies([{ name: 'agentic_access', value: 'made-up', url: 'http://localhost' }]);
+  await page.context().addCookies([{ name: 'better-auth.session_token', value: 'made-up', url: 'http://localhost' }]);
   await page.route('**/api/backend-status', (route) => route.fulfill({ json: { reachable: true } }));
   // The workspace queue knows one run of its own, still going.
   await page.route('**/api/status?*', (route) => route.fulfill({

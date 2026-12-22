@@ -33,7 +33,7 @@ def fk_db():
     def _foreign_keys_on(dbapi_connection, _record):
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
-    tables = ["users", "roles", "permissions", "role_permissions", "projects", "project_users", "audit_logs"]
+    tables = ["users", "auth_sessions", "auth_accounts", "roles", "permissions", "role_permissions", "projects", "project_users", "audit_logs"]
     Base.metadata.create_all(engine, tables=[Base.metadata.tables[name] for name in tables])
     session = sessionmaker(bind=engine)()
     seed_database(session)
@@ -47,7 +47,7 @@ def world(tmp_path, fk_db):
     import backend.repository.project_repository as repo_module
     from backend.database.db_models import RoleDB, UserDB
     from backend.dependencies.auth_dependencies import get_db
-    from backend.services.auth_service import create_access_token
+    from backend.services.auth_service import create_session
 
     previous = repo_module._active_project_repo
     repo = JSONProjectRepository(tmp_path / "store.json")
@@ -62,7 +62,7 @@ def world(tmp_path, fk_db):
         return u
 
     admin = user("Superadmin")
-    token = create_access_token(data={"sub": admin.email, "role": admin.role})
+    token = create_session(fk_db, admin.id)
     project = repo.create_project(name="Alpha", description="d", target_url="https://alpha.example.com")
     yield {
         "db": fk_db, "project": project, "user": user,
@@ -108,12 +108,12 @@ def test_reassigning_changes_the_role_without_a_second_membership(world):
 
 
 def test_an_assigned_tester_can_open_the_project(world):
-    from backend.services.auth_service import create_access_token
+    from backend.services.auth_service import create_session
 
     client = TestClient(app)
     tester = world["user"]("Tester")
     _assign(client, world, tester, "Tester")
-    token = create_access_token(data={"sub": tester.email, "role": tester.role})
+    token = create_session(world["db"], tester.id)
 
     response = client.get(f"/api/v1/projects/{world['project'].id}",
                           headers={"Authorization": f"Bearer {token}"})
@@ -191,7 +191,7 @@ def test_assigning_works_on_an_older_sqlite_schema(tmp_path):
 
     with engine.begin() as conn:
         conn.execute(text(OLD_PROJECTS_DDL))
-    Base.metadata.create_all(engine, tables=[Base.metadata.tables[n] for n in ("users", "roles", "project_users")])
+    Base.metadata.create_all(engine, tables=[Base.metadata.tables[n] for n in ("users", "auth_sessions", "auth_accounts", "roles", "project_users")])
     db = sessionmaker(bind=engine)()
     role = RoleDB(id=uuid4(), name="Tester")
     member = UserDB(id=uuid4(), email=f"{uuid4().hex}@example.com", full_name="T", role="Tester",
@@ -226,7 +226,7 @@ def test_audit_entry_is_kept_on_an_older_sqlite_schema():
 
     with engine.begin() as conn:
         conn.execute(text(OLD_PROJECTS_DDL))
-    Base.metadata.create_all(engine, tables=[Base.metadata.tables[n] for n in ("users", "audit_logs")])
+    Base.metadata.create_all(engine, tables=[Base.metadata.tables[n] for n in ("users", "auth_sessions", "auth_accounts", "audit_logs")])
     db = sessionmaker(bind=engine)()
     project_id = uuid4()
 
@@ -240,9 +240,11 @@ def test_audit_entry_is_kept_on_an_older_sqlite_schema():
 
 
 def _token_headers(member):
-    from backend.services.auth_service import create_access_token
+    from sqlalchemy.orm import object_session
 
-    token = create_access_token(data={"sub": member.email, "role": member.role})
+    from backend.services.auth_service import create_session
+
+    token = create_session(object_session(member), member.id)
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -679,7 +681,7 @@ def test_release_works_on_a_projects_table_without_deleted_at():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE projects (id CHAR(32) PRIMARY KEY, name VARCHAR(200), is_deleted BOOLEAN NOT NULL)"))
-    Base.metadata.create_all(engine, tables=[Base.metadata.tables[n] for n in ("users", "roles", "project_users")])
+    Base.metadata.create_all(engine, tables=[Base.metadata.tables[n] for n in ("users", "auth_sessions", "auth_accounts", "roles", "project_users")])
     db = sessionmaker(bind=engine)()
     project_id = uuid4()
     db.execute(text("INSERT INTO projects (id, name, is_deleted) VALUES (:i, 'Old', 0)"), {"i": project_id.hex})

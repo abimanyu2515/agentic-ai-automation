@@ -32,7 +32,7 @@ async function fakeBackend(page: Page, { role = 'Superadmin', permissions = EVER
   let tools = [{ id: 't1', tool_type: 'adio', tool_name: 'Adio Integration', api_url: 'https://api.adio.com', description: 'Old one' }];
   let usageSettings = { monthly_budget_usd: 0, alert_threshold_pct: 80, pricing_overrides: { kept: { input_per_1m: 1, output_per_1m: 2 } } };
 
-  await page.context().addCookies([{ name: 'agentic_access', value: 'made-up', url: 'http://localhost' }]);
+  await page.context().addCookies([{ name: 'better-auth.session_token', value: 'made-up', url: 'http://localhost' }]);
   await page.route('**/api/backend-status', (route) => route.fulfill({ json: { reachable: true } }));
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -167,6 +167,12 @@ async function fakeBackend(page: Page, { role = 'Superadmin', permissions = EVER
       });
     }
     if (path === '/admin/permissions') return route.fulfill({ json: { status: 'success' } });
+    if (path === '/admin/users/pending' && method === 'GET') {
+      return route.fulfill({ json: [
+        { id: 'u5', email: 'pat@shop.test', full_name: 'Pat Pending', email_verified: true, providers: ['email'], created_at: '2026-12-20T10:00:00Z' },
+        { id: 'u6', email: 'gil@shop.test', full_name: 'Gil Github', email_verified: true, providers: ['github'], created_at: '2026-12-21T10:00:00Z' },
+      ] });
+    }
     if (path === '/admin/users' && method === 'GET') {
       return route.fulfill({ json: [{ id: 'u2', email: 'tess@shop.test', full_name: 'Tess Tester', role: 'Tester', is_active: true, created_at: '2026-12-01T10:00:00Z' }] });
     }
@@ -349,20 +355,22 @@ test.describe('master settings', () => {
     expect(writes).toContainEqual({ method: 'POST', path: '/admin/permissions', body: { role_id: 'r-tester', permission_ids: ['p1', 'p2'] } });
   });
 
-  test('users: create, turn off, reset a password, and map to a project', async ({ page }) => {
+  test('users: approve and reject sign up requests, turn off, reset a password, and map to a project', async ({ page }) => {
     test.setTimeout(60_000);
     const { writes } = await fakeBackend(page);
     await page.goto('/settings/users');
-    await page.getByRole('button', { name: 'Create user' }).click();
-    const create = page.getByRole('dialog', { name: 'Create user' });
-    await create.getByRole('button', { name: 'Create user' }).click();
-    await expect(create.getByText('Full name is required.')).toBeVisible();
-    await create.getByLabel('Full name').fill('New Person');
-    await create.getByLabel('Email').fill('new@shop.test');
-    await create.getByLabel('Initial password').fill('secret-1');
-    await create.getByRole('button', { name: 'Create user' }).click();
-    await expect(page.getByText('User new@shop.test created')).toBeVisible();
-    expect(writes).toContainEqual({ method: 'POST', path: '/admin/users', body: { full_name: 'New Person', email: 'new@shop.test', password: 'secret-1', role: 'Project Manager' } });
+    await expect(page.getByText('2 waiting')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Approve pat@shop.test' }).click();
+    const approve = page.getByRole('dialog', { name: 'Approve Pat Pending' });
+    await approve.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByText('pat@shop.test approved as Stakeholder. They get an email.')).toBeVisible();
+    expect(writes).toContainEqual({ method: 'POST', path: '/admin/users/u5/approve', body: { role: 'Stakeholder' } });
+
+    await page.getByRole('button', { name: 'Reject gil@shop.test' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Reject' }).click();
+    await expect(page.getByText('Request of gil@shop.test rejected. They get an email.')).toBeVisible();
+    expect(writes).toContainEqual({ method: 'POST', path: '/admin/users/u6/reject', body: null });
 
     await page.getByRole('checkbox', { name: /Tess Tester/ }).click();
     await expect.poll(() => writes.some(({ path, body }) => path === '/admin/users/u2/status' && (body as any).is_active === false)).toBe(true);

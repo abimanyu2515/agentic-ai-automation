@@ -43,7 +43,7 @@ interface Fake {
 
 async function fakeBackend(page: Page, { role = 'Tester', projectFeed }: Fake = {}) {
   const feedRequests: string[] = [];
-  await page.context().addCookies([{ name: 'agentic_access', value: 'made-up', url: 'http://localhost' }]);
+  await page.context().addCookies([{ name: 'better-auth.session_token', value: 'made-up', url: 'http://localhost' }]);
   await page.route('**/api/backend-status', (route) => route.fulfill({ json: { reachable: true } }));
   await page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());

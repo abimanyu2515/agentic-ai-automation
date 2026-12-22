@@ -4,7 +4,7 @@ import { type Page, expect, test } from '@playwright/test';
 // UI's index.html, deleted at cutover (spec nextjs-frontend, task 14). Needs only the
 // app: FastAPI is made up.
 async function fakeBackend(page: Page) {
-  await page.context().addCookies([{ name: 'agentic_access', value: 'made-up', url: 'http://localhost' }]);
+  await page.context().addCookies([{ name: 'better-auth.session_token', value: 'made-up', url: 'http://localhost' }]);
   await page.route('**/api/backend-status', (route) => route.fulfill({ json: { reachable: true } }));
   await page.route('**/api/v1/**', (route) => {
     const path = new URL(route.request().url()).pathname.replace(/^\/api\/v1/, '');

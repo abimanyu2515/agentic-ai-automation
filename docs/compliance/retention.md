@@ -13,8 +13,9 @@ Some inputs are never stored, so they have no limit. A golden case file uploaded
 | Data | Limit | Source |
 |---|---|---|
 | Chat threads and messages | 90 days | `config:chat.retention_days` |
-| Refresh tokens | 7 days | `backend.services.auth_service:REFRESH_TOKEN_EXPIRE_DAYS` |
-| Access tokens | 15 minutes | `backend.services.auth_service:ACCESS_TOKEN_EXPIRE_MINUTES` |
+| Sign in sessions (Better Auth, spec 0027; extended once a day while in use, deleted on sign out) | 7 days | `backend.services.auth_service:SESSION_DAYS` |
+| Email confirmation and password reset links | 1 hours | `backend.services.auth_service:EMAIL_LINK_HOURS` |
+| Emails held by Resend | set by the provider | `external` |
 | Self healing runs | 200 runs per project | `backend.models.healing_run:HEALING_RUNS_KEEP` |
 | Decided script heals | 10 decided per test case | `backend.models.script_heal:SCRIPT_HEAL_DECIDED_KEEP` |
 | Agent activity of idle runs (in memory) | 3600 seconds | `backend.services.agent_activity:IDLE_RUN_TTL_SECONDS` |
@@ -43,6 +44,7 @@ Some inputs are never stored, so they have no limit. A golden case file uploaded
 | Golden test cases and golden scores | kept until deleted | `none` |
 | Bug reports, accessibility reports, and visual reports | kept until deleted | `none` |
 | User accounts | kept until deleted | `none` |
+| Sign up requests not yet decided | kept until deleted | `none` |
 | Project credentials in the vault | kept until deleted | `none` |
 | Healing digest entries that could not be delivered | kept until deleted | `none` |
 
@@ -64,6 +66,7 @@ The weekly healing digest queue removes an entry once every recipient has receiv
 | Requirements, scenarios, and test cases | `requirements`, `scenarios`, `test_cases` tables, or the JSON project store | While the project exists |
 | Golden test cases and golden scores | `golden_test_cases`, `golden_scores` tables, or `backend/database/golden_store.json` | While the project exists; removed with the project, a score with its test case |
 | Bug reports, accessibility reports, and visual reports | `bug_reports`, `accessibility_reports`, `visual_reports` tables | 1 year |
-| User accounts | `users` table | 1 year after last sign in, then disable and remove |
+| User accounts | `users` table, and their `auth_accounts` sign in methods (password hash or OAuth tokens). A rejected sign up request is deleted at once, with its sessions and sign in methods | 1 year after last sign in, then disable and remove |
+| Sign up requests not yet decided | `users` rows with `approval_status` `pending` | 30 days, then delete as if rejected |
 | Project credentials in the vault | `backend/database/vault.json`, encrypted with the Fernet key in `VAULT_ENCRYPTION_KEY` (`.env` only; the server does not start without it). A vault written before that key existed used a key from the git history until `python -m backend.scripts.rekey_vault` encrypts it again. Older copies, such as those `backup_local_data` moved to `data/backups/`, stay readable with the old key until deleted | While the project exists; removed with it |
 | Healing digest entries that could not be delivered | `backend/database/healing_digest_store.json` (recipient emails and the healing summary) | Drop after 4 weekly attempts |

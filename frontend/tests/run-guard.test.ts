@@ -29,7 +29,7 @@ let user = 0;
 const request = (address = '/api/status', init: ConstructorParameters<typeof NextRequest>[1] = {}) =>
   new NextRequest(`http://localhost:3000${address}`, {
     ...init,
-    headers: { cookie: `agentic_access=user${user}`, ...(init.headers as Record<string, string>) },
+    headers: { cookie: `better-auth.session_token=user${user}`, ...(init.headers as Record<string, string>) },
   });
 const answer = (code: number, body: unknown) => fastApi.mockImplementation(async () => Response.json(body, { status: code }));
 const statusOf = (result: Awaited<ReturnType<typeof guardProject>>) => (result.ok ? 200 : result.response.status);
@@ -53,7 +53,7 @@ test('FastAPI is asked with the caller\'s cookie, and its answer is used', async
   expect(await guardProject(request(), 'create', PROJECT)).toEqual({ ok: true, projectId: PROJECT });
   const [address, init] = fastApi.mock.calls[0];
   expect(address).toBe(`http://127.0.0.1:8000/api/v1/auth/authorize?module=Executions&action=create&project_id=${PROJECT}`);
-  expect(init.headers).toEqual({ cookie: `agentic_access=user${user}` });
+  expect(init.headers).toEqual({ cookie: `better-auth.session_token=user${user}` });
 
   for (const code of [401, 403, 404]) {
     answer(code, { detail: `reason ${code}` });
@@ -79,7 +79,7 @@ test('an allowed view is reused for 10 seconds, for the same user only', async (
   await guardProject(request(), 'view', PROJECT);
   expect(fastApi).toHaveBeenCalledTimes(1);
 
-  await guardProject(request('/', { headers: { cookie: 'agentic_access=someone-else' } }), 'view', PROJECT);
+  await guardProject(request('/', { headers: { cookie: 'better-auth.session_token=someone-else' } }), 'view', PROJECT);
   expect(fastApi).toHaveBeenCalledTimes(2);
 
   vi.advanceTimersByTime(10_001);
@@ -168,6 +168,8 @@ test('every Next.js API route uses the run guard', () => {
   for (const file of files) {
     // Says only whether FastAPI answers, also to someone whose login ended.
     if (path.dirname(file) === 'backend-status') continue;
+    // Better Auth's own routes (spec 0027): sign in itself, so no login to check yet.
+    if (path.dirname(file).replaceAll('\\', '/') === 'auth/[...all]') continue;
     const source = fs.readFileSync(path.join(root, file), 'utf8');
     const handlers = source.match(/export (async )?function (GET|POST|PUT|PATCH|DELETE)/g) ?? [];
     const checks = source.match(/await guard(Project|Execution)\(/g) ?? [];

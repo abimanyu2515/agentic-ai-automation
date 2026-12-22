@@ -76,6 +76,8 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/run_file_service.py` | Run files (spec 0026): capture, upload, read, and expiry of screenshots, videos, traces, reports, visual images, and accessibility element screenshots |
 | `backend/services/run_file_worker.py` | The upload threads and the hourly check that deletes expired run files |
 | `backend/services/file_storage.py` | Local disk or Supabase Storage. The only code that calls Supabase Storage |
+| `backend/services/activity_feed.py` | Dashboard activity feed (spec dashboard-activity-feed): the `FEED_EVENTS` catalog, summary wording, and the cursor paginated read. Entries are `audit_logs` rows. Record one through its `record_*` helpers, which never raise, so a feed write never fails the action it describes |
+| `backend/services/browser_egress_proxy.py` | Local proxy every inspection and recorder browser connects through (spec 0025). Refuses private addresses on every redirect hop and never looks a host up twice. Launch browsers with `guarded_browser`; when the proxy can't start it raises `NetworkGuardUnavailable` and nothing launches |
 
 ## Conventions
 
@@ -121,5 +123,3 @@ Services contain backend business behavior that supports API routes and workflow
 * Golden cases and scores are project data (spec 0023). Every golden read and write takes the `project_id`, and the scorer only sees the test case's own project. The comparison route reads stored scores only; it never calls the LLM.
 * A golden score's verdict comes from its score bands, never from the LLM. The judge sees candidates as `C1` to `C3`, never their ref ids, so PII masking cannot garble them.
 * Knowledge indexer queue items carry IDs only, and every remote RAGFlow delete is saved as a `KnowledgeRemoteDelete` row before it is sent (spec 0007).
-
-_Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

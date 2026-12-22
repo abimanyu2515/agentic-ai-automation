@@ -336,7 +336,7 @@ def test_every_data_changing_route_needs_a_login_or_a_secret(client, monkeypatch
 
     monkeypatch.setattr(auth_module, "is_running_tests", lambda: False)
     monkeypatch.setattr(main_module.get_settings().chat, "enabled", True)
-    open_routes = {("POST", "/api/v1/auth/login"), ("POST", "/api/v1/auth/refresh")}
+    open_routes: set[tuple[str, str]] = set()  # sign in is Better Auth's (spec 0027)
     # Their body is validated first on purpose (AC-9); covered below.
     body_first = {("PUT", "/api/v1/playwright/freeze"), ("PUT", "/api/v1/playwright/script")}
 

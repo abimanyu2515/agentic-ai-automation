@@ -51,6 +51,7 @@ export const keys = {
   roles: ['roles'],
   permissionMatrix: ['permission-matrix'],
   users: ['users'],
+  pendingUsers: ['users', 'pending'],
   auditLogs: ['audit-logs'],
   storageStatus: ['storage-status'],
   /** Every request of the Token utilization page starts with this. */

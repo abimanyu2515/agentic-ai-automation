@@ -106,7 +106,7 @@ for (const reported of [true, undefined]) {
     vi.stubGlobal('fetch', fetched);
     for (const handler of [getScreenshot, getScreenshots]) {
       const response = await handler(
-        new Request('http://localhost/', { headers: { cookie: 'agentic_access=me', range: 'bytes=0-3' } }) as any,
+        new Request('http://localhost/', { headers: { cookie: 'better-auth.session_token=me', range: 'bytes=0-3' } }) as any,
         { params: Promise.resolve({ executionId: ID, filename: 'step 1.png' }) },
       );
       expect(response.status).toBe(206);
@@ -117,7 +117,7 @@ for (const reported of [true, undefined]) {
     }
     const [url, init] = fetched.mock.calls[0];
     expect(url).toMatch(new RegExp(`/api/v1/projects/p/executions/${ID}/screenshots/step%201\\.png$`));
-    expect(init.headers).toEqual({ cookie: 'agentic_access=me', range: 'bytes=0-3' });
+    expect(init.headers).toEqual({ cookie: 'better-auth.session_token=me', range: 'bytes=0-3' });
   });
 }
 
@@ -130,7 +130,7 @@ test('the video, trace, and report of a saved run come from FastAPI, with their 
   vi.stubGlobal('fetch', fetched);
   for (const [handler, address] of [[getVideo, 'video'], [getTrace, 'trace'], [getReport, 'html']] as const) {
     const response = await handler(
-      new Request('http://localhost/', { headers: { cookie: 'agentic_access=me', range: 'bytes=0-3' } }) as any,
+      new Request('http://localhost/', { headers: { cookie: 'better-auth.session_token=me', range: 'bytes=0-3' } }) as any,
       { params: Promise.resolve({ executionId: ID }) },
     );
     expect(response.status).toBe(206);
@@ -139,7 +139,7 @@ test('the video, trace, and report of a saved run come from FastAPI, with their 
     expect(response.headers.get('content-disposition')).toBe('attachment');
     const [url, init] = fetched.mock.lastCall!;
     expect(url).toMatch(new RegExp(`/api/v1/projects/p/executions/${ID}/${address}$`));
-    expect(init.headers).toEqual({ cookie: 'agentic_access=me', range: 'bytes=0-3' });
+    expect(init.headers).toEqual({ cookie: 'better-auth.session_token=me', range: 'bytes=0-3' });
   }
 });
 
