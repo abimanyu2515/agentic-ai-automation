@@ -59,6 +59,7 @@ pnpm test:e2e
 * The build fails on TypeScript errors. `BACKEND_URL` is fixed in the `/api/v1` rewrite when the app is built, so build again after changing it.
 * The execution queue and the stream subscribers live on `globalThis`, so a code reload in `next dev` keeps them. After you change their classes, restart `next dev`, or the old instance stays in use.
 * Next.js treats `127.0.0.1` and `localhost` as one host and cuts a redirect between them down to its path. `proxy.ts` uses a `Refresh` header for that move.
+* `e2e/global-setup.ts` stops every browser test when FastAPI uses Supabase (`/api/v1/settings/storage` reports a `database` other than `local`), because the tests create data. Start FastAPI on a local database first. Tests that fake every FastAPI answer also run when FastAPI is stopped.
 * The browser test config is `playwright.e2e.config.ts`. A file named `playwright.config.ts` here would be picked up by generated runs.
 * The workspace uses a `pnpm-lock.yaml`. Prefer pnpm for dependency operations.
 * Generated artifacts under `public/artifacts/` can be large and should not be edited as source files.
