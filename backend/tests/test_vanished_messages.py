@@ -223,8 +223,8 @@ def test_a_message_of_the_first_page_load_is_checked_first(site):
 def test_a_refused_click_keeps_the_offer_and_a_failed_one_ends_it_for_what_follows(site, monkeypatch):
     real = agent.execute_live_playwright_action
 
-    async def failing(page, action, element, value=None, on_sent=None):
-        await real(page, action, element, value, on_sent)
+    async def failing(page, action, element, value=None, on_sent=None, typed_marks=None):
+        await real(page, action, element, value, on_sent, typed_marks)
         if element.name == "Broken":
             raise TimeoutError("the click did not finish")
 

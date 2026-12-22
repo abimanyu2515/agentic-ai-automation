@@ -52,9 +52,17 @@ class _FakeLocator:
             raise TimeoutError(f"Timeout waiting for {self.selector}")
         self.page.actions.append(("select_option", self.selector, value))
 
-    async def evaluate(self, script):
-        # [label, value] pairs, as the option reader's script returns them.
-        return self.page.options.get(self.selector, [])
+    async def evaluate(self, script, timeout=None):
+        if "defaultValue" in script:
+            # Whether a prefilled field still holds the value its page arrived with (AC-30).
+            return {"unchanged": self.selector not in self.page.changed, "typed": self.selector in self.page.marked}
+        if "__agenticTyped" in script:
+            self.page.marked.append(self.selector)
+            return None
+        if "el.options" in script:
+            # [label, value] pairs, as the option reader's script returns them.
+            return self.page.options.get(self.selector, [])
+        return {}  # no element facts
 
 
 class _FakePage:
@@ -68,6 +76,10 @@ class _FakePage:
         # What each field holds, and what a field keeps of typed text (a number input drops letters).
         self.values = {}
         self.keeps = {}
+        # Fields the recorder marked as typed into, in the page (AC-29).
+        self.marked = []
+        # Prefilled fields whose value changed after the page loaded.
+        self.changed = set()
         self.options = {
             "#cc_type": [["Select Credit Card Type", ""], ["VISA", "VISA"], ["Master Card", "MAST"]],
         }
@@ -171,7 +183,7 @@ def _state(selectors, first_ref, **kwargs):
     return PageState(outline="- textbox", elements=elements, total=len(elements), **kwargs)
 
 
-async def _fake_extract(page, focus_text, offset=0, first_ref=1, settle=True):
+async def _fake_extract(page, focus_text, offset=0, first_ref=1, settle=True, typed=None):
     return _state(_LISTED, first_ref)
 
 
@@ -329,7 +341,7 @@ def test_a_reference_from_an_earlier_list_or_an_invented_one_is_refused():
 def test_show_more_adds_the_next_group_and_keeps_the_first_usable():
     calls = []
 
-    async def extract(page, focus_text, offset=0, first_ref=1, settle=True):
+    async def extract(page, focus_text, offset=0, first_ref=1, settle=True, typed=None):
         calls.append((focus_text, offset))
         if offset:
             return _state(["#login"], first_ref, next_offset=3)
@@ -373,7 +385,7 @@ def _record(decisions, elements=None, steps=("Enter the value",), **kwargs):
     llm = _ScriptedLLM(decisions, "")
     notes = []
 
-    async def extract(page, focus_text, offset=0, first_ref=1, settle=True):
+    async def extract(page, focus_text, offset=0, first_ref=1, settle=True, typed=None):
         if elements is None:
             return _state(_LISTED, first_ref)
         listed = [element.model_copy(update={"ref": f"e{first_ref + i}"}) for i, element in enumerate(elements)]
@@ -517,9 +529,51 @@ def test_a_read_only_field_is_checked_by_value_and_saved_as_to_have_value():
     )
 
     assert '"read_only":true' in llm.prompts[0] and '"value":"Hotel Creek"' in llm.prompts[0]
-    assert 'An element with "read_only":true shows text the app wrote' in llm.prompts[0]
+    assert 'An element with "read_only":true or "prefilled":true shows text the app wrote' in llm.prompts[0]
     assert history[0]["read_only"] is True
     assert history[0]["ts_playwright_code"] == "await expect(page.locator('#cc_type')).toHaveValue('Hotel Creek');"
+
+
+def _prefilled(selector, value):
+    return PageElement(ref="e1", role="textbox", name=selector, selector=selector, field=True, prefilled=True, value=value)
+
+
+def test_a_prefilled_field_is_checked_by_value_and_saved_as_to_have_value():
+    """Spec 0025, AC-29, AC-30: the Adactin hotel name."""
+    page = _FakePage()
+    page.values["#cc_type"] = "Hotel Creek"
+
+    history, _, llm, _ = _record(
+        [_decision("assert_text", "#cc_type", "Hotel Creek"), _decision("done")],
+        elements=[_prefilled("#cc_type", "Hotel Creek")], steps=["Verify Hotel Creek is listed"], page=page,
+    )
+
+    assert '"prefilled":true' in llm.prompts[0] and '"value":"Hotel Creek"' in llm.prompts[0]
+    assert history[0]["read_only"] is True
+    assert history[0]["ts_playwright_code"] == "await expect(page.locator('#cc_type')).toHaveValue('Hotel Creek');"
+
+
+def test_a_changed_prefilled_field_gives_no_value():
+    page = _FakePage()
+    page.values["#cc_type"] = "typed by someone"
+    page.changed.add("#cc_type")
+
+    history, _, llm, _ = _record(
+        [_decision("assert_text", "#cc_type", "Hotel Creek"), _decision("done"), _decision("done")],
+        elements=[_prefilled("#cc_type", "Hotel Creek")], steps=["Verify Hotel Creek is listed"], page=page,
+    )
+
+    assert history == []
+    assert f'{_ref(llm.prompts[0], "#cc_type")} changed since the page loaded' in llm.prompts[1]
+    assert "typed by someone" not in llm.prompts[1]
+
+
+def test_a_fill_marks_its_field_as_typed_into():
+    page = _FakePage()
+
+    _record([_decision("fill", "#login", "Paris"), _decision("done")], page=page)
+
+    assert page.marked == ["#login"]
 
 
 def test_a_wrong_read_only_value_tells_the_model_what_the_field_holds():

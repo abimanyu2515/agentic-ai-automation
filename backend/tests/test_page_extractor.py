@@ -149,7 +149,7 @@ def test_fields_carry_labels_options_and_rules_but_never_their_value():
     state = _with_page(
         """
         <form>
-          <label for="user">User name</label><input id="user" required maxlength="12" value="typed-secret">
+          <label for="user">User name</label><input id="user" required maxlength="12">
           <div><label>Number of Seats</label><select id="seats"><option>1</option><option>2</option></select></div>
           <textarea id="about" aria-label="About"></textarea>
           <input type="submit" value="Send quote"><input type="hidden" name="token" value="hidden-secret">
@@ -450,7 +450,8 @@ _READ_ONLY_PAGE = """
 <fieldset disabled><label>City <input id="city" value="Sydney"></label></fieldset>
 <label>Address <textarea id="address" readonly>12 Main St
 Sydney</textarea></label>
-<label>Guest <input id="guest" value="Ada Typed"></label>
+<label>Guest <input id="guest"></label>
+<script>document.getElementById('guest').value = 'Ada Typed';</script>
 <label>Secret <input id="secret" type="password" readonly value="hunter2"></label>
 <input id="token" type="hidden" readonly value="abc123">
 <label>Empty <input id="empty" readonly value=""></label>
@@ -466,8 +467,10 @@ def test_read_only_fields_are_listed_with_their_value_and_editable_ones_never():
         "Hotel": "Hotel Creek", "Room": "Double", "Price": "AUD $ 125", "City": "Sydney", "Address": "12 Main St\nSydney",
     }.items():
         assert shown[name].read_only and shown[name].value == value, name
-    for name in ("Guest", "Secret", "Empty"):
-        assert not shown[name].read_only and shown[name].value == "", name
+    for name in ("Guest", "Secret"):
+        assert not (shown[name].read_only or shown[name].prefilled) and shown[name].value == "", name
+    # An empty read only field is listed with its empty value, so a check can wait for the app to write it.
+    assert shown["Empty"].read_only and json.loads(shown["Empty"].prompt_line())["value"] == ""
     every = " ".join(element.prompt_line() for element in state.elements)
     assert "Ada Typed" not in every and "hunter2" not in every and "abc123" not in every
     # The newline stays inside the JSON string, so the line stays one line.
@@ -522,6 +525,152 @@ def test_a_read_only_field_is_checked_by_its_whole_value_and_never_filled():
         "passed",
     ]
     assert hotel == "Hotel Creek"
+
+
+_PREFILLED_PAGE = """
+<label>Hotel Name <input id="hotel_name_0" value="Hotel Creek" onkeypress="return false"></label>
+<label>City <input id="city" value=""></label>
+<label>Scripted <input id="scripted"></label>
+<label>Secret <input id="password" type="password" value="hunter2"></label>
+<label>Pin <input name="pin" value="1234"></label>
+<label>Otp <input id="otp_code" value="5678"></label>
+<label>Code <input id="code" autocomplete="one-time-code" value="9012"></label>
+<label>Arrive <input id="arrive" type="date" value="2026-12-21"></label>
+<label>Rooms <select id="rooms"><option selected>2</option></select></label>
+<label>Note <textarea id="note">Late check in</textarea></label>
+<script>document.getElementById('scripted').value = 'Set by script';</script>
+"""
+
+
+def _listed(state, name):
+    return next(element for element in state.elements if element.name == name and element.role != "text")
+
+
+def test_a_field_still_holding_its_page_value_is_listed_as_prefilled():
+    """Spec 0025, AC-29: the Adactin hotel name, an editable input that blocks typing."""
+    state, _ = _read(_PREFILLED_PAGE, "Verify Hotel Creek is listed")
+
+    hotel = _listed(state, "Hotel Name")
+    assert hotel.prefilled and not hotel.read_only and hotel.value == "Hotel Creek"
+    assert state.elements[0].ref == hotel.ref
+    assert json.loads(hotel.prompt_line())["prefilled"] is True
+    assert _listed(state, "Note").prefilled and _listed(state, "Note").value == "Late check in"
+    for name in ("City", "Scripted", "Secret", "Pin", "Otp", "Code", "Arrive", "Rooms"):
+        element = _listed(state, name)
+        assert not element.prefilled and element.value == "", name
+    every = " ".join(element.prompt_line() for element in state.elements)
+    for secret in ("hunter2", "1234", "5678", "9012", "Set by script"):
+        assert secret not in every
+
+
+def test_at_most_twenty_prefilled_fields_keep_their_value():
+    fields = "".join(f'<label>Field {i} <input id="f{i}" value="Value {i}"></label>' for i in range(30))
+    state, _ = _read(fields, "Check the fields")
+
+    assert sum(element.prefilled for element in state.elements) == 20
+    assert sum(bool(element.value) for element in state.elements) == 20
+
+
+def _recorder_check(html, steps):
+    """Runs `steps(page, read, act)`: `read()` lists the page with the recorder's typed marks, and
+    `act(state, name, action, value)` runs one action on the listed field, as the recorder does."""
+    from backend.agents.script_generator_agent import execute_live_playwright_action
+
+    async def use(page):
+        typed = set()
+
+        async def read():
+            return await extract_page(page, "Hotel City Destination", settings=SETTINGS, typed=typed)
+
+        async def act(state, name, action, value=None):
+            element = _listed(state, name)
+            try:
+                await execute_live_playwright_action(page, action, element, value, typed_marks=typed)
+                return "passed"
+            except (AssertionError, ValueError) as exc:
+                return str(exc).replace(element.ref, "eN")
+
+        return await steps(page, read, act)
+
+    return _with_page(html, use)
+
+
+def test_a_prefilled_field_is_checked_by_its_whole_value():
+    """Spec 0025, AC-30."""
+
+    async def steps(page, read, act):
+        state = await read()
+        return [
+            await act(state, "Hotel Name", "assert_text", "Hotel Creek"),
+            await act(state, "Hotel Name", "assert_text", "Hotel"),
+        ]
+
+    assert _recorder_check(_PREFILLED_PAGE, steps) == ["passed", 'eN holds "Hotel Creek"']
+
+
+def test_a_field_the_recorder_typed_into_is_never_prefilled():
+    """Spec 0025, AC-29, AC-30: also when the framework copies the typed text into the attribute,
+    and when it builds the field again as a new element."""
+    html = """
+    <label>Destination <input id="dest"></label>
+    <script>
+      document.getElementById('dest').addEventListener('input', (event) => {
+        event.target.setAttribute('value', event.target.value);
+      });
+    </script>
+    """
+
+    async def steps(page, read, act):
+        typed_into = await act(await read(), "Destination", "fill", "Paris")
+        state = await read()
+        copied = _listed(state, "Destination")
+        refused = await act(state, "Destination", "assert_text", "Paris")
+        await page.evaluate("""() => {
+          const old = document.getElementById('dest');
+          const again = document.createElement('input');
+          again.id = 'dest';
+          again.setAttribute('value', old.value);
+          old.replaceWith(again);
+        }""")
+        rebuilt = _listed(await read(), "Destination")
+        return typed_into, copied, refused, rebuilt
+
+    typed_into, copied, refused, rebuilt = _recorder_check(html, steps)
+
+    assert typed_into == "passed"
+    assert not copied.prefilled and copied.value == ""
+    assert refused == "eN is an editable field; check a message or a read only field instead"
+    assert not rebuilt.prefilled and rebuilt.value == ""
+
+
+def test_a_prefilled_field_that_changed_gives_no_value():
+    """Spec 0025, AC-30."""
+
+    async def steps(page, read, act):
+        state = await read()
+        await page.evaluate("document.getElementById('hotel_name_0').value = 'Changed'")
+        return await act(state, "Hotel Name", "assert_text", "Hotel Creek")
+
+    assert _recorder_check(_PREFILLED_PAGE, steps) == "eN changed since the page loaded"
+
+
+def test_an_empty_read_only_field_is_checked_once_the_app_writes_it():
+    """Spec 0025, AC-29, AC-30."""
+    html = """
+    <label>Total <input id="total" readonly></label>
+    <button id="go" onclick="setTimeout(() => { document.getElementById('total').value = 'AUD $ 250'; }, 2000)">Book</button>
+    """
+
+    async def steps(page, read, act):
+        state = await read()
+        total = _listed(state, "Total")
+        await page.click("#go")
+        return total, await act(state, "Total", "assert_text", "AUD $ 250")
+
+    total, result = _recorder_check(html, steps)
+
+    assert total.read_only and total.value == "" and json.loads(total.prompt_line())["value"] == ""
+    assert result == "passed"
 
 
 def test_script_strings_escape_quotes_and_backslashes_and_keep_unicode():

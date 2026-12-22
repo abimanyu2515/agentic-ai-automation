@@ -449,8 +449,8 @@ Ordered as a Tracer Bullet: one working path through the recorder and trial firs
 6b. [x] Type text values key by key in the recorder: the method choice, `playwright_line`, `type_max_chars`, the last statement match in `VanishedChecks`, and the template prompt rules. Then record the Tricentis case "Engine performance above the limit is rejected" again, satisfies **AC-27**, **AC-28**
 6c. [x] List read only field values in the extractor (ranking and `prompt_line` included), check them with `assert_text` and `toHaveValue`, refuse `assert_text` on editable fields, and add the prompt rule. First confirm on a signed in Adactin page that the hotel names are read only inputs. Then record "A hotel search lists matching hotels" again, satisfies **AC-29**, **AC-30**
 6d. [x] Describe typing and read only fields in `docs/agents.md` and the nested `backend/agents/AGENTS.md` and `backend/services/AGENTS.md`, satisfies **AC-27**, **AC-29**
-6e. List prefilled editable fields and empty read only fields in `page_extractor.js` and `PageElement` (with `prompt_line`, ranking, the sensitive field rule, and the cap of 20). Add the recorder's typed marks (the page `WeakSet` and the `(frame, selector)` set passed to `extract_page`). Allow `assert_text` on `prefilled` fields, with the check at start and at timeout and the `changed since the page loaded` reason, and update the prompt rule. Add the critical scenarios above (Chromium tests). Then record "A hotel search lists matching hotels" again and run it, satisfies **AC-29**, **AC-30**
-6f. Update `docs/agents.md`, `backend/services/AGENTS.md` (the `page_extractor` row), and `backend/agents/AGENTS.md` for prefilled fields, satisfies **AC-29**
+6e. [x] List prefilled editable fields and empty read only fields in `page_extractor.js` and `PageElement` (with `prompt_line`, ranking, the sensitive field rule, and the cap of 20). Add the recorder's typed marks (the page `WeakSet` and the `(frame, selector)` set passed to `extract_page`). Allow `assert_text` on `prefilled` fields, with the check at start and at timeout and the `changed since the page loaded` reason, and update the prompt rule. Add the critical scenarios above (Chromium tests). Then record "A hotel search lists matching hotels" again and run it, satisfies **AC-29**, **AC-30**
+6f. [x] Update `docs/agents.md`, `backend/services/AGENTS.md` (the `page_extractor` row), and `backend/agents/AGENTS.md` for prefilled fields, satisfies **AC-29**
 7. [x] Run the benchmark and record it beside the baseline. Reach the pass bar before starting slice 3, satisfies **AC-18**
 
 **Slice 3: site content for test data, read locally**
@@ -459,7 +459,7 @@ Ordered as a Tracer Bullet: one working path through the recorder and trial firs
 
 **Slice 4: TinyFetch**
 
-9. With a real key, fetch the three benchmark sites once and record whether `id`, `name`, options, and field rules survive. If they do not, TinyFetch supplies names only, satisfies **AC-16**
+9. [x] With a real key, fetch the three benchmark sites once and record whether `id`, `name`, options, and field rules survive. If they do not, TinyFetch supplies names only, satisfies **AC-16**
 10. [x] Add the column, migration, project fields, audit entry, and settings switch, satisfies **AC-12**
 11. [x] Add the TinyFetch client with the send rules, fallback, and pause, satisfies **AC-13**, **AC-14**
 12. [x] Update `providers.md`, `data-flow.md`, `retention.md`, `system-description.md`, the API and workflow documents, and the nested `AGENTS.md` files, satisfies **AC-19**

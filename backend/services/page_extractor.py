@@ -11,8 +11,9 @@ is named by a selector that matches only that iframe in its parent, and
 `locate` and `locator_code` build the live locator and the script line from
 the very same selectors.
 
-Raw page HTML and the value of an editable field are never returned. A read
-only or disabled field (one the app writes) is listed with its value (AC-29).
+Raw page HTML and a typed value are never returned. A read only or disabled
+field, and an editable text field still holding the value its page arrived
+with, are listed with that value (AC-29).
 """
 
 from __future__ import annotations
@@ -60,7 +61,8 @@ _STOP_WORDS = frozenset(
 
 
 _SHOWN_FIELDS = (
-    "role", "name", "text", "label", "placeholder", "type", "options", "rules", "near", "read_only", "value", "value_cut",
+    "role", "name", "text", "label", "placeholder", "type", "options", "rules", "near", "read_only", "prefilled", "value",
+    "value_cut",
 )
 
 
@@ -79,12 +81,15 @@ class PageElement(BaseModel):
     # Text around the element, only when another element has the same role and name.
     near: str = ""
     # A read only or disabled input or textarea, with the value the app wrote in it, at most 200
-    # characters (AC-29). An editable, password, or hidden field never has a value here.
+    # characters, also when empty (AC-29). A password or hidden field never has a value here.
     read_only: bool = False
+    # An editable text field still holding the value its page arrived with, which no one typed
+    # (AC-29). A field changed after the page loaded, or typed into by the recorder, never has one.
+    prefilled: bool = False
     value: str = ""
     value_cut: bool = False
     # An input, select, textarea, or editable region. Not shown: `assert_text` is refused on
-    # one that is not read only, because its text is what was typed (AC-30).
+    # one listed without a value, because its text may be what was typed (AC-30).
     field: bool = False
     # The field's `name` attribute. Not shown: site content matches dataset fields with it.
     name_attr: str = ""
@@ -97,6 +102,11 @@ class PageElement(BaseModel):
     # A message that has disappeared: it can be checked, never clicked or filled (AC-21).
     gone: bool = False
 
+    @property
+    def shows_value(self) -> bool:
+        """Listed with its value, so `assert_text` checks it by that whole value (AC-30)."""
+        return self.read_only or self.prefilled
+
     def prompt_line(self) -> str:
         """One compact JSON line. The selector stays out, because our code writes the locator."""
         shown: dict[str, Any] = {"ref": self.ref, "role": self.role}
@@ -104,6 +114,9 @@ class PageElement(BaseModel):
             value = getattr(self, key)
             if value and not (key in ("text", "label") and value == self.name):
                 shown[key] = value
+        if self.shows_value:
+            # An empty read only field is listed with its empty value, so a check can wait for it.
+            shown["value"] = self.value
         if self.gone:
             shown["gone"] = True
         return json.dumps(shown, separators=(",", ":"), ensure_ascii=False)
@@ -184,7 +197,7 @@ def shared_words(text: str, focus: set[str]) -> int:
 
 def score(item: dict, focus: set[str], focus_text: str) -> float:
     """How related an element is to the step. Higher comes first."""
-    # A read only field's value counts, so a step that names "Hotel Creek" finds the field showing it (AC-29).
+    # A listed value counts, so a step that names "Hotel Creek" finds the field showing it (AC-29).
     name = " ".join(str(item.get(key) or "") for key in ("name", "label", "placeholder", "text", "value"))
     named = _words(name) & focus
     attribute = (item.get("attribute") or "").lower()
@@ -369,20 +382,27 @@ async def _with_selectors(frames: list[tuple[Any, Any]], items: list[dict]) -> l
     return [(item, found[position]) for position, item in enumerate(items)]
 
 
+# At most this many prefilled fields per page read keep their value, in ranking order (AC-29).
+MAX_PREFILLED = 20
+
 async def extract_page(
-    page, focus_text: str, offset: int = 0, first_ref: int = 1, settings=None, settle: bool = True
+    page, focus_text: str, offset: int = 0, first_ref: int = 1, settings=None, settle: bool = True,
+    typed: set[tuple[tuple[str, ...], str]] | None = None,
 ) -> PageState:
     """The elements of the page that matter most for `focus_text`, and the page outline.
 
     `offset` continues a list at an earlier state's `next_offset`. `first_ref`
-    is the number of the first reference, so references never repeat.
+    is the number of the first reference, so references never repeat. `typed`
+    holds `(frame, selector)` of every field the recorder filled or typed into;
+    such a field is never listed as prefilled (AC-29).
     """
+    typed = typed or set()
     settings = settings or extraction_settings()
     if settle:
         await wait_until_settled(page, settings.settle_timeout_ms)
     for attempt in range(1, _READ_ATTEMPTS + 1):
         try:
-            return await _read(page, focus_text, offset, first_ref, settings)
+            return await _read(page, focus_text, offset, first_ref, settings, typed)
         except PlaywrightError:
             if attempt == _READ_ATTEMPTS:
                 raise
@@ -390,15 +410,24 @@ async def extract_page(
     raise AssertionError("unreachable")
 
 
-async def _read_frame(frame, focus: set[str], number: int) -> tuple[Any, list[dict]]:
-    handle = await frame.evaluate_handle(extractor_source(), {"maxCandidates": MAX_CANDIDATES, "focusWords": sorted(focus)})
+async def _read_frame(
+    frame, focus: set[str], number: int, typed_selectors: Sequence[str] = ()
+) -> tuple[Any, list[dict]]:
+    handle = await frame.evaluate_handle(extractor_source(), {
+        "maxCandidates": MAX_CANDIDATES, "focusWords": sorted(focus), "typedSelectors": list(typed_selectors),
+    })
     items = await handle.evaluate("page => page.items")
     for item in items:
         item["_frame"] = number
     return handle, items
 
 
-async def _read(page, focus_text: str, offset: int, first_ref: int, settings) -> PageState:
+def _without_value(item: dict) -> None:
+    for key in ("prefilled", "value", "value_cut"):
+        item.pop(key, None)
+
+
+async def _read(page, focus_text: str, offset: int, first_ref: int, settings, typed) -> PageState:
     focus = focus_words(focus_text)
     paths, frames_left_out = await readable_frames(page)
     frames: list[tuple[Any, Any]] = []
@@ -407,7 +436,9 @@ async def _read(page, focus_text: str, offset: int, first_ref: int, settings) ->
     try:
         for frame, path in paths:
             try:
-                handle, found = await _read_frame(frame, focus, len(frames))
+                handle, found = await _read_frame(
+                    frame, focus, len(frames), [selector for where, selector in typed if list(where) == path],
+                )
             except PlaywrightError:
                 if not path:
                     raise  # the page itself changed; extract_page reads it again
@@ -416,8 +447,14 @@ async def _read(page, focus_text: str, offset: int, first_ref: int, settings) ->
             frames.append((frame, handle))
             frame_paths.append(path)
             items.extend(found)
+        # Scored once, so dropping a value below does not move an element between groups.
+        for item in items:
+            item["_score"] = score(item, focus, focus_text)
         # sorted() is stable, so equal scores keep page order.
-        ranked = sorted(items, key=lambda item: -score(item, focus, focus_text))
+        ranked = sorted(items, key=lambda item: -item["_score"])
+        prefilled = [item for item in ranked if item.get("prefilled")]
+        for item in prefilled[MAX_PREFILLED:]:
+            _without_value(item)
         elements: list[PageElement] = []
         left_out = chars = 0
         position = offset
@@ -428,14 +465,15 @@ async def _read(page, focus_text: str, offset: int, first_ref: int, settings) ->
             start = position // size * size
             group = await _with_selectors(frames, ranked[start:start + size])
             # Among equal scores, an element found only by its position comes last.
-            group.sort(key=lambda pair: (
-                -score(pair[0], focus, focus_text), bool(pair[1] and pair[1]["fragile"]),
-            ))
+            group.sort(key=lambda pair: (-pair[0]["_score"], bool(pair[1] and pair[1]["fragile"])))
             for item, selector in group[position - start:]:
                 if selector is None:
                     left_out += 1
                     position += 1
                     continue
+                if item.get("prefilled") and (tuple(frame_paths[item["_frame"]]), selector["selector"]) in typed:
+                    # The framework built the typed field again, so the page's own mark is gone.
+                    _without_value(item)
                 element = PageElement(
                     ref=f"e{first_ref + len(elements)}", selector=selector["selector"], fragile=selector["fragile"],
                     frame=frame_paths[item["_frame"]], field=bool(item.get("field")),

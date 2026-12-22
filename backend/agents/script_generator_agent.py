@@ -64,7 +64,7 @@ _STEP_RULES = """Rules:
 4. For multi-box PIN/OTP inputs (e.g., 5 separate inputs with maxlength="1"), fill each box sequentially.
 5. For a check, use assert_visible, or assert_text with `value` set to text the element shows. Prefer the element that shows the result itself, such as a message or heading.
 5a. Elements with "gone":true are messages that were shown after the last action and have disappeared. When the step expects such a message, check it with assert_visible or assert_text on its ref. They can only be checked, never clicked or filled.
-5b. An element with "read_only":true shows text the app wrote; check it with assert_text and its whole `value`.
+5b. An element with "read_only":true or "prefilled":true shows text the app wrote; check it with assert_text and its whole `value`. A "prefilled" field can still be filled; once filled, it is listed without a value.
 """
 
 # This agent's name in the "What the agents are doing" panel. Its steps give step
@@ -295,11 +295,15 @@ class _ElementList:
         self._next_ref = 1
         self._issued: set = set()
         self._left_out = 0
+        # (frame, selector) of every field filled or typed into, for the whole recording, so a
+        # field built again as a new element is still never listed as prefilled (AC-29).
+        self.typed: set = set()
 
     async def read(self, page: Page, focus_text: str, watcher: MessageWatcher, more: bool = False) -> None:
         """Read the page again, or with `more` add the next group to the current list."""
         state = await extract_page(
             page, focus_text, offset=self.state.next_offset if more else 0, first_ref=self._next_ref, settle=not more,
+            typed=self.typed,
         )
         if more:
             state.outline = self.state.outline
@@ -439,35 +443,72 @@ async def _expect_text(locator, expected: str, label: str) -> None:
         await asyncio.sleep(0.2)
 
 
-async def _expect_value(locator, expected: str, ref: str) -> None:
+# Puts a field the recorder fills into the page's own typed marks, which the extractor reads.
+_MARK_TYPED_JS = """el => {
+  const view = el.ownerDocument.defaultView;
+  (view.__agenticTyped = view.__agenticTyped || new WeakSet()).add(el);
+}"""
+# Whether a field still holds the value its page arrived with, and was not typed into.
+_FIELD_STATE_JS = """el => {
+  const marks = el.ownerDocument.defaultView.__agenticTyped;
+  return { unchanged: el.value === el.defaultValue, typed: Boolean(marks && marks.has(el)) };
+}"""
+
+
+def _typed_key(element: PageElement) -> tuple:
+    return (tuple(element.frame), element.selector)
+
+
+async def _expect_value(locator, expected: str, element: PageElement, typed_marks: Optional[set] = None) -> None:
     """The check `toHaveValue` with a string makes: the whole value, exactly, until it matches (AC-30).
 
-    The field is read only, so its value is text the app wrote, which the model may already see.
+    The field shows text the app wrote, which the model may already see. A prefilled field
+    is checked to be unchanged since its page loaded, at the start and when the wait ends,
+    because a changed value may be typed text: then no value is given.
     """
+    changed = f"{element.ref} changed since the page loaded"
+
+    async def unchanged() -> bool:
+        if element.read_only:
+            return True
+        if _typed_key(element) in (typed_marks or ()):
+            return False
+        state = await locator.evaluate(_FIELD_STATE_JS, timeout=ACTION_TIMEOUT_MS)
+        return bool(state["unchanged"]) and not state["typed"]
+
+    if not await unchanged():
+        raise AssertionError(changed)
     deadline = time.monotonic() + ACTION_TIMEOUT_MS / 1000
     while True:
         actual = await locator.input_value(timeout=ACTION_TIMEOUT_MS)
         if actual == expected:
             return
         if time.monotonic() >= deadline:
-            raise AssertionError(f"{ref} holds {json.dumps(actual[:200], ensure_ascii=False)}")
+            break
         await asyncio.sleep(0.2)
+    # Resolved again through its locator, so the reason describes the field as it is now.
+    if not await unchanged():
+        raise AssertionError(changed)
+    actual = await locator.input_value(timeout=ACTION_TIMEOUT_MS)
+    raise AssertionError(f"{element.ref} holds {json.dumps(actual[:200], ensure_ascii=False)}")
 
 
 async def execute_live_playwright_action(
     page: Page, action: str, element: PageElement, value: Optional[str] = None,
-    on_sent: Optional[Callable[[], None]] = None,
+    on_sent: Optional[Callable[[], None]] = None, typed_marks: Optional[set] = None,
 ) -> bool:
     """Runs the decided action on the live page, only when its element is still the only match.
 
     Calls on_sent once that is checked, just before the page gets the action.
+    A fill adds its field to `typed_marks` and to the page's own marks first,
+    so the field is never listed as prefilled again (AC-29).
     Returns True when a fill typed its value key by key, so the recorder writes
     the same method in the saved line. The choice is made here only (AC-27).
     """
     # Refused before anything runs or is read (AC-29, AC-30).
     if action == "fill" and element.read_only:
         raise ValueError(f"{element.ref} is read only; it can be checked, not filled")
-    if action == "assert_text" and element.field and not element.read_only:
+    if action == "assert_text" and element.field and not element.shows_value:
         raise ValueError(f"{element.ref} is an editable field; check a message or a read only field instead")
     problem = await frame_problem(page, element.frame)
     if problem:
@@ -476,6 +517,13 @@ async def execute_live_playwright_action(
     count = await locator.count()
     if count != 1:
         raise ValueError(f"{element.ref} now matches {count} elements")
+    if action == "fill":
+        if typed_marks is not None:
+            typed_marks.add(_typed_key(element))
+        try:
+            await locator.evaluate(_MARK_TYPED_JS, timeout=ACTION_TIMEOUT_MS)
+        except PlaywrightError:
+            pass  # the (frame, selector) mark above still covers it
     if on_sent is not None:
         on_sent()
 
@@ -503,8 +551,8 @@ async def execute_live_playwright_action(
         await locator.wait_for(state="visible", timeout=ACTION_TIMEOUT_MS)
         if not (value or "").strip():
             raise ValueError("assert_text needs the expected text in value")
-        if element.read_only:
-            await _expect_value(locator, value, element.ref)
+        if element.shows_value:
+            await _expect_value(locator, value, element, typed_marks)
         else:
             await _expect_text(locator, value, element.ref)
     else:
@@ -539,7 +587,7 @@ def _prove_gone(ref: str, action: str, value: Optional[str], sighting: Sighting,
 
 async def _run_check(
     page: Page, action: str, element: PageElement, value: Optional[str],
-    gone: Optional[Sighting], watcher: MessageWatcher,
+    gone: Optional[Sighting], watcher: MessageWatcher, typed_marks: Optional[set] = None,
 ) -> Optional[Sighting]:
     """Run a check. Returns the sighting that proved it when its message has gone, else None.
 
@@ -549,7 +597,7 @@ async def _run_check(
     if gone is None and (element.frame or element.field):
         # The watcher follows the main page only, and messages and text, never fields. So a framed
         # element or a field (a read only one included) is checked live, before the vanished path.
-        await execute_live_playwright_action(page, action, element, value)
+        await execute_live_playwright_action(page, action, element, value, typed_marks=typed_marks)
         return None
     if gone is None:
         seen = watcher.find(element.selector, element.text)
@@ -1257,14 +1305,15 @@ Page Elements (one JSON object per line, most related to the step first):
                         typed = False
                         if is_check:
                             gone = await _run_check(
-                                page, decision.action, element, action_value, page_list.gone.get(element.ref), watcher
+                                page, decision.action, element, action_value, page_list.gone.get(element.ref), watcher,
+                                page_list.typed,
                             )
                         else:
                             ended = trace.ended_checks()
                             try:
                                 typed = await execute_live_playwright_action(
                                     page, decision.action, element, action_value,
-                                    on_sent=lambda: sent_at.append(now_ms()),
+                                    on_sent=lambda: sent_at.append(now_ms()), typed_marks=page_list.typed,
                                 )
                             except PlaywrightTimeoutError:
                                 # A click or key press whose next page answers slower than the
@@ -1278,7 +1327,7 @@ Page Elements (one JSON object per line, most related to the step first):
                                 await _wait_for_next_page(page)
                         finished_at = now_ms()
                         # Checked by its whole value, so the saved line is `toHaveValue` (AC-30).
-                        read_only = decision.action == "assert_text" and element.read_only
+                        read_only = decision.action == "assert_text" and element.shows_value
                         await page.wait_for_timeout(600)  # Allow SPA state transitions
 
                         entry = {

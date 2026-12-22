@@ -4,7 +4,7 @@
 // `items` is plain data for ranking, and `nodes` stays in the page, so a selector can
 // be checked against the very element it was built for. The other values it returns are
 // its own rules, which message_watcher.js shares. With maxCandidates 0 it reads nothing.
-({ maxCandidates, focusWords }) => {
+({ maxCandidates, focusWords, typedSelectors = [] }) => {
   const ROLES = [
     'button', 'link', 'checkbox', 'radio', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option',
     'switch', 'combobox', 'listbox', 'textbox', 'searchbox', 'spinbutton', 'slider', 'treeitem', 'alert', 'status',
@@ -140,6 +140,39 @@
     }
     return '';
   };
+  // ---------------------------------------------------------------- field values (AC-29)
+  // Fields the recorder typed into: the page's own marks, and the selectors Python kept for this
+  // frame, which also cover a field the framework built again as a new element.
+  const typedNodes = new Set();
+  for (const selector of typedSelectors) {
+    try {
+      queryAll(selector).forEach((el) => typedNodes.add(el));
+    } catch (e) {
+      // A selector plain CSS cannot read; page_extractor.py checks the chosen selector too.
+    }
+  }
+  const typedHere = (el) => {
+    const marks = el.ownerDocument.defaultView && el.ownerDocument.defaultView.__agenticTyped;
+    return typedNodes.has(el) || Boolean(marks && marks.has(el));
+  };
+  const TEXT_TYPES = ['text', 'search', 'email', 'tel', 'url', 'number'];
+  const SECRET_AUTOCOMPLETE = ['one-time-code', 'current-password', 'new-password'];
+  const SECRET_WORDS = /password|pin|otp|token|secret/i;
+  // 'read_only', 'prefilled', or '' when the value must not be read.
+  const valueKind = (el, tag, type) => {
+    if (tag !== 'input' && tag !== 'textarea') return '';
+    if (['password', 'hidden'].includes(type)) return '';
+    if (el.matches('[readonly], [aria-readonly="true"], :disabled')) return 'read_only';
+    // Typing or fill changes value, not defaultValue, so a typed field fails this comparison,
+    // unless the framework copies the typed text into the attribute: the typed marks cover that.
+    if (tag === 'input' && !TEXT_TYPES.includes(type)) return '';
+    if (!el.value || el.value !== el.defaultValue || typedHere(el)) return '';
+    const autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
+    if (autocomplete.some((token) => SECRET_AUTOCOMPLETE.includes(token))) return '';
+    if (SECRET_WORDS.test(el.getAttribute('name') || '') || SECRET_WORDS.test(el.id || '')) return '';
+    return 'prefilled';
+  };
+
   const items = nodes.map((el, index) => {
     while (
       nextHeading < headings.length
@@ -177,15 +210,13 @@
       in_dialog: Boolean(closest(el, 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]')),
       in_navigation: Boolean(closest(el, 'nav, footer, [role="navigation"], [role="contentinfo"]')),
     };
-    // A field the app writes (read only or disabled) shows its value, so a step can check it (AC-29).
-    // Never an editable field's value, and never a password or hidden input's, read only or not.
-    if (
-      (tag === 'input' || tag === 'textarea')
-      && !['password', 'hidden'].includes(type)
-      && el.matches('[readonly], [aria-readonly="true"], :disabled')
-      && el.value
-    ) {
-      item.read_only = true;
+    // A field the app wrote shows its value, so a step can check it (AC-29): a read only or disabled
+    // one (even when empty, so a check can wait for the app to write it), or an editable text field
+    // still holding the value its page arrived with. Never a value that was typed, and never a
+    // password or hidden input's, read only or not.
+    const shown = valueKind(el, tag, type);
+    if (shown) {
+      item[shown] = true;
       // As is, not trimmed or collapsed, so the model can copy it exactly. Cut here, so value and value_cut agree.
       item.value = el.value.slice(0, 200);
       if (el.value.length > 200) item.value_cut = true;
