@@ -4,6 +4,7 @@ import logging
 import os
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -13,17 +14,16 @@ from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from backend.database.request_session import request_session_scope
-from backend.database.db_models import PermissionDB, ProjectUserDB, RoleDB, RolePermissionDB, UserDB
-from backend.services.auth_service import ACCESS, REFRESH_TOKEN_EXPIRE_DAYS, decode_token
+from backend.database.db_models import AuthSessionDB, PermissionDB, ProjectUserDB, RoleDB, RolePermissionDB, UserDB
+from backend.services.auth_service import SECURE_SESSION_COOKIE, SESSION_COOKIE, verified_token
 
 logger = logging.getLogger(__name__)
 
 security_scheme = HTTPBearer(auto_error=False)
 
-# Login cookies. Scripts cannot read them, and the refresh cookie goes only to the auth routes.
-ACCESS_COOKIE = "agentic_access"
-REFRESH_COOKIE = "agentic_refresh"
-_COOKIE_PATHS = {ACCESS_COOKIE: "/", REFRESH_COOKIE: "/api/v1/auth"}
+# Better Auth's session cookie (spec 0027). Next.js sets it, httpOnly.
+ACCESS_COOKIE = SESSION_COOKIE
+APPROVED = "approved"
 
 # Env var names for the webhook secrets (spec 0009, AC-6 to AC-8).
 WORKSPACE_SECRET_VAR = "WORKSPACE_WEBHOOK_SECRET"
@@ -39,20 +39,6 @@ def get_db():
     store use the same one, so a request never holds two pooled connections.
     `RequestSessionMiddleware` closes it when the response finishes."""
     yield from request_session_scope()
-
-def set_login_cookie(request: Request, response: Response, name: str, token: str) -> None:
-    """Both cookies last as long as the refresh token. The access token inside
-    still expires after 15 minutes: the API then answers 401 and the client refreshes."""
-    response.set_cookie(
-        name, token, max_age=REFRESH_TOKEN_EXPIRE_DAYS * 24 * 3600, path=_COOKIE_PATHS[name],
-        httponly=True, samesite="lax", secure=request.url.scheme == "https",
-    )
-
-
-def clear_login_cookies(response: Response) -> None:
-    for name, path in _COOKIE_PATHS.items():
-        response.delete_cookie(name, path=path)
-
 
 def refuse_cross_origin_write(request: Request) -> None:
     """Browsers attach cookies by themselves, so a write that relies on one must
@@ -77,10 +63,32 @@ def _presented_token(request: Request, credentials: HTTPAuthorizationCredentials
     back to the cookie, which may belong to another user."""
     if credentials and credentials.credentials:
         return credentials.credentials
-    token = request.cookies.get(ACCESS_COOKIE)
+    token = request.cookies.get(SESSION_COOKIE) or request.cookies.get(SECURE_SESSION_COOKIE)
     if token:
         refuse_cross_origin_write(request)
     return token
+
+
+def session_user(db: Session, presented: str | None) -> UserDB | None:
+    """The approved, active user of a valid Better Auth session, else None.
+    Checks the signature, then one indexed lookup by token."""
+    token = verified_token(presented)
+    if not token:
+        return None
+    row = (
+        db.query(AuthSessionDB.expires_at, UserDB)
+        .join(UserDB, UserDB.id == AuthSessionDB.user_id)
+        .filter(AuthSessionDB.token == token)
+        .first()
+    )
+    if row is None:
+        return None
+    expires_at, user = row
+    if expires_at <= datetime.now(timezone.utc):
+        return None
+    if not user.is_active or user.approval_status != APPROVED:
+        return None
+    return user
 
 
 # Sync on purpose: FastAPI runs it on a worker thread. As `async def`, its first
@@ -114,22 +122,13 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    payload = decode_token(token, ACCESS)
-    if not payload or "sub" not in payload:
+    user = session_user(db, token)
+    if not user:
         log_refusal(None, request, None, None, request.path_params.get("project_id"), "no_login", role="anonymous")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials or expired session",
             headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    email = payload["sub"]
-    user = db.query(UserDB).filter(UserDB.email == email, UserDB.is_active == True).first()
-    if not user:
-        log_refusal(None, request, None, None, request.path_params.get("project_id"), "no_login", role="anonymous")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found or account is deactivated",
         )
     return user
 

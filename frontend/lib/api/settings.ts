@@ -111,17 +111,24 @@ export interface AdminUser {
   created_at: string;
 }
 
-export interface NewUser {
-  full_name: string;
+/** A sign up request waiting for an Admin (spec 0027). */
+export interface PendingUser {
+  id: string;
   email: string;
-  password: string;
-  role: string;
+  full_name: string | null;
+  email_verified: boolean;
+  /** How they signed up: `email`, `google`, `github`. */
+  providers: string[];
+  created_at: string;
 }
 
 const user = (userId: string) => `/api/v1/admin/users/${encodeURIComponent(userId)}`;
 
 export const listUsers = () => api<AdminUser[]>('/api/v1/admin/users');
-export const createUser = (newUser: NewUser) => api<{ user_id: string }>('/api/v1/admin/users', { method: 'POST', json: newUser });
+export const listPendingUsers = () => api<PendingUser[]>('/api/v1/admin/users/pending');
+export const approveUser = (userId: string, role: string) =>
+  api<{ role: string }>(`${user(userId)}/approve`, { method: 'POST', json: { role } });
+export const rejectUser = (userId: string) => api(`${user(userId)}/reject`, { method: 'POST' });
 export const setUserActive = (userId: string, isActive: boolean) =>
   api<unknown>(`${user(userId)}/status`, { method: 'PUT', json: { is_active: isActive } });
 export const resetUserPassword = (userId: string, password: string) =>

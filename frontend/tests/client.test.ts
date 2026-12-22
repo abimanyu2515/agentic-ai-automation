@@ -9,16 +9,16 @@ afterEach(() => {
   server.mockReset();
 });
 
-const refreshCalls = () => server.mock.calls.filter(([path]) => path === '/api/v1/auth/refresh').length;
+const refreshCalls = () => server.mock.calls.filter(([path]) => path === '/api/auth/get-session').length;
 
 /** A server whose login ran out, until it is refreshed. */
 function expiredLogin(refreshStatus = 200) {
   let fresh = false;
   server.mockImplementation(async (path: string) => {
     await new Promise((resolve) => setTimeout(resolve, 1));
-    if (path === '/api/v1/auth/refresh') {
+    if (path === '/api/auth/get-session') {
       fresh = refreshStatus === 200;
-      return Response.json({}, { status: refreshStatus });
+      return Response.json(fresh ? { session: {}, user: {} } : null, { status: refreshStatus === 401 ? 200 : refreshStatus });
     }
     return fresh ? Response.json({ path }) : Response.json({ detail: 'expired' }, { status: 401 });
   });
@@ -36,9 +36,9 @@ test('a request that fails after the refresh is repeated without another one', a
   let slowCalls = 0;
   let fresh = false;
   server.mockImplementation(async (path: string) => {
-    if (path === '/api/v1/auth/refresh') {
+    if (path === '/api/auth/get-session') {
       fresh = true;
-      return Response.json({});
+      return Response.json({ session: {}, user: {} });
     }
     if (path === '/slow' && slowCalls++ === 0) return new Promise<Response>((resolve) => (answerSlow = resolve));
     return Response.json({}, { status: fresh ? 200 : 401 });
@@ -70,11 +70,11 @@ test('a backend that is down does not end the login', async () => {
   stop();
 });
 
-test('only a 401 refreshes, and a wrong password does not', async () => {
+test('only a 401 checks the session, and the answers of Better Auth do not', async () => {
   server.mockImplementation(async () => Response.json({ detail: 'no' }, { status: 403 }));
   await expect(api('/api/v1/thing')).rejects.toMatchObject({ status: 403, message: 'no' });
   server.mockImplementation(async () => Response.json({ detail: 'Invalid email or password' }, { status: 401 }));
-  await expect(api('/api/v1/auth/login', { method: 'POST', json: {} })).rejects.toMatchObject({ status: 401 });
+  await expect(api('/api/auth/sign-in/email', { method: 'POST', json: {} })).rejects.toMatchObject({ status: 401 });
   expect(refreshCalls()).toBe(0);
 });
 

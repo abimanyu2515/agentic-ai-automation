@@ -259,12 +259,8 @@ export const permissionIdsOf = (matrix: PermissionMatrix, roleId: string) =>
 /** The global roles a new user may get, as in the old form. */
 export const USER_ROLES = ['Superadmin', 'Admin', 'Project Manager', 'Tester', 'Stakeholder'] as const;
 
-export const newUserSchema = z.object({
-  full_name: z.string().trim().min(1, 'Full name is required.'),
-  email: z.email('Enter a valid email address.'),
-  password: z.string().min(1, 'Initial password is required.'),
-  role: z.enum(USER_ROLES),
-});
+/** The role a sign up request gets unless the Admin picks another (spec 0027): view only. */
+export const DEFAULT_APPROVAL_ROLE: (typeof USER_ROLES)[number] = 'Stakeholder';
 
 // ── Audit logs ──────────────────────────────────────────────────────
 

@@ -4,7 +4,7 @@ Base URL: `/api/v1`
 
 FastAPI serves no UI (spec `nextjs-frontend`, AC-22). `GET /` answers `307` to `playwright.workspace_url`, keeping the query (an old hash such as `#/executions` stays in the browser and the app's start page reads it). Every other path outside `/api`, `/docs`, `/redoc`, and `/openapi.json` answers `404`. The browser reaches this API through the app on port 3000.
 
-Authentication: JWT Bearer token in the `Authorization` header, or the login cookie (see [Auth](#auth)). When both are sent, only the Bearer token counts.
+Authentication: Better Auth (spec 0027). The `better-auth.session_token` cookie, or `Authorization: Bearer <signed session token>` (see [Auth](#auth)). When both are sent, only the Bearer token counts.
 
 ## Server busy (spec 0022)
 
@@ -14,7 +14,7 @@ When the database itself can't be reached (spec 0026), a route answers `503` wit
 
 ## Access control on data changing routes
 
-Spec 0009. Every `POST`, `PUT`, `PATCH`, and `DELETE` route checks its caller. The only open ones are `POST /auth/login` and `POST /auth/refresh`. A pytest route audit (`backend/tests/test_route_audit.py`) fails when a new data changing route has no login or secret check.
+Spec 0009. Every `POST`, `PUT`, `PATCH`, and `DELETE` route checks its caller. None is open: sign up and sign in are Better Auth's routes in the Next.js app (spec 0027). A pytest route audit (`backend/tests/test_route_audit.py`) fails when a new data changing route has no login or secret check.
 
 **User routes** run their checks in this order, and a refused request starts no generation, execution, or queued job:
 
@@ -116,7 +116,7 @@ A missing or wrong secret returns `401`. An empty secret variable returns `503` 
 
 ## Access control on read routes
 
-Spec 0020. Every `GET` route checks its caller too: `401` without a login (a Bearer token, or the `agentic_access` cookie when no Bearer token is sent), except routes that accept the workspace secret instead. The route audit covers `GET` as well, and its `GET` allow list is empty. Project scoped reads run the same checks as writes (permission `403`, missing project `404`, no project access `403`), and every record named in the path or query must belong to the project (`404` otherwise, the same as a missing one).
+Spec 0020. Every `GET` route checks its caller too: `401` without a login (a Bearer token, or the `better-auth.session_token` cookie when no Bearer token is sent, spec 0027), except routes that accept the workspace secret instead. The route audit covers `GET` as well, and its `GET` allow list is empty. Project scoped reads run the same checks as writes (permission `403`, missing project `404`, no project access `403`), and every record named in the path or query must belong to the project (`404` otherwise, the same as a missing one).
 
 | Route | Permission | Extra checks |
 |---|---|---|
@@ -1937,72 +1937,47 @@ Besides uploaded files, these project sources are indexed as knowledge entries, 
 
 ## Auth
 
-### Login
+Spec 0027. Better Auth, in the Next.js app, signs people in. FastAPI has no sign in routes: it reads the session Better Auth made.
 
-```
-POST /api/v1/auth/login
-```
+### Sign up, sign in, and sign out (Next.js)
 
-```json
-{
-  "email": "admin@agenticai.com",
-  "password": "admin123"
-}
-```
+These are Better Auth's own routes, on the app's origin (port 3000), not FastAPI's. The app's pages call them through `better-auth/react`.
 
-**Response**: `200`
+| Route | What it does |
+|---|---|
+| `POST /api/auth/sign-up/email` | `{name, email, password}`. Creates the account as `pending` and sends a confirmation link. It never signs in. A request that sets `role` is refused; `approvalStatus` and `isActive` are ignored. Every approved Admin and Superadmin gets an email about the request |
+| `POST /api/auth/sign-in/email` | `{email, password}`. `200` sets the session cookie. `401` `INVALID_EMAIL_OR_PASSWORD`, `403` `EMAIL_NOT_VERIFIED` (a new link is sent), `403` `PENDING_APPROVAL`, `403` `ACCOUNT_DEACTIVATED` |
+| `POST /api/auth/sign-in/social` | `{provider: "google" \| "github", callbackURL}`. Only providers whose keys are set. A new account is created as `pending`, and the callback sends the browser to `/login?error=PENDING_APPROVAL` |
+| `GET /api/auth/get-session` | The session and user, or `null`. Also extends a session in use (once a day) |
+| `POST /api/auth/sign-out` | Ends the session and clears the cookie |
+| `POST /api/auth/request-password-reset`, `POST /api/auth/reset-password` | Password reset by email link |
+| `GET /api/auth/verify-email` | The confirmation link of the email |
 
-```json
-{
-  "access_token": "eyJ...",
-  "refresh_token": "eyJ...",
-  "token_type": "bearer",
-  "user": {
-    "id": "uuid",
-    "email": "admin@agenticai.com",
-    "name": "Admin User",
-    "role": "admin"
-  }
-}
-```
+Links in emails last `EMAIL_LINK_HOURS` (1 hour). Sessions last `SESSION_DAYS` (7 days) and are extended while in use.
 
-### Refresh Token
+### How FastAPI reads the session
 
-```
-POST /api/v1/auth/refresh
-```
+Every route that needs a login accepts either:
 
-```json
-{
-  "refresh_token": "eyJ..."
-}
-```
+* the `better-auth.session_token` cookie (`__Secure-better-auth.session_token` on https), which Better Auth sets `HttpOnly` and `SameSite=Lax`, or
+* `Authorization: Bearer <token>`, where the token is the signed session token Better Auth's bearer plugin returns in the `set-auth-token` header after sign in.
 
-**Response**: `200` — `{"access_token": "eyJ..."}`
+FastAPI checks the HMAC signature with `BETTER_AUTH_SECRET` (the same value in both apps), finds the session in `auth_sessions`, and requires that it has not expired and that the user is active and approved. Otherwise it answers `401`. A bad Bearer token never falls back to the cookie.
 
-Without a body, the route uses the refresh cookie, replaces the access cookie, and returns `{"status": "success"}`.
-
-An expired, revoked, or unknown refresh token returns `401`.
-
-Both tokens are signed with `JWT_SECRET_KEY` and carry a `type` claim, `access` or `refresh`. Routes accept only access tokens in the `Authorization` header, and this route accepts only refresh tokens. Changing `JWT_SECRET_KEY` ends every session.
-
-### Login cookies
-
-Login also sets two `HttpOnly`, `SameSite=Lax` cookies that last 7 days: `agentic_access` (path `/`) and `agentic_refresh` (path `/api/v1/auth`). The access token inside `agentic_access` still expires after 15 minutes. On a `401`, call the refresh route without a body and retry.
-
-* The cookies are `Secure` when the request came over `https`. Behind a TLS proxy, forward `X-Forwarded-Proto` and make sure uvicorn trusts the proxy (`--forwarded-allow-ips`).
-* A write that relies on a cookie must come from the same origin, otherwise it is `403` `Cross-origin request refused`. Bearer requests are not affected.
+* A write that relies on the cookie must come from the same origin, otherwise it is `403` `Cross-origin request refused`. Bearer requests are not affected.
 * FastAPI has no CORS middleware, so pages on another origin cannot read the API. The Next.js app on port 3000 serves the UI and forwards `/api/v1` from the same origin.
 
-### Logout
+### Sign up requests
 
 ```
-POST /api/v1/auth/logout
+GET  /api/v1/admin/users/pending          (Users.view)
+POST /api/v1/admin/users/{user_id}/approve (Users.approve)  {"role": "Stakeholder"}
+POST /api/v1/admin/users/{user_id}/reject  (Users.approve)
 ```
 
-Needs a signed in user. Revokes the `refresh_token` in the body, or the one in the cookie when there is no body, and clears the cookies that belong to it.
+`pending` lists `id`, `email`, `full_name`, `email_verified`, `providers` (`email`, `google`, `github`), and `created_at`. `approve` sets the global role (default `Stakeholder`) and lets the user sign in. `reject` deletes the user with their sessions and sign in methods. Both email the applicant through Resend and write an audit entry; a failed email is logged and never undoes the decision. Only a Superadmin may approve someone as Superadmin (`403`). An unknown role or a request that was already decided is `400`, an unknown user `404`. Admin and Superadmin have `Users.approve` by default.
 
-**Response**: `200` — `{"status": "success"}`
+`GET /api/v1/admin/users` lists approved users only. `POST /api/v1/admin/users` is gone: people sign up themselves. `PUT /api/v1/admin/users/{user_id}/password` sets the password of the user's email sign in, and adds one when they signed up with Google or GitHub.
 
 ---
 
@@ -2011,7 +1986,7 @@ Needs a signed in user. Revokes the `refresh_token` in the body, or the one in t
 | Status | Meaning |
 |---|---|
 | `400` | Invalid input (validation error) |
-| `401` | Missing or expired JWT token |
+| `401` | Missing, invalid, or expired session, or a user who is not approved or is deactivated |
 | `403` | Insufficient permissions (RBAC) |
 | `404` | Resource not found |
 | `500` | Internal server error (LLM failure, file parse error, etc.) |

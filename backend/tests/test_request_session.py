@@ -248,7 +248,7 @@ def tiny_app(tiny_app_database, monkeypatch):
     from backend.repository import postgres_project_repository as postgres_repository
     from backend.repository import project_repository as repo_module
     from backend.repository.postgres_project_repository import PostgresProjectRepository
-    from backend.services.auth_service import create_access_token
+    from backend.services.auth_service import create_session
 
     factory = tiny_app_database
     monkeypatch.setattr(request_session, "_session_factory", factory)
@@ -267,7 +267,7 @@ def tiny_app(tiny_app_database, monkeypatch):
         role = session.query(RoleDB).filter(RoleDB.name == "Tester").one()
         session.add(ProjectUserDB(project_id=project_id, user_id=tester.id, role_id=role.id))
         session.commit()
-        headers = {"Authorization": f"Bearer {create_access_token(data={'sub': tester.email, 'role': 'Tester'})}"}
+        headers = {"Authorization": f"Bearer {create_session(session, tester.id)}"}
 
     yield app, project_id, headers, factory.kw["bind"]
     if saved_override is not None:
@@ -366,7 +366,7 @@ def test_the_json_provider_shares_one_connection_too(tiny_app_database, tmp_path
     from backend.main import app
     from backend.repository import project_repository as repo_module
     from backend.repository.project_repository import JSONProjectRepository
-    from backend.services.auth_service import create_access_token
+    from backend.services.auth_service import create_session
 
     factory = tiny_app_database
     monkeypatch.setattr(request_session, "_session_factory", factory)
@@ -385,7 +385,7 @@ def test_the_json_provider_shares_one_connection_too(tiny_app_database, tmp_path
             role = session.query(RoleDB).filter(RoleDB.name == "Tester").one()
             session.add(ProjectUserDB(project_id=project.id, user_id=tester.id, role_id=role.id))
             session.commit()
-            headers = {"Authorization": f"Bearer {create_access_token(data={'sub': tester.email, 'role': 'Tester'})}"}
+            headers = {"Authorization": f"Bearer {create_session(session, tester.id)}"}
         paths = [
             "/api/v1/projects",
             f"/api/v1/projects/{project.id}",

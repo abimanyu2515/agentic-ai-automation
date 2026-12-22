@@ -212,24 +212,23 @@ def test_jira_webhook_resolves_status(webhook_headers):
 
 
 def test_import_jira_story():
-    from backend.database.db_seeder import DEVELOPMENT_USER_PASSWORD, seed_database
+    from backend.database.db_seeder import seed_database
     from backend.database.db import SessionLocal
+    from backend.database.db_models import UserDB
+    from backend.services.auth_service import create_session
     db = SessionLocal()
     try:
         seed_database(db)
     except Exception:
         pass
+    # A session for the seeded dev@agenticai.com; Better Auth signs people in (spec 0027).
+    try:
+        admin = db.query(UserDB).filter(UserDB.email == "dev@agenticai.com").one()
+        token = create_session(db, admin.id)
     finally:
         db.close()
 
-    # Log in with seeded superuser dev@agenticai.com
     client = TestClient(app)
-    login_response = client.post(
-        "/api/v1/auth/login",
-        json={"email": "dev@agenticai.com", "password": DEVELOPMENT_USER_PASSWORD}
-    )
-    assert login_response.status_code == 200, f"Login failed: {login_response.text}"
-    token = login_response.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
     repo = get_project_repository()

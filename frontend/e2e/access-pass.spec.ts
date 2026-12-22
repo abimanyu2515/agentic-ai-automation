@@ -102,7 +102,7 @@ function answer(path: string, search: URLSearchParams): unknown {
 }
 
 async function fakeBackend(page: Page, signedIn = true) {
-  if (signedIn) await page.context().addCookies([{ name: 'agentic_access', value: 'made-up', url: 'http://localhost' }]);
+  if (signedIn) await page.context().addCookies([{ name: 'better-auth.session_token', value: 'made-up', url: 'http://localhost' }]);
   await page.route('**/api/backend-status', (route) => route.fulfill({ json: { reachable: true } }));
   // The workspace queue knows one finished run of its own.
   const workspaceRun = {

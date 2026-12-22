@@ -40,6 +40,8 @@ This area owns SQLAlchemy engine setup, ORM models, sessions, and Alembic migrat
 * `alembic upgrade head` can't build an empty database: an old migration expects `scenarios.rejected`, which no migration adds. Build one with `python create_fresh_db.py` instead, then check it with `python -m backend.scripts.compare_schemas`.
 * A PostgreSQL transaction stays failed after one query or flush error until rollback. Later queries can raise `InFailedSqlTransaction`.
 * Windows Smart App Control can block psycopg2's DLL. `resolve_postgres_driver()` in `db.py` then switches the URL to the pure Python `pg8000` driver, which must be installed.
+* `users`, `auth_sessions`, `auth_accounts`, and `auth_verifications` are also written by Better Auth from Next.js (spec 0027). Their timestamps use `AuthDateTime`: `timestamptz` on PostgreSQL, ISO text on SQLite, because Better Auth's SQLite adapter writes strings. Keep their column names in step with `frontend/lib/auth/server.ts`.
+* `users.approval_status` defaults to `pending` in PostgreSQL (what a Better Auth sign up gets) and to `approved` in Python (seeded and test users).
 * The execution table stores the immutable project configuration snapshot without passwords.
 * The JSON stores (`project_store.json`, `vault.json`, and others) live at fixed paths beside the code, not the working directory. Starting the app from another folder still writes to them, and startup runs one time store migrations.
 

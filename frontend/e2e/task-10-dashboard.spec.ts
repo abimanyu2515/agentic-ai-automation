@@ -54,7 +54,7 @@ async function fakeBackend(page: Page, { role = 'Tester', permissions = EVERYTHI
     pages: [visualPage('p-cart', '/cart', 'changed', 'pending'), visualPage('p-home', '/', 'unchanged', null)],
   };
 
-  await page.context().addCookies([{ name: 'agentic_access', value: 'made-up', url: 'http://localhost' }]);
+  await page.context().addCookies([{ name: 'better-auth.session_token', value: 'made-up', url: 'http://localhost' }]);
   await page.route('**/api/backend-status', (route) => route.fulfill({ json: { reachable: true } }));
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();

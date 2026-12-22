@@ -1,3 +1,4 @@
+import { getSessionCookie } from 'better-auth/cookies';
 import { NextRequest, NextResponse } from 'next/server';
 
 // Covers every route and the files under public/, so there is no matcher on
@@ -6,7 +7,8 @@ import { NextRequest, NextResponse } from 'next/server';
 // keeps other machines out. The host and origin checks keep other websites out.
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1)(:\d+)?$/i;
 const READ_METHODS = ['GET', 'HEAD', 'OPTIONS'];
-const ACCESS_COOKIE = 'agentic_access';
+// Pages anyone may open: sign in, sign up, and the email links (spec 0027).
+const OPEN_PAGES = new Set(['/login', '/signup', '/forgot-password', '/reset-password', '/verify-email', '/pending']);
 
 // The path as the static file server will see it. It decodes the address, and
 // Windows ignores case and accepts backslashes.
@@ -59,8 +61,9 @@ export function proxy(request: NextRequest) {
         headers: { Refresh: `0;url=${address}`, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
       });
     }
-    // Only a shortcut. The real check is always FastAPI.
-    if (path !== '/login' && !request.cookies.has(ACCESS_COOKIE)) {
+    // Only a shortcut: it sees whether Better Auth's cookie is there, not whether it is valid.
+    // The real check is always FastAPI.
+    if (!OPEN_PAGES.has(path) && !getSessionCookie(request)) {
       return NextResponse.redirect(`http://${host}/login?next=${encodeURIComponent(pathname + search)}`, 307);
     }
   }

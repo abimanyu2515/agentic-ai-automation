@@ -12,9 +12,10 @@ import { announceSession, onSessionNews } from '@/lib/session-channel';
 const REFRESH_MS = 10 * 60 * 1000;
 
 /**
- * Keeps the login fresh for images, video, and streams, which cannot refresh it
- * themselves (the token lasts 15 minutes). When the login ended, it asks for it in
- * a dialog over the page, so what the user typed stays (spec 0014, AC-6).
+ * Keeps the Better Auth session in use, so it is extended for images, video, and
+ * streams too (spec 0027: a session lasts 7 days and is extended once a day while
+ * in use). When the login ended, it asks for it in a dialog over the page, so what
+ * the user typed stays (spec 0014, AC-6).
  */
 export function SessionKeeper() {
   const client = useQueryClient();
@@ -75,9 +76,9 @@ export function SessionKeeper() {
           <DialogDescription>Your login ended. What you typed on this page stays when you sign in as the same user.</DialogDescription>
         </DialogHeader>
         <LoginForm
-          onDone={(user) => {
-            announceSession({ type: 'signed-in', userId: user.id });
-            accept(user.id);
+          onDone={(userId) => {
+            announceSession({ type: 'signed-in', userId });
+            accept(userId);
           }}
         />
       </DialogContent>

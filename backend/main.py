@@ -207,9 +207,10 @@ from backend.dependencies.auth_dependencies import (
     permitted_actions, require_jira_secret, require_project_access, require_project_permission,
     require_admin, require_workspace_secret, warn_missing_webhook_secrets, workspace_or_user, workspace_or_project_permission, Caller,
     accessible_project_ids, workspace_or_permission, workspace_or_signed_in,
-    ACCESS_COOKIE, REFRESH_COOKIE, clear_login_cookies, refuse_cross_origin_write, set_login_cookie,
 )
-from backend.services.auth_service import REFRESH, hash_password, verify_password, create_access_token, create_refresh_token, decode_token, signing_key
+from backend.services.auth_service import auth_secret, set_credential_password
+from backend.services.email_service import ResendEmailSender
+from backend.services.user_approval_service import ApprovalError, UserApprovalService
 from backend.models.run_file import (
     KIND_REPORT_HTML, KIND_REPORT_JUNIT, KIND_REPORT_PDF, KIND_SCREENSHOT, KIND_TRACE, KIND_VIDEO, RunFile, RunFileState,
 )
@@ -256,7 +257,7 @@ from backend.schemas.visual_dto import (
 from backend.services.visual_regression_service import VisualRegressionService, VisualReviewError
 from backend.services.visual_scan_service import VisualScanService
 from backend.utils.crypto import encrypt_value, vault_key
-from backend.database.db_models import UserDB, RoleDB, PermissionDB, RolePermissionDB, ProjectUserDB, RefreshTokenDB, AuditLogDB
+from backend.database.db_models import UserDB, RoleDB, PermissionDB, RolePermissionDB, ProjectUserDB, AuditLogDB
 
 # Apply LOG_LEVEL to the app's own loggers. Uvicorn only configures `uvicorn.*`,
 # so without this the root logger stays at WARNING and every app INFO line is dropped.
@@ -428,7 +429,7 @@ def on_startup():
     from backend.database.db import Base, check_database_connection, engine, provider
     import backend.database.db_models  # Ensure models are loaded and registered with Base metadata
     from backend.database.db_seeder import seed_database
-    signing_key()  # stops startup when JWT_SECRET_KEY is missing or unsafe
+    auth_secret()  # stops startup when BETTER_AUTH_SECRET is missing or short (spec 0027)
     vault_key()  # stops startup when VAULT_ENCRYPTION_KEY is missing, invalid, or the old key
     if provider == "json":
         # Spec 0019: create_all never adds columns, so this creates the tables
@@ -4072,18 +4073,8 @@ def get_execution_result_agnostic(
     return {**result.model_dump(mode="json"), "project_id": str(project_id)}
 
 
-class LoginRequest(BaseModel):
-    email: str
-    password: str
-
-class RefreshRequest(BaseModel):
-    refresh_token: str | None = None  # left out when the login cookie is used
-
-class UserCreate(BaseModel):
-    email: str
-    password: str
-    full_name: str
-    role: str
+class UserApproval(BaseModel):
+    role: str = "Stakeholder"
 
 class UserPasswordReset(BaseModel):
     password: str
@@ -4434,95 +4425,14 @@ def get_object_repository_scan(
         raise _objrepo_error(exc)
 
 
-@app.post("/api/v1/auth/login")
-def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
-    user = db.query(UserDB).filter(UserDB.email == payload.email).first()
-    if not user or not verify_password(payload.password, user.password_hash):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
-    
-    if not user.is_active:
-        raise HTTPException(status_code=401, detail="Account is deactivated")
-        
-    access_token = create_access_token(data={"sub": user.email, "role": user.role})
-    refresh_token = create_refresh_token(data={"sub": user.email})
-    
-    from datetime import timedelta
-    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
-    db_token = RefreshTokenDB(
-        user_id=user.id,
-        token=refresh_token,
-        expires_at=expires_at,
-        revoked=False
-    )
-    db.add(db_token)
-    db.commit()
-    
-    log_audit(db, user.id, None, "LOGIN", "USER", {"email": user.email})
-
-    set_login_cookie(request, response, ACCESS_COOKIE, access_token)
-    set_login_cookie(request, response, REFRESH_COOKIE, refresh_token)
-    
-    return {
-        "access_token": access_token,
-        "refresh_token": refresh_token,
-        "token_type": "bearer",
-        "user": {
-            "id": str(user.id),
-            "email": user.email,
-            "full_name": user.full_name,
-            "role": user.role
-        }
-    }
-
-@app.post("/api/v1/auth/refresh")
-def refresh_session(request: Request, response: Response, payload: RefreshRequest | None = None, db: Session = Depends(get_db)):
-    sent_token = payload.refresh_token if payload else None
-    cookie_token = request.cookies.get(REFRESH_COOKIE)
-    if not sent_token and cookie_token:
-        refuse_cross_origin_write(request)
-    refresh_token = sent_token or cookie_token
-
-    # Checked before the lookup, so changing JWT_SECRET_KEY also ends saved sessions.
-    if not refresh_token or not decode_token(refresh_token, REFRESH):
-        raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
-
-    db_token = db.query(RefreshTokenDB).filter(RefreshTokenDB.token == refresh_token).first()
-    if not db_token or db_token.revoked or db_token.expires_at.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc):
-        raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
-        
-    user = db.query(UserDB).filter(UserDB.id == db_token.user_id).first()
-    if not user or not user.is_active:
-        raise HTTPException(status_code=401, detail="User not found or inactive")
-        
-    access_token = create_access_token(data={"sub": user.email, "role": user.role})
-    if refresh_token == cookie_token:  # never mix two users' sessions in one browser
-        set_login_cookie(request, response, ACCESS_COOKIE, access_token)
-    # A cookie client never needs the token itself, so scripts do not get to see it.
-    return {"access_token": access_token} if sent_token else {"status": "success"}
-
-@app.post("/api/v1/auth/logout")
-def logout(
-    request: Request, response: Response, payload: RefreshRequest | None = None,
-    user: UserDB = Depends(get_current_user), db: Session = Depends(get_db),
-):
-    cookie_token = request.cookies.get(REFRESH_COOKIE)
-    refresh_token = (payload.refresh_token if payload else None) or cookie_token
-    if refresh_token == cookie_token:
-        clear_login_cookies(response)
-    db_token = db.query(RefreshTokenDB).filter(RefreshTokenDB.token == refresh_token).first()
-    if db_token:
-        db_token.revoked = True
-        db.commit()
-    log_audit(db, user.id, None, "LOGOUT", "USER", {"email": user.email})
-    return {"status": "success"}
-
 @app.get("/api/v1/admin/users")
 def list_users(
     user: UserDB = Depends(get_current_user),
     db: Session = Depends(get_db),
     authorized: bool = Depends(has_permission("Users", "view"))
 ):
-    users = db.query(UserDB).all()
+    # Sign up requests are listed by /admin/users/pending (spec 0027).
+    users = db.query(UserDB).filter(UserDB.approval_status == "approved").all()
     return [
         {
             "id": str(u.id),
@@ -4535,29 +4445,53 @@ def list_users(
         for u in users
     ]
 
-@app.post("/api/v1/admin/users")
-def create_user(
-    payload: UserCreate,
+def _approval_service() -> UserApprovalService:
+    auth = get_settings().auth
+    return UserApprovalService(ResendEmailSender(auth.resend_api_key, auth.email_from), auth.app_url)
+
+
+# Sign up requests (spec 0027). People sign up through Better Auth in the
+# Next.js app; an Admin approves them with a role here, or rejects them.
+@app.get("/api/v1/admin/users/pending")
+def list_pending_users(
     user: UserDB = Depends(get_current_user),
     db: Session = Depends(get_db),
-    authorized: bool = Depends(has_permission("Users", "create"))
+    authorized: bool = Depends(has_permission("Users", "view")),
 ):
-    exists = db.query(UserDB).filter(UserDB.email == payload.email).first()
-    if exists:
-        raise HTTPException(status_code=400, detail="User with this email already exists")
-        
-    new_user = UserDB(
-        email=payload.email,
-        password_hash=hash_password(payload.password),
-        full_name=payload.full_name,
-        role=payload.role,
-        is_active=True
-    )
-    db.add(new_user)
-    db.commit()
-    
-    log_audit(db, user.id, None, "CREATE", "USER", {"new_user_email": payload.email, "role": payload.role})
-    return {"status": "success", "user_id": str(new_user.id)}
+    return [vars(pending) for pending in _approval_service().list_pending(db)]
+
+
+@app.post("/api/v1/admin/users/{user_id}/approve")
+def approve_user(
+    user_id: UUID,
+    payload: UserApproval,
+    user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    authorized: bool = Depends(has_permission("Users", "approve")),
+):
+    try:
+        target = _approval_service().approve(db, user, user_id, payload.role)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ApprovalError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    return {"status": "success", "user_id": str(target.id), "role": target.role}
+
+
+@app.post("/api/v1/admin/users/{user_id}/reject")
+def reject_user(
+    user_id: UUID,
+    user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    authorized: bool = Depends(has_permission("Users", "approve")),
+):
+    try:
+        _approval_service().reject(db, user, user_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ApprovalError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    return {"status": "success"}
 
 @app.put("/api/v1/admin/users/{user_id}/status")
 def toggle_user_status(
@@ -4593,7 +4527,8 @@ def reset_user_password(
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
         
-    target.password_hash = hash_password(payload.password)
+    # Better Auth keeps the password on the user's credential account (spec 0027).
+    set_credential_password(db, target.id, payload.password)
     db.commit()
     
     log_audit(db, user.id, None, "UPDATE", "USER", {"user_email": target.email, "action": "password_reset"})

@@ -19,7 +19,7 @@ async function fakeBackend(page: Page, permissions = EVERYTHING) {
   let release = () => {};
   const answered = new Promise<void>((resolve) => { release = resolve; });
 
-  await page.context().addCookies([{ name: 'agentic_access', value: 'made-up', url: 'http://localhost' }]);
+  await page.context().addCookies([{ name: 'better-auth.session_token', value: 'made-up', url: 'http://localhost' }]);
   await page.route('**/api/backend-status', (route) => route.fulfill({ json: { reachable: true } }));
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();

@@ -14,7 +14,9 @@ import base64
 from cryptography.fernet import Fernet, InvalidToken
 
 from backend.config.settings import get_settings
-from backend.services.auth_service import PUBLISHED_KEY
+
+# The old JWT signing key from the git history; old vaults were encrypted with a key derived from it.
+PUBLISHED_KEY = "supersecretkeyforplatformdevelopmentonly"
 
 KEY_HELP = (
     "VAULT_ENCRYPTION_KEY must be set in .env to a private Fernet key (32 random bytes, url-safe base64). "

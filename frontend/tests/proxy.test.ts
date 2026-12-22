@@ -10,7 +10,7 @@ const call = (method: string, headers: Record<string, string>, address = '/api/s
 const send = (method: string, headers: Record<string, string>) => call(method, headers).status;
 
 const page = (address: string, { host = 'localhost:3000', signedIn = true } = {}) =>
-  call('GET', { host, ...(signedIn ? { cookie: 'agentic_access=token' } : {}) }, address);
+  call('GET', { host, ...(signedIn ? { cookie: 'better-auth.session_token=token.sig' } : {}) }, address);
 
 test('the app pages and local tools are let through', () => {
   for (const host of ['localhost:3000', '127.0.0.1:3000', 'localhost:3100', 'localhost']) {
@@ -55,7 +55,10 @@ test('a page without a login goes to the login page and back', () => {
   expect(response.headers.get('location')).toBe(
     'http://localhost:3000/login?next=%2Fprojects%2F1%2Fworkspace%3Ftest_case_id%3D2',
   );
-  expect(page('/login', { signedIn: false }).status).toBe(200);
+  for (const open of ['/login', '/signup', '/forgot-password', '/reset-password', '/verify-email', '/pending']) {
+    expect(page(open, { signedIn: false }).status, open).toBe(200);
+  }
+  expect(call('GET', { host: 'localhost:3000' }, '/api/auth/get-session').status).toBe(200);
   expect(page('/projects/1/workspace').status).toBe(200);
   expect(call('GET', { host: 'localhost:3000' }, '/api/v1/projects').status).toBe(200); // FastAPI answers 401 itself
 });

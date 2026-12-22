@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRoundIcon, LinkIcon, PlusIcon } from 'lucide-react';
+import { CheckIcon, KeyRoundIcon, LinkIcon, XIcon } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -19,31 +19,37 @@ import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
-  type AdminUser, assignProjectUser, createUser, listRoles, listUsers, resetUserPassword, setUserActive,
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import {
+  type AdminUser, type PendingUser, approveUser, assignProjectUser, listPendingUsers, listRoles, listUsers, rejectUser,
+  resetUserPassword, setUserActive,
 } from '@/lib/api/settings';
 import { can } from '@/lib/permissions';
 import { keys } from '@/lib/query';
-import { USER_ROLES, newUserSchema } from '@/lib/settings';
+import { DEFAULT_APPROVAL_ROLE, USER_ROLES } from '@/lib/settings';
 import { useMenuProject, useProjects } from '@/lib/use-project';
 import { ChoiceField } from './fields';
 
 type Open = { kind: 'password' | 'project'; user: AdminUser } | null;
+type Decide = { kind: 'approve' | 'reject'; user: PendingUser } | null;
 
 export function UsersTab() {
   const me = useMe();
-  const canCreate = can(me, 'Users.create');
   const canEdit = can(me, 'Users.edit');
+  const canDecide = can(me, 'Users.approve');
   const users = useQuery({ queryKey: keys.users, queryFn: listUsers });
-  const [isCreating, setCreating] = useState(false);
   const [open, setOpen] = useState<Open>(null);
 
   return (
     <div className="flex flex-col gap-6">
-      <p className="text-muted-foreground">Create users, turn them off, reset their password, and give them a role in a project.</p>
+      <p className="text-muted-foreground">
+        People ask for an account on the sign up page. Approve them with a role, turn users off, reset their password, and give them a role in a project.
+      </p>
+      {canDecide && <PendingRequests />}
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
           <CardTitle><h2>Users</h2></CardTitle>
-          {canCreate && <Button onClick={() => setCreating(true)}><PlusIcon data-icon="inline-start" />Create user</Button>}
         </CardHeader>
         <CardContent>
           {users.error && <LoadError what="The users" error={users.error} onRetry={() => void users.refetch()} />}
@@ -70,7 +76,6 @@ export function UsersTab() {
         </CardContent>
       </Card>
 
-      <CreateUserDialog open={isCreating} onOpenChange={setCreating} />
       <Dialog open={open?.kind === 'password'} onOpenChange={(isOpen) => !isOpen && setOpen(null)}>
         {open?.kind === 'password' && <PasswordDialog user={open.user} onDone={() => setOpen(null)} />}
       </Dialog>
@@ -125,64 +130,139 @@ function UserRow({ user, canEdit, onOpen }: { user: AdminUser; canEdit: boolean;
   );
 }
 
-function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+/** Sign up requests (spec 0027): approve with a role, or reject, which deletes the account. */
+function PendingRequests() {
+  const pending = useQuery({ queryKey: keys.pendingUsers, queryFn: listPendingUsers });
+  const [decide, setDecide] = useState<Decide>(null);
+  const count = pending.data?.length ?? 0;
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Create user</DialogTitle>
-          <DialogDescription>The user signs in with this email and password. Give them a role in a project afterwards.</DialogDescription>
-        </DialogHeader>
-        {open && <CreateUserForm onDone={() => onOpenChange(false)} />}
-      </DialogContent>
-    </Dialog>
+    <Card>
+      <CardHeader className="flex flex-row flex-wrap items-center gap-3">
+        <CardTitle><h2>Sign up requests</h2></CardTitle>
+        {count > 0 && <Badge variant="warning">{count} waiting</Badge>}
+      </CardHeader>
+      <CardContent>
+        {pending.error && <LoadError what="The sign up requests" error={pending.error} onRetry={() => void pending.refetch()} />}
+        {!pending.error && !pending.data && <PageLoading />}
+        {pending.data?.length === 0 && <p className="text-muted-foreground">No one is waiting.</p>}
+        {!!pending.data?.length && (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Name</TableHead>
+                <TableHead>Email</TableHead>
+                <TableHead>Signed up with</TableHead>
+                <TableHead>Asked</TableHead>
+                <TableHead className="text-right">Decision</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {pending.data.map((request) => (
+                <TableRow key={request.id}>
+                  <TableCell className="font-medium">{request.full_name || '—'}</TableCell>
+                  <TableCell className="break-all">
+                    {request.email}{' '}
+                    {request.email_verified
+                      ? <Badge variant="success">Confirmed</Badge>
+                      : <Badge variant="secondary">Not confirmed yet</Badge>}
+                  </TableCell>
+                  <TableCell>{request.providers.map(providerName).join(', ') || '—'}</TableCell>
+                  <TableCell>{new Date(request.created_at).toLocaleString()}</TableCell>
+                  <TableCell>
+                    <div className="flex justify-end gap-2">
+                      <Button size="sm" onClick={() => setDecide({ kind: 'approve', user: request })} aria-label={`Approve ${request.email}`}>
+                        <CheckIcon data-icon="inline-start" />Approve
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => setDecide({ kind: 'reject', user: request })} aria-label={`Reject ${request.email}`}>
+                        <XIcon data-icon="inline-start" />Reject
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
+      <Dialog open={decide?.kind === 'approve'} onOpenChange={(isOpen) => !isOpen && setDecide(null)}>
+        {decide?.kind === 'approve' && <ApproveDialog request={decide.user} onDone={() => setDecide(null)} />}
+      </Dialog>
+      {decide?.kind === 'reject' && <RejectDialog request={decide.user} onDone={() => setDecide(null)} />}
+    </Card>
   );
 }
 
-function CreateUserForm({ onDone }: { onDone: () => void }) {
+const providerName = (provider: string) =>
+  ({ email: 'Email', google: 'Google', github: 'GitHub' } as Record<string, string>)[provider] ?? provider;
+
+const approveSchema = z.object({ role: z.enum(USER_ROLES) });
+
+function ApproveDialog({ request, onDone }: { request: PendingUser; onDone: () => void }) {
+  const me = useMe();
   const client = useQueryClient();
-  const { control, register, handleSubmit, setError, formState: { errors } } = useForm<z.infer<typeof newUserSchema>>({
-    resolver: zodResolver(newUserSchema),
-    defaultValues: { full_name: '', email: '', password: '', role: 'Project Manager' },
+  // Only a Superadmin may make another one; FastAPI checks it too.
+  const roles = USER_ROLES.filter((role) => role !== 'Superadmin' || me.role === 'Superadmin');
+  const { control, handleSubmit } = useForm<z.infer<typeof approveSchema>>({
+    resolver: zodResolver(approveSchema), defaultValues: { role: DEFAULT_APPROVAL_ROLE },
   });
-  const create = useMutation({
-    mutationFn: createUser,
-    meta: { ownsErrors: true },
-    onSuccess: (_answer, user) => {
-      toast.success(`User ${user.email} created`);
-      void client.invalidateQueries({ queryKey: keys.users });
+  const approve = useMutation({
+    mutationFn: ({ role }: z.infer<typeof approveSchema>) => approveUser(request.id, role),
+    onSuccess: (_answer, { role }) => {
+      toast.success(`${request.email} approved as ${role}. They get an email.`);
       onDone();
     },
-    onError: (error) => setError('root', { message: error.message }),
+    onSettled: () => void client.invalidateQueries({ queryKey: keys.users }),
   });
-  const aria = (id: string, name: keyof typeof errors) => ({ 'aria-invalid': !!errors[name], 'aria-describedby': errors[name] ? `${id}-error` : undefined });
-
   return (
-    <form onSubmit={handleSubmit((values) => create.mutate(values))} noValidate className="contents">
-      <FieldGroup>
-        {errors.root && <p role="alert" className="text-sm text-destructive">{errors.root.message}</p>}
-        <Field data-invalid={errors.full_name ? true : undefined}>
-          <FieldLabel htmlFor="new-user-fullname">Full name</FieldLabel>
-          <Input id="new-user-fullname" aria-required {...aria('new-user-fullname', 'full_name')} {...register('full_name')} />
-          <FieldError id="new-user-fullname-error" errors={[errors.full_name]} />
-        </Field>
-        <Field data-invalid={errors.email ? true : undefined}>
-          <FieldLabel htmlFor="new-user-email">Email</FieldLabel>
-          <Input id="new-user-email" type="email" autoComplete="off" aria-required {...aria('new-user-email', 'email')} {...register('email')} />
-          <FieldError id="new-user-email-error" errors={[errors.email]} />
-        </Field>
-        <Field data-invalid={errors.password ? true : undefined}>
-          <FieldLabel htmlFor="new-user-password">Initial password</FieldLabel>
-          <Input id="new-user-password" type="password" autoComplete="new-password" aria-required {...aria('new-user-password', 'password')} {...register('password')} />
-          <FieldError id="new-user-password-error" errors={[errors.password]} />
-        </Field>
-        <ChoiceField control={control} name="role" id="new-user-role" label="Global role" options={USER_ROLES.map((role) => [role, role] as const)} />
-      </FieldGroup>
-      <DialogFooter>
-        <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
-        <Button type="submit" disabled={create.isPending}>{create.isPending && <Spinner data-icon="inline-start" />}Create user</Button>
-      </DialogFooter>
-    </form>
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>Approve {request.full_name || request.email}</DialogTitle>
+        <DialogDescription>
+          {request.email} can sign in after this, with the role you choose.
+          {!request.email_verified && ' They have not confirmed their email address yet, so they must do that first.'}
+        </DialogDescription>
+      </DialogHeader>
+      <form onSubmit={handleSubmit((values) => approve.mutate(values))} noValidate className="contents">
+        <ChoiceField
+          control={control} name="role" id="approve-role" label="Global role"
+          options={roles.map((role) => [role, role] as const)}
+          description="Stakeholder can only view. Give a role in a project afterwards with Map to project."
+        />
+        <DialogFooter>
+          <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
+          <Button type="submit" disabled={approve.isPending}>{approve.isPending && <Spinner data-icon="inline-start" />}Approve</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  );
+}
+
+function RejectDialog({ request, onDone }: { request: PendingUser; onDone: () => void }) {
+  const client = useQueryClient();
+  const reject = useMutation({
+    mutationFn: () => rejectUser(request.id),
+    onSuccess: () => {
+      toast.success(`Request of ${request.email} rejected. They get an email.`);
+      onDone();
+    },
+    onSettled: () => void client.invalidateQueries({ queryKey: keys.pendingUsers }),
+  });
+  return (
+    <AlertDialog open onOpenChange={(isOpen) => !isOpen && !reject.isPending && onDone()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Reject {request.email}?</AlertDialogTitle>
+          <AlertDialogDescription>Their account and details are deleted. They can ask again later.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={reject.isPending}>Cancel</AlertDialogCancel>
+          <Button variant="destructive" disabled={reject.isPending} onClick={() => reject.mutate()}>
+            {reject.isPending && <Spinner data-icon="inline-start" />}Reject
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 

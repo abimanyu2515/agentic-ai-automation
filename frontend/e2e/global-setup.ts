@@ -20,7 +20,7 @@ export default async function globalSetup(config: FullConfig) {
   if (await nothingListens(baseURL)) return; // the tests themselves report a missing app
   const context = await request.newContext({ baseURL });
   try {
-    const login = await context.post('/api/v1/auth/login', { data: ADMIN });
+    const login = await context.post('/api/auth/sign-in/email', { data: ADMIN });
     if (!login.ok()) {
       // The app answers 500 itself when FastAPI is not running.
       if (login.status() === 500 && (await nothingListens(BACKEND))) return;

@@ -29,7 +29,7 @@ An enterprise-grade AI test automation platform that uses a **LangGraph-powered 
                             │ HTTP / JSON, proxied by Next.js
 ┌───────────────────────────▼─────────────────────────────────┐
 │                  FastAPI Backend (main.py)                   │
-│              REST API · JWT Auth · RBAC                     │
+│         REST API · Better Auth sessions · RBAC              │
 └───────┬──────────┬──────────┬──────────┬───────────────────┘
         │          │          │          │
 ┌───────▼──┐ ┌─────▼─────┐ ┌─▼────────┐ ┌▼──────────────┐
@@ -80,7 +80,7 @@ The platform is built on a **LangGraph state machine** where each agent owns a s
 | **Workflow Engine** | LangGraph 1.2 (StateGraph) |
 | **Tracing / Observability** | LangSmith 0.9 |
 | **Database (Primary)** | JSON file store (PostgreSQL via SQLAlchemy optional) |
-| **Auth** | JWT (python-jose) + bcrypt + passlib |
+| **Auth** | Better Auth in Next.js (email and password, Google, GitHub; Resend emails). FastAPI reads its sessions and keeps RBAC (spec 0027) |
 | **File Parsing** | PyMuPDF, pandas (XLSX/CSV), python-docx |
 | **Test Automation** | Playwright 1.61 (TypeScript, Next.js runner) |
 | **RAG / Vector DB** | RAGFlow / Chroma / Qdrant |
@@ -117,7 +117,7 @@ pip install -r requirements.txt
 # 4. Set up environment
 cp .env.example .env
 # Edit .env with your LLM provider and API keys
-# Add JWT_SECRET_KEY to .env. The server does not start without it. Generate a value with:
+# Add BETTER_AUTH_SECRET to .env (and the same value to frontend/.env.local). The server does not start without it. Generate a value with:
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 # Add VAULT_ENCRYPTION_KEY to .env too. The server does not start without it. Generate a value with:
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
@@ -137,7 +137,8 @@ FastAPI serves only the API. Start the app in a second terminal:
 ```bash
 pnpm --dir frontend install
 cp frontend/.env.example frontend/.env.local
-# Set WORKSPACE_WEBHOOK_SECRET to the same value as in the backend .env
+# Set WORKSPACE_WEBHOOK_SECRET and BETTER_AUTH_SECRET to the same values as in the backend .env
+# Set REPOSITORY_PROVIDER and DATABASE_URL to the backend's values, so Better Auth uses the same database
 pnpm --dir frontend dev
 ```
 
@@ -150,9 +151,11 @@ The app reports when FastAPI is unavailable. Without a matching `WORKSPACE_WEBHO
 ### Quick Start
 
 1. Open `http://localhost:3000` in your browser
-2. Sign in with default admin credentials (seeded on first run):
+2. Sign in. On a local database (SQLite or a local PostgreSQL) development accounts are seeded on start:
    - Email: `admin@agenticai.com`
    - Password: `admin123`
+
+   On Supabase nobody is seeded. Set `INITIAL_SUPERADMIN_EMAIL` in `frontend/.env.local`, then sign up with that address at `/signup`: it becomes the first Superadmin. Everyone after that signs up and waits until an Admin or Superadmin approves them under **Settings → Users**.
 3. Create a new project workspace
 4. Add requirements manually or import from file
 5. Generate scenarios, then test cases
@@ -213,7 +216,9 @@ Key environment variables (`.env`):
 | `JIRA_BASE_URL` | JIRA instance URL | — |
 | `JIRA_EMAIL` | JIRA account email | — |
 | `JIRA_API_TOKEN` | JIRA API token | — |
-| `JWT_SECRET_KEY` | Required. Private random value, at least 32 characters, that signs login tokens. The server does not start without it. Changing it signs everyone out | — |
+| `BETTER_AUTH_SECRET` | Required, in `.env` and the same value in `frontend/.env.local`. Private random value, at least 32 characters, that signs session cookies (spec 0027). The server does not start without it. Changing it signs everyone out | — |
+| `RESEND_API_KEY` / `EMAIL_FROM` | Resend key and sender address for sign in emails: confirm, reset, sign up requests, and decisions. Same values in `frontend/.env.local`. Without them the Next.js app prints links to its console in development, and nothing is sent | — |
+| `APP_URL` | Address of the app, used in the decision emails | `http://localhost:3000` |
 | `VAULT_ENCRYPTION_KEY` | Required. Private Fernet key that encrypts the project logins in `backend/database/vault.json`. The server does not start without it. Generate one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. A vault from before this setting: stop the app and run `python -m backend.scripts.rekey_vault` once. Losing or changing the key makes saved logins unreadable | — |
 | `WORKSPACE_WEBHOOK_SECRET` | Shared secret for the Playwright workspace (run results, credentials, script freeze and save). Same value in `frontend/.env.local`. Empty means those routes return 503 | — |
 | `JIRA_WEBHOOK_SECRET` | Secret for `POST /api/v1/webhooks/jira`, sent as `?secret=` in the Jira webhook URL or an `X-Webhook-Secret` header. Empty means 503 | — |
@@ -273,7 +278,8 @@ Agentic-AI-Automation/
 ├── frontend/                    # Next.js app on port 3000
 │   ├── app/                     # Pages and the workspace API routes
 │   ├── components/              # React components
-│   ├── lib/api/                 # Typed API client with shared login refresh
+│   ├── lib/api/                 # Typed API client with a shared session check
+│   ├── lib/auth/                # Better Auth: server config, database, emails, browser client
 │   ├── lib/playwright/          # Run engine, queue, harvest, scans
 │   ├── tests/                   # Vitest unit tests
 │   └── e2e/                     # Playwright browser tests
@@ -312,8 +318,10 @@ Agentic-AI-Automation/
 | GET | `/api/v1/projects/{id}/dashboard-metrics` | Dashboard analytics |
 | GET | `/api/v1/settings` | Read settings |
 | PUT | `/api/v1/settings` | Save settings |
-| POST | `/api/v1/auth/login` | Login |
-| POST | `/api/v1/auth/refresh` | Refresh token |
+| GET | `/api/v1/auth/me` | The signed in user, role, and permissions |
+| GET | `/api/v1/admin/users/pending` | Sign up requests waiting for approval |
+| POST | `/api/v1/admin/users/{id}/approve` | Approve a sign up request with a role |
+| POST | `/api/v1/admin/users/{id}/reject` | Reject a sign up request (deletes the account) |
 
 Full API reference: [docs/api.md](docs/api.md)
 

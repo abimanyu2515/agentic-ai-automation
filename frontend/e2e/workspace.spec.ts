@@ -22,7 +22,7 @@ test.setTimeout(120_000);
 
 async function signIn(request: APIRequestContext, user: keyof typeof USERS) {
   const [email, password] = USERS[user];
-  const response = await request.post('/api/v1/auth/login', { data: { email, password } });
+  const response = await request.post('/api/auth/sign-in/email', { data: { email, password } });
   expect(response.ok()).toBeTruthy();
 }
 
@@ -153,20 +153,18 @@ test('an old auto run link opens the batch and starts nothing', async ({ page })
   expect(starts).toEqual([]);
 });
 
-test('an expired login is refreshed without the user noticing', async ({ page, context, baseURL }) => {
+test('an ended login asks to sign in again, and the page keeps what was typed', async ({ page, context, baseURL }) => {
   await signIn(page.request, 'manager');
   const projectId = await createProject(page.request);
   await fakeTestCase(page);
   await page.goto(`/projects/${projectId}/workspace?test_case_id=${CASE_ID}`);
   await expect(page.getByRole('button', { name: 'Execute Script' })).toBeEnabled();
 
-  await context.addCookies([{ name: 'agentic_access', value: 'expired', url: baseURL!, httpOnly: true, sameSite: 'Lax' }]);
-  const refreshed = page.waitForResponse((response) => response.url().endsWith('/auth/refresh'));
-  expect((await refreshed).status()).toBe(200);
-  await expect(page.getByText('could not be loaded')).toBeHidden();
-
-  // Now both run out: a notice, and the page stays
-  await context.clearCookies();
+  // Better Auth has no refresh token (spec 0027): a session that is gone stays gone.
+  await context.addCookies([{ name: 'better-auth.session_token', value: 'expired', url: baseURL!, httpOnly: true, sameSite: 'Lax' }]);
+  const checked = page.waitForResponse((response) => response.url().endsWith('/api/auth/get-session'));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  expect((await checked).status()).toBe(200);
   await expect(page.getByText('Your login ended.')).toBeVisible();
   await expect(page.getByLabel('Test case')).toHaveValue(CASE_ID);
 });

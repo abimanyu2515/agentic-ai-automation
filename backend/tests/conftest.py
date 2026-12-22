@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 # Set before the app loads its settings, so tests never use the key in .env.
-os.environ["JWT_SECRET_KEY"] = "test-only-signing-key-0123456789abcdef"
+os.environ["BETTER_AUTH_SECRET"] = "test-only-better-auth-secret-0123456789abcdef"
 # A fresh vault key each run, so no Fernet key is written in the source.
 from cryptography.fernet import Fernet
 os.environ["VAULT_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
@@ -570,7 +570,7 @@ def rbac_db():
     with engine.connect() as conn:
         # Users are assigned to JSON store projects that have no projects row.
         conn.execute(text("PRAGMA foreign_keys=OFF"))
-    auth_tables = ["users", "roles", "permissions", "role_permissions", "project_users"]
+    auth_tables = ["users", "auth_sessions", "auth_accounts", "roles", "permissions", "role_permissions", "projects", "project_users", "audit_logs"]
     Base.metadata.create_all(engine, tables=[Base.metadata.tables[name] for name in auth_tables])
     session = sessionmaker(bind=engine)()
     seed_database(session)
@@ -598,7 +598,7 @@ def sign_in(rbac_db):
     from backend.database.db_models import ProjectUserDB, RoleDB, UserDB
     from backend.dependencies.auth_dependencies import get_db
     from backend.main import app
-    from backend.services.auth_service import create_access_token
+    from backend.services.auth_service import create_session
 
     app.dependency_overrides[get_db] = lambda: rbac_db
 
@@ -612,7 +612,7 @@ def sign_in(rbac_db):
         for project_id in projects:
             rbac_db.add(ProjectUserDB(project_id=UUID(str(project_id)), user_id=user.id, role_id=assigned_role.id))
         rbac_db.commit()
-        token = create_access_token(data={"sub": user.email, "role": user.role})
+        token = create_session(rbac_db, user.id)
         return SignedInUser(user, token)
 
     yield make
