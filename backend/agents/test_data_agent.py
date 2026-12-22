@@ -46,6 +46,7 @@ from backend.models.scenario import Scenario
 from backend.models.test_case import TestCase
 from backend.services.ai_provenance import collect_provenance, stamp
 from backend.services.llm import LLMService, LLMServiceError
+from backend.services.site_content_service import SiteField, apply_site_options
 from backend.utils.prompts import load_prompt
 
 
@@ -513,6 +514,22 @@ class TestDataAgent(BaseAgent):
         application_context = context.get("application_context", {})
         if not isinstance(application_context, dict):
             raise ValueError(f"{self.name} received invalid application context")
+        # Site content (spec 0025, AC-16, AC-17): an untrusted data block for the prompts, and
+        # the site's fields, so positive datasets use dropdown options the site has.
+        site_block = context.get("site_content") or ""
+        if not isinstance(site_block, str):
+            raise ValueError(f"{self.name} received invalid site content")
+        site_fields = [
+            SiteField.model_validate(field)
+            for field in context.get("site_fields") or []
+            if isinstance(field, dict)
+        ]
+        site_rule = (
+            "\n\n" + site_block + "\n\nWhere a field matches one of the site's dropdowns, a positive "
+            "dataset uses one of its exact options. Prefer names the site shows over invented ones."
+            if site_block else ""
+        )
+        site_changes = 0
         today = self._today()
         prompt_context = {
             # Models otherwise date "future" values from their training era.
@@ -560,7 +577,8 @@ class TestDataAgent(BaseAgent):
         # Otherwise login comes from the vault, as in a "User is logged in"
         # precondition.
         keep_credentials = creates_account or (enters_credentials and vault_fields is None)
-        if vault_fields is not None and self._is_login_only_case(test_case):
+        vault_login = vault_fields is not None and self._is_login_only_case(test_case)
+        if vault_login:
             generated_datasets = self._vault_login_datasets(vault_fields)
         else:
             generated_datasets = self._generate_deterministic_case_data(
@@ -569,13 +587,23 @@ class TestDataAgent(BaseAgent):
                 source_test_data=source_test_data,
                 reserved_fingerprints=reserved_fingerprints,
             )
+        # Vault login rows hold vault references only, so they keep them.
+        if generated_datasets is not None and not vault_login:
+            site_changes += apply_site_options(generated_datasets, site_fields)
+            if len({self._dataset_fingerprint(dataset.test_data) for dataset in generated_datasets}) != len(
+                generated_datasets
+            ):
+                raise ValueError(
+                    f"{self.name} could not generate 20 unique datasets for '{test_case.title}' "
+                    "with the site's dropdown options. Please try again."
+                )
         if generated_datasets is not None:
             self.report(state, f"Built {len(generated_datasets)} datasets with deterministic rules · no LLM call")
         # Fix every field the flow needs, step by step, before asking for
         # values. One reply that both plans and fills 20 rows tends to stop
         # at the first form (seen with small local models).
         field_plan = (
-            self._plan_fields(state, test_case, prompt_context)
+            self._plan_fields(state, test_case, prompt_context, site_rule)
             if generated_datasets is None else None
         )
         # Seen live: a model guessed a different tax rate on every row. Ask for
@@ -621,6 +649,7 @@ class TestDataAgent(BaseAgent):
                     POSITIVE_CASE_INTENT if positive_only else NEGATIVE_CASE_INTENT
                 ),
             )
+            user_prompt += site_rule
             if field_plan is not None:
                 user_prompt += "\n\n" + self._describe_field_plan(field_plan, test_case)
             if price_catalog is not None:
@@ -681,6 +710,7 @@ class TestDataAgent(BaseAgent):
                 )
                 and not self._stale_future_dates(dataset, today)
             ]
+            site_changes += apply_site_options(usable, site_fields, start=len(collected))
             stale = [
                 field
                 for dataset in candidate.datasets
@@ -746,6 +776,8 @@ class TestDataAgent(BaseAgent):
                 f"(collected {len(collected)}){reason}. Please try again."
             )
 
+        if site_changes:
+            self.report(state, f"Site content: {site_changes} dropdown value(s) set to options the site has")
         self._drop_page_control_fields(state, generated_datasets)
         input_datasets = [dataset.test_data for dataset in generated_datasets]
         data_ids = [
@@ -1126,6 +1158,7 @@ class TestDataAgent(BaseAgent):
         state: WorkflowState,
         test_case: TestCase,
         prompt_context: dict[str, str],
+        site_rule: str = "",
     ) -> TestCaseFieldPlan | None:
         """Ask for the inputs of every step, and ask again while a step that
         takes input has none. Returns None when no usable plan comes back, so
@@ -1136,6 +1169,7 @@ class TestDataAgent(BaseAgent):
             try:
                 plan = self.llm_service.structured_generate(
                     user=load_prompt("test_case_field_plan_prompt.txt", **prompt_context)
+                    + site_rule
                     + feedback,
                     response_model=TestCaseFieldPlan,
                     max_retries=1,

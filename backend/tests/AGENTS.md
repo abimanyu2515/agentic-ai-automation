@@ -20,6 +20,8 @@ This area contains pytest coverage for API routes, workflow agents, repositories
 
 ## Conventions
 
+* `conftest.py` turns script trials off (spec 0025). A test of trials passes `ScriptTrialService(enabled=True)` with a fake runner.
+
 * Use `StubLLMService` for structured agent responses and generated Playwright code.
 * Use `FakePlaywrightRunner` for execution tests that do not need a real browser.
 * New project API payloads must include a framework and target URL.
@@ -35,6 +37,7 @@ This area contains pytest coverage for API routes, workflow agents, repositories
 * A successful unit test does not prove queue recovery or live PostgreSQL behavior.
 * The shared scenario fixture requires `path_type` because the scenario schema validates it.
 * `test_object_harvest_browser.py` launches Chromium and skips when no browser is installed, so a green run without a browser does not cover harvesting.
+* `test_page_extractor.py` and the recording tests in `test_vanished_messages.py` launch Chromium too, the second against a local site with real waits (about 90 seconds), and skip the same way.
 * Autouse fixtures in `conftest.py` must save and restore values by hand, never through `monkeypatch`. Its late undo can bring back a value another fixture already restored.
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching it, later runs treat it as curated and will flag rather than overwrite it._

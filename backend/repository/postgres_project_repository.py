@@ -248,6 +248,7 @@ class PostgresProjectRepository(ProjectRepository):
                 target_username=getattr(p, "target_username", None),
                 target_password_enc=getattr(p, "target_password_enc", None),
                 is_safe_test_environment=getattr(p, "is_safe_test_environment", False),
+                site_reader_enabled=bool(getattr(p, "site_reader_enabled", False)),
                 rag_dataset_id=getattr(p, "rag_dataset_id", None),
                 bug_auto_submit=bool(getattr(p, "bug_auto_submit", False)),
                 bug_auto_submit_min_confidence=_min_confidence(p),
@@ -282,6 +283,7 @@ class PostgresProjectRepository(ProjectRepository):
             target_username=getattr(p, "target_username", None),
             target_password_enc=getattr(p, "target_password_enc", None),
             is_safe_test_environment=getattr(p, "is_safe_test_environment", False),
+            site_reader_enabled=bool(getattr(p, "site_reader_enabled", False)),
             rag_dataset_id=getattr(p, "rag_dataset_id", None),
             bug_auto_submit=bool(getattr(p, "bug_auto_submit", False)),
             bug_auto_submit_min_confidence=_min_confidence(p),
@@ -370,6 +372,7 @@ class PostgresProjectRepository(ProjectRepository):
         db_proj.target_username = project.target_username
         db_proj.target_password_enc = project.target_password_enc
         db_proj.is_safe_test_environment = project.is_safe_test_environment
+        db_proj.site_reader_enabled = project.site_reader_enabled
         db_proj.bug_auto_submit = project.bug_auto_submit
         db_proj.bug_auto_submit_min_confidence = project.bug_auto_submit_min_confidence
         db_proj.self_healing_enabled = project.self_healing_enabled

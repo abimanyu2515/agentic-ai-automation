@@ -133,6 +133,33 @@ class PlaywrightConfig(BaseModel):
     env_passthrough: list[str] = []
 
 
+class PageExtractionConfig(BaseModel):
+    """What the live page reader shows the model at each step (spec 0025)."""
+    max_elements: int = Field(default=120, ge=1)
+    max_element_chars: int = Field(default=16000, ge=1000)
+    max_outline_chars: int = Field(default=6000, ge=0)
+    settle_timeout_ms: int = Field(default=10000, ge=0)
+    min_message_visible_ms: int = Field(default=1000, ge=0)
+    # A longer text value is filled at once, not typed key by key (AC-27). 0 fills every value.
+    type_max_chars: int = Field(default=200, ge=0)
+
+
+class ScriptTrialConfig(BaseModel):
+    """The run that checks a newly generated script (spec 0025)."""
+    enabled: bool = True
+
+
+class SiteReaderConfig(BaseModel):
+    """Site content for test data and recording, read locally or by TinyFetch (spec 0025)."""
+    cache_ttl_seconds: int = Field(default=3600, ge=0, le=3600)
+    max_pages: int = Field(default=5, ge=1, le=5)
+    timeout_seconds: int = Field(default=60, ge=1)
+    # After a 401, 402, or 429 from TinyFish, pages are read locally for this long.
+    pause_seconds: int = Field(default=900, ge=0)
+    # TINYFISH_API_KEY, from .env only; never returned by a route. Empty: TinyFetch is unavailable.
+    tinyfish_api_key: str = Field(default="", repr=False)
+
+
 class LangSmithConfig(BaseModel):
     """LangSmith tracing configuration.
     
@@ -396,6 +423,9 @@ class Settings(BaseSettings):
     rag: RAGConfig = RAGConfig()
     evaluation: EvaluationConfig = EvaluationConfig()
     playwright: PlaywrightConfig = PlaywrightConfig()
+    page_extraction: PageExtractionConfig = PageExtractionConfig()
+    script_trial: ScriptTrialConfig = ScriptTrialConfig()
+    site_reader: SiteReaderConfig = SiteReaderConfig()
     langsmith: LangSmithConfig = LangSmithConfig()
     jira: JiraConfig = JiraConfig()
     object_repository: ObjectRepositoryConfig = ObjectRepositoryConfig()
@@ -483,6 +513,9 @@ class Settings(BaseSettings):
         _override(raw, "storage", "provider", "STORAGE_PROVIDER")
         raw.setdefault("storage", {})["supabase_url"] = (_env("SUPABASE_URL") or "").strip()
         raw["storage"]["supabase_secret_key"] = (_env("SUPABASE_SECRET_KEY") or "").strip()
+
+        # TinyFish key (spec 0025): .env only, so a YAML value is dropped.
+        raw.setdefault("site_reader", {})["tinyfish_api_key"] = (_env("TINYFISH_API_KEY") or "").strip()
 
         # Accessibility scan settings from .env (spec 0021)
         raw.setdefault("accessibility", {})

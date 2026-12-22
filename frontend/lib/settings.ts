@@ -241,6 +241,7 @@ export const projectSettingsSchema = z.object({
   username: z.string().trim(),
   password: z.string(),
   isSafe: z.boolean(),
+  siteReader: z.boolean(),
   bugAutoSubmit: z.boolean(),
   bugConfidence: z.number({ error: 'Minimum triage confidence must be a number from 0 to 100.' })
     .min(0, 'Minimum triage confidence must be a number from 0 to 100.').max(100, 'Minimum triage confidence must be a number from 0 to 100.'),
@@ -265,6 +266,7 @@ export function projectSettingsValues(project: Project): ProjectSettingsValues {
     username: project.target_username ?? '',
     password: '',
     isSafe: project.is_safe_test_environment === true,
+    siteReader: project.site_reader_enabled === true,
     bugAutoSubmit: project.bug_auto_submit === true,
     bugConfidence: Math.round((project.bug_auto_submit_min_confidence ?? 0.85) * 100),
     // Spec 0011: on when the answer predates the field.
@@ -286,6 +288,7 @@ export function projectSettings(values: ProjectSettingsValues): ProjectSettings 
     // Empty keeps the stored password: FastAPI changes it only when one is sent.
     target_password: values.password,
     is_safe_test_environment: values.isSafe,
+    site_reader_enabled: values.siteReader,
     bug_auto_submit: values.bugAutoSubmit,
     bug_auto_submit_min_confidence: values.bugConfidence / 100,
     self_healing_enabled: values.selfHealing,

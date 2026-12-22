@@ -27,6 +27,8 @@ class Project(BaseModel):
     target_username: str | None = None
     target_password_enc: str | None = None
     is_safe_test_environment: bool = False
+    # Spec 0025, AC-12: TinyFish, an outside service, may read this project's public pages.
+    site_reader_enabled: bool = False
     # Spec 0006: this project's own RAGFlow dataset. Set once by the knowledge
     # indexer through set_project_rag_dataset; never shared between projects.
     rag_dataset_id: str | None = None

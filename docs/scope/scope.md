@@ -37,6 +37,7 @@ _These recommendations keep the build orderly. You can skip any step that does n
 | 24 | Next.js frontend and workspace | Frontend platform | in-progress |
 | 25 | Dashboard activity feed | Frontend platform | done |
 | 26 | Supabase database and run file storage | Platform reliability | done |
+| 27 | Live page extractor and TinyFetch | Locator reliability | in-progress |
 
 ## Existing product
 
@@ -112,6 +113,23 @@ When every stored locator for an element fails during a run, find the same eleme
   - [x] Amendment 2026-12-08, heal backups and the report surface (build step 23): the Self healing card shows `Passed after heal` and each heal's old and new locator, confidence, and method; a test pins that the rerun harvest clears backups and revert restores from the heal; e2e for the saved card; docs, covering AC-7, AC-11, AC-12, AC-14
 - [ ] Verify it: `/check verify self healing locators`
 - [ ] Test it: `/test self healing locators`
+
+### 27. Live page extractor and TinyFetch · in-progress
+Make generated scripts work on larger sites by replacing the DOM Distiller with an extractor that only offers selectors matching one element, proving each new script with a trial run, and using real site content (read locally, or by TinyFetch when a project allows it) for test data.
+**Done when:** at least 8 of 9 benchmark cases pass all 3 runs with no ambiguous selector failure, new scripts on safe projects are saved with their trial result, test data uses names and options the site has, and TinyFetch stays off until a project editor turns it on.
+- [x] Design it (spec): `/architect live page extractor and TinyFetch`
+- Spec: [0025](../specs/0025-live-page-extractor-and-tinyfetch/index.md)
+- Code: `backend/agents/script_generator_agent.py`, `backend/agents/application_reconnaissance_agent.py`, `backend/services/page_extractor.py`, `backend/services/browser_egress_proxy.py`, `backend/services/message_watcher.py`, `backend/services/vanished_checks.py`, `backend/services/script_trial_service.py`, `backend/services/site_content_service.py`, `backend/services/tinyfetch_client.py`, `backend/agents/test_data_agent.py`, `backend/services/`, `backend/scripts/`, `backend/main.py`, `backend/database/`, `frontend/lib/settings.ts`, `docs/compliance/`
+- [x] Build it: `/develop live page extractor and TinyFetch`
+  - [x] Benchmark baseline, the new extractor in the recorder, and the trial run with one repair, covering AC-1, AC-2, AC-3, AC-5, AC-6, AC-9, AC-10, AC-11, AC-20
+  - [x] Checks on messages that have since disappeared, in the recorder and the saved script, covering AC-21, AC-22, AC-23, AC-24, AC-25
+  - [x] Frames, shadow DOM, the inspection agent, removing the DOM Distiller, and the egress proxy that checks every redirect hop, then the benchmark pass bar, covering AC-4, AC-7, AC-8, AC-18, AC-26
+  - [x] Typing key by key in the recorder, and checking read only field values (tasks 6b to 6d, decided 2026-12-19, for the two failing benchmark cases), covering AC-27, AC-28, AC-29, AC-30
+  - [x] Prefilled field values with the recorder's typed marks, and empty read only fields, so Adactin hotel names can be checked (tasks 6e and 6f, decided 2026-12-21), covering AC-29, AC-30
+  - [x] Site content read locally for test data and recording, covering AC-14, AC-15, AC-16, AC-17
+  - [x] TinyFetch: project switch, client with send rules, and compliance documents, covering AC-12, AC-13, AC-14, AC-19
+- [ ] Verify it: `/check verify live page extractor and TinyFetch`
+- [ ] Test it: `/test live page extractor and TinyFetch`
 
 ## Assistant
 
@@ -432,6 +450,13 @@ Move the app from local PostgreSQL to Supabase, starting with empty tables, and 
 - Aria snapshot and live inspect evidence for self healing (from spec 0011)
 - Self healing on the batch and webhook execution paths (from spec 0011)
 - Merge a healed element with an existing duplicate element (from spec 0011)
+- A signed in local read, so test data can use content behind a login (from spec 0025)
+- TinyBrowser, if bot protection becomes a real cause of failed recordings (from spec 0025)
+- Steps that check a message goes away (from spec 0025)
+- Vanished messages inside iframes and shadow DOM (from spec 0025)
+- The private address rule for trial runs and normal executions in the Node runner (from spec 0025)
+- Typing key by key in scripts from `playwright_agent` and the grounded script service, if they fail on key press checks (from spec 0025)
+- Checks of read only values longer than 200 characters, and of read only `select` elements (from spec 0025)
 - A manual "Run analysis again" action for fallback analyses (from spec 0024)
 - A backfill that analyses recent runs saved before analysis status existed (from spec 0024)
 - Jira finish sync for workspace (UI) runs, which have never had it (from spec 0024)

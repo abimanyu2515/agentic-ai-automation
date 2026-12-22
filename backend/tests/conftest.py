@@ -42,6 +42,8 @@ def use_local_test_services(env) -> None:
     # Set but empty, so loading .env later can't fill them in.
     env["SUPABASE_URL"] = ""
     env["SUPABASE_SECRET_KEY"] = ""
+    # No test calls TinyFish with a real key (spec 0025).
+    env["TINYFISH_API_KEY"] = ""
 
 
 # Only to read TEST_DATABASE_URL. Runs before anything imports the settings.
@@ -614,3 +616,33 @@ def sign_in(rbac_db):
 
     yield make
     app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.fixture(autouse=True)
+def _no_script_trials():
+    """New scripts are not tried in a real browser (spec 0025). A test of trials passes `enabled=True`."""
+    from backend.services.script_trial_service import ScriptTrialService
+
+    original = ScriptTrialService.enabled
+    ScriptTrialService.enabled = property(lambda self: bool(self._enabled))
+    yield
+    ScriptTrialService.enabled = original
+
+
+@pytest.fixture(autouse=True)
+def _no_site_reads():
+    """Generation never reads the target site in a real browser (spec 0025). A test of site
+    content passes its own `SiteContentService` to `WorkflowService(site_content=...)`."""
+    from backend.services import site_content_service
+
+    class _NoSiteContent:
+        def read(self, project, test_cases):
+            return None
+
+        def forget_project(self, project_id):
+            pass
+
+    original = site_content_service.get_site_content_service
+    site_content_service.get_site_content_service = lambda: _NoSiteContent()
+    yield
+    site_content_service.get_site_content_service = original

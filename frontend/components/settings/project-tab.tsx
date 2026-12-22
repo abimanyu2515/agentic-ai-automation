@@ -170,6 +170,14 @@ function ProjectForm({ project }: { project: Project }) {
                 help="Only for a staging or disposable site where automated test submissions are safe."
               />
               <Switch
+                control={control} name="siteReader" id="project-settings-site-reader" disabled={disabled || !project.site_reader_available}
+                label="Read public pages with TinyFish"
+                help={<>
+                  Sends page addresses from this project to TinyFish, an outside service. Sign in details are never sent.
+                  {!project.site_reader_available && ' Not available: no TinyFish key is set on the server.'}
+                </>}
+              />
+              <Switch
                 control={control} name="selfHealing" id="project-settings-self-healing" disabled={disabled}
                 label="Self healing"
                 help="On by default. When every stored locator of an element fails in a run, self healing finds the element on the page, fixes the object repository when it is confident, and reruns the test case once. Unsure matches wait in the Object Repository as suggestions."

@@ -121,6 +121,8 @@ from backend.services.golden_dataset_service import (
 from backend.services.golden_scoring_jobs import NoGoldenCases, RunAlreadyGoing, get_golden_scoring_jobs
 from backend.services.golden_scoring_service import GoldenScoringService
 from backend.services.project_service import ProjectService
+from backend.services.site_content_service import get_site_content_service
+from backend.services.tinyfetch_client import tinyfetch_available
 from backend.services.workflow_service import WorkflowService
 from backend.services.grounded_playwright_service import GroundedPlaywrightScriptService
 from backend.services.script_generation_jobs import ScriptGenerationJobs
@@ -674,6 +676,8 @@ def resolve_project_response(p, all_projects=None) -> ProjectResponse:
         target_url=getattr(p, "target_url", None),
         target_username=username if username else (getattr(p, "target_username", None) if getattr(p, "target_username", None) != "vault_secured" else None),
         is_safe_test_environment=getattr(p, "is_safe_test_environment", False),
+        site_reader_enabled=bool(getattr(p, "site_reader_enabled", False)),
+        site_reader_available=tinyfetch_available(),
         bug_auto_submit=getattr(p, "bug_auto_submit", False),
         bug_auto_submit_min_confidence=getattr(p, "bug_auto_submit_min_confidence", 0.85),
         self_healing_enabled=getattr(p, "self_healing_enabled", True),
@@ -740,6 +744,8 @@ class ProjectUpdate(BaseModel):
     target_username: str | None = None
     target_password: str | None = None
     is_safe_test_environment: bool | None = None
+    # Spec 0025: TinyFish may read the project's public pages. Switching it on needs a key on the server.
+    site_reader_enabled: bool | None = None
     # Bug Reporting Agent: file drafts to Jira without review at or above this triage confidence.
     bug_auto_submit: bool | None = None
     bug_auto_submit_min_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -859,11 +865,23 @@ def update_project_settings(
     project_id: UUID,
     data: ProjectUpdate,
     user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
     authorized: bool = Depends(has_permission("Projects", "edit")),
 ):
     p = project_service.get_project(project_id)
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    previous_target_url = p.target_url
+    previous_site_reader = p.site_reader_enabled
+    if data.site_reader_enabled and not previous_site_reader and not tinyfetch_available():
+        return JSONResponse(
+            status_code=422,
+            content=ProjectConfigurationError(
+                "SITE_READER_UNAVAILABLE",
+                "Reading pages with TinyFish cannot be switched on, because no TinyFish key is set on the server.",
+                invalid_fields={"site_reader_enabled": "unavailable"},
+            ).as_detail(),
+        )
     if data.name is not None:
         p.name = data.name
     if data.description is not None:
@@ -878,6 +896,8 @@ def update_project_settings(
         p.target_url = data.target_url
     if data.is_safe_test_environment is not None:
         p.is_safe_test_environment = data.is_safe_test_environment
+    if data.site_reader_enabled is not None:
+        p.site_reader_enabled = data.site_reader_enabled
     if data.bug_auto_submit is not None:
         p.bug_auto_submit = data.bug_auto_submit
     if data.bug_auto_submit_min_confidence is not None:
@@ -924,6 +944,15 @@ def update_project_settings(
         if exc.conflicting_project_id is not None:
             detail["conflicting_project_id"] = str(exc.conflicting_project_id)
         return JSONResponse(status_code=409, content=detail)
+    if updated is not None:
+        switched = updated.site_reader_enabled != previous_site_reader
+        if switched:
+            log_audit(db, user.id, project_id, "UPDATE", "PROJECT", {
+                "site_reader_enabled": {"from": previous_site_reader, "to": updated.site_reader_enabled},
+            })
+        if updated.target_url != previous_target_url or (switched and not updated.site_reader_enabled):
+            # Pages read for the old address, or by TinyFish, are dropped (spec 0025, AC-15).
+            get_site_content_service().forget_project(project_id)
     return resolve_project_response(updated)
 
 

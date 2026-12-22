@@ -21,7 +21,7 @@ def test_test_data_columns_are_mapped_to_test_cases():
 
 class FakeRepository:
     def __init__(self, requirement):
-        self.project = SimpleNamespace(framework="playwright")
+        self.project = SimpleNamespace(id=uuid4(), framework="playwright")
         self.requirement = requirement
         self.saved_scenarios = []
         self.saved_test_cases = []
@@ -549,3 +549,47 @@ def test_generating_each_case_separately_persists_400_isolated_datasets(monkeypa
         tuple(sorted(dataset.items()))
         for dataset in all_datasets
     }) == 400
+
+
+def test_per_case_test_data_receives_the_site_content(monkeypatch):
+    """Spec 0025, AC-16: the per case path passes the site's names and fields to the agent."""
+    from backend.services.site_content_service import SiteContent, SiteField, SitePage
+
+    requirement = Requirement(title="Order", description="Order a coffee.")
+    repository = FakeRepository(requirement)
+    scenario = Scenario(requirement_id=requirement.id, scenario_name="Order", description="Order a coffee.")
+    datasets = [{"coffee": f"Blend {index}"} for index in range(20)]
+    selected_case = TestCase(
+        scenario_id=scenario.id, title="Order a coffee", steps=["Choose a coffee"], expected_result="Ordered",
+    )
+    repository.saved_scenarios = [scenario]
+    repository.saved_test_cases = [selected_case]
+    seen = {}
+
+    class StubSiteContent:
+        def read(self, project, test_cases):
+            seen["cases"] = [case.id for case in test_cases]
+            return SiteContent(pages=[SitePage(
+                url="https://shop.example.test/", names=["House Blend"],
+                fields=[SiteField(label="Coffee", options=["Espresso"])],
+            )])
+
+    class StubTestDataAgent:
+        def run(self, state):
+            seen["context"] = state.testing_context
+            state.generated_test_data = [{"test_data_id": f"TD-{i:02d}", **d} for i, d in enumerate(datasets, 1)]
+            state.test_data_report = {"sample_dataset": {"rows": state.generated_test_data}}
+            selected_case.test_data_sets = [dict(dataset) for dataset in datasets]
+            return state
+
+    monkeypatch.setattr(workflow_service_module, "get_project_repository", lambda: repository)
+    monkeypatch.setattr(workflow_service_module, "TestDataAgent", StubTestDataAgent)
+
+    workflow_service_module.WorkflowService(site_content=StubSiteContent()).generate_test_data_for_test_case(
+        project_id=requirement.id, requirement_id=requirement.id, test_case_id=selected_case.id,
+    )
+
+    assert seen["cases"] == [selected_case.id]
+    assert "<<<UNTRUSTED_SITE_CONTENT>>>" in seen["context"]["site_content"]
+    assert "House Blend" in seen["context"]["site_content"]
+    assert seen["context"]["site_fields"][0]["options"] == ["Espresso"]

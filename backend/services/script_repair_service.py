@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -285,6 +286,16 @@ def _label_script(test_case: TestCase, heal: ScriptHeal, which: str) -> None:
     stamp(test_case, "script", (heal.ai_provenance or {}).get(which))
 
 
+@dataclass(frozen=True)
+class RepairProposal:
+    """One repair: the new script, the gates it fails, or a note saying why there is none."""
+
+    script: str = ""
+    issues: list[str] = field(default_factory=list)
+    provenance: object | None = None
+    note: str = ""
+
+
 class ScriptRepairService:
     def __init__(
         self,
@@ -412,45 +423,14 @@ class ScriptRepairService:
         patterns = [re.compile(re.escape(s), re.IGNORECASE) for s in harvest.secret_values(secrets)]
         feedback = harvest._redact(feedback, patterns)
 
-        # `rejected` is what the next edit is told; `issues` belongs to `new_script`.
-        new_script, issues, rejected = "", [], []
-        new_provenance = None
-        for _ in range(EDITS_PER_ATTEMPT):
-            try:
-                generated, text = self._edit(state, stored, masked, dom_context, feedback, rejected)
-            except Exception as exc:
-                logger.warning("Script repair generation failed: test_case_id=%s error=%s", stored.id, type(exc).__name__)
-                if not new_script:
-                    state.healing_note = (
-                        f"The script repair got no usable answer from the LLM ({type(exc).__name__}), so the script "
-                        "was not changed. Check the generation LLM settings and the backend log, then run it again."
-                    )
-                    return None
-                break  # keep the first edit and its issues as the suggestion
-            try:
-                candidate = restore_datasets(text, masked.arrays)
-            except DatasetLoopError as exc:
-                # Without its rows this text is not a script, so it is never saved.
-                rejected = [f"Dataset loop: {exc}"]
-                continue
-            if candidate in (old_script, source):
-                rejected = ["The repaired script is the same as the failing one"]
-                continue
-            # AC-20, AC-30: gates.
-            rejected = self._gate_issues(project_id, stored, generated, old_script, source, candidate, dom_context)
-            if rejected is None:  # the validator is unavailable: save nothing
-                state.healing_note = (
-                    "The TypeScript checker is not available, so a repaired script can't be checked and nothing was "
-                    "changed. Run `pnpm --dir frontend install` and run it again."
-                )
-                return None
-            new_script, issues = candidate, rejected
-            new_provenance = (generated.ai_provenance or {}).get("script")
-            if not issues:
-                break
-        if not new_script:
-            state.healing_note = "The script repair found no change that keeps the test's checks and data, so the script was not changed."
+        proposal = self.propose(
+            project_id, state.requirement, stored, old_script, source, masked, dom_context, feedback
+        )
+        if proposal.note:
+            state.healing_note = proposal.note
+        if not proposal.script:
             return None  # nothing different to apply or suggest
+        new_script, issues, new_provenance = proposal.script, proposal.issues, proposal.provenance
 
         heal = ScriptHeal(
             test_case_id=stored.id,
@@ -495,6 +475,55 @@ class ScriptRepairService:
             "verified": None,
         }
 
+    def propose(
+        self, project_id, requirement, stored: TestCase, old_script: str, source: str, masked, dom_context: dict,
+        feedback: str, agent: str = "self_healing_agent",
+    ) -> RepairProposal:
+        """An edit of `source` and the gates it fails (AC-20, AC-30). Saves nothing.
+
+        Also used by the trial run of a new script (spec 0025, AC-10).
+        """
+        # `rejected` is what the next edit is told; `issues` belongs to `new_script`.
+        new_script, issues, rejected = "", [], []
+        provenance = None
+        for _ in range(EDITS_PER_ATTEMPT):
+            try:
+                generated, text = self._edit(
+                    project_id, requirement, stored, masked, dom_context, feedback, rejected, agent
+                )
+            except Exception as exc:
+                logger.warning("Script repair generation failed: test_case_id=%s error=%s", stored.id, type(exc).__name__)
+                if not new_script:
+                    return RepairProposal(note=(
+                        f"The script repair got no usable answer from the LLM ({type(exc).__name__}), so the script "
+                        "was not changed. Check the generation LLM settings and the backend log, then run it again."
+                    ))
+                break  # keep the first edit and its issues as the suggestion
+            try:
+                candidate = restore_datasets(text, masked.arrays)
+            except DatasetLoopError as exc:
+                # Without its rows this text is not a script, so it is never saved.
+                rejected = [f"Dataset loop: {exc}"]
+                continue
+            if candidate in (old_script, source):
+                rejected = ["The repaired script is the same as the failing one"]
+                continue
+            rejected = self._gate_issues(project_id, stored, generated, old_script, source, candidate, dom_context)
+            if rejected is None:  # the validator is unavailable: save nothing
+                return RepairProposal(note=(
+                    "The TypeScript checker is not available, so a repaired script can't be checked and nothing was "
+                    "changed. Run `pnpm --dir frontend install` and run it again."
+                ))
+            new_script, issues = candidate, rejected
+            provenance = (generated.ai_provenance or {}).get("script")
+            if not issues:
+                break
+        if not new_script:
+            return RepairProposal(
+                note="The script repair found no change that keeps the test's checks and data, so the script was not changed."
+            )
+        return RepairProposal(script=new_script, issues=issues, provenance=provenance)
+
     def _failed_fix(self, state, stored: TestCase) -> str | None:
         """The previous attempt's script, when it failed its rerun and the stored script is still the one it replaced."""
         entry = next((e for e in state.latest_script_heals() if e.get("test_case_id") == str(stored.id)), None)
@@ -503,7 +532,10 @@ class ScriptRepairService:
         heal = self.store.get(UUID(entry["script_heal_id"]))
         return heal.new_script if heal is not None and heal.old_script == stored.playwright_script else None
 
-    def _edit(self, state, stored: TestCase, masked, dom_context: dict, feedback: str, issues: list[str]):
+    def _edit(
+        self, project_id, requirement, stored: TestCase, masked, dom_context: dict, feedback: str,
+        issues: list[str], agent: str,
+    ):
         """One LLM edit of the masked script: (the case as the agent left it, the script text)."""
         from backend.models.state import WorkflowState
 
@@ -513,11 +545,11 @@ class ScriptRepairService:
                 + "\n".join(f"- {issue[:300]}" for issue in issues[:8])
             )
         working = stored.model_copy(deep=True)
-        # PlaywrightAgent writes the edit, but its tokens are the cost of self healing.
-        with llm_call_context(agent="self_healing_agent", project_id=state.project_id, test_case_id=stored.id):
+        # PlaywrightAgent writes the edit, but its tokens are the cost of whoever asked for it.
+        with llm_call_context(agent=agent, project_id=project_id, test_case_id=stored.id):
             out = self._agent().run(WorkflowState(
-                project_id=state.project_id,
-                requirement=state.requirement,
+                project_id=project_id,
+                requirement=requirement,
                 generated_test_cases=[working],
                 human_approved_test_case_ids=[working.id],
                 dom_context=dom_context,

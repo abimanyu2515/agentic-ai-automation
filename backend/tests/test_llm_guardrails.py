@@ -474,6 +474,26 @@ def test_structured_generate_retries_with_the_same_placeholders(masking_on):
     assert result.steps == ["Type priya@acme.io"]
 
 
+def test_a_masked_read_only_value_is_checked_and_saved_with_the_real_text(masking_on):
+    """Spec 0025, AC-30: the model sees a placeholder, the recorder and the saved line get the real text."""
+    from backend.agents.script_generator_agent import AgentDecision, playwright_line
+    from backend.services.page_extractor import PageElement
+
+    field = PageElement(ref="e5", role="textbox", name="Email", selector="#email", read_only=True,
+                        value="priya@acme.io", field=True)
+    reply = _Reply('{"action": "assert_text", "element_ref": "e5", "value": "<EMAIL_1>"}')
+    with patch.object(llm_module, "completion", return_value=reply) as fake:
+        decision = _config_service().structured_generate(
+            system="s", user=f"Page Elements:\n{field.prompt_line()}", response_model=AgentDecision,
+        )
+
+    assert "priya@acme.io" not in _sent_text(fake)
+    assert decision.value == "priya@acme.io"
+    assert playwright_line("assert_text", "#email", decision.value, read_only=True) == (
+        "await expect(page.locator('#email')).toHaveValue('priya@acme.io');"
+    )
+
+
 # covers: AC-1, AC-3
 def test_stream_chat_restores_split_text_and_tool_arguments(masking_on):
     tool_piece = SimpleNamespace(index=0, id="c1", function=SimpleNamespace(name="find", arguments='{"q": "<EMAIL_1>"}'))

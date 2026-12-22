@@ -406,3 +406,66 @@ def test_step_order_needs_step_evidence():
     script = "await page.locator('#next2').click(); await page.locator('#make').click();"
     assert validate_step_order(script, {"pages": [{"forms": [{"fields": []}]}]}) == []
     assert validate_step_order(script, None) == []
+
+
+def test_a_framed_locator_must_match_its_observed_frame_path():
+    """Spec 0025, AC-4: a framed element is observed only with its whole iframe path."""
+    from backend.services.playwright_script_validation import _validate_locators
+
+    evidence = {"pages": [{"elements": [
+        {"selector": "#pay", "match_count": 1, "frame": ["#payment"]},
+        {"selector": "#ok", "match_count": 1, "frame": ["#payment", 'iframe[title="inner"]']},
+        {"selector": "#top", "match_count": 1},
+    ]}]}
+
+    assert _validate_locators(
+        "await page.frameLocator('#payment').locator('#pay').click();\n"
+        "await page.frameLocator('#payment').frameLocator('iframe[title=\"inner\"]').locator('#ok').click();\n"
+        "await page.locator('#top').click();",
+        evidence,
+    ) == []
+    issues = _validate_locators(
+        "await page.locator('#pay').click();\n"
+        "await page.frameLocator('#other').locator('#pay').click();\n"
+        "await page.frameLocator('#payment').locator('#top').click();",
+        evidence,
+    )
+    assert issues == [
+        "Locator '#pay' in frame '#other' is not uniquely observed",
+        "Locator '#top' in frame '#payment' is not uniquely observed",
+        "Selector locator '#pay' is not uniquely observed",
+    ]
+    assert "A frame locator is not a literal path ending in a literal locator" in _validate_locators(
+        "const name = '#payment'; await page.frameLocator(name).locator('#pay').click();", evidence
+    )
+
+
+def test_a_framed_locator_with_part_of_its_frame_path_is_rejected():
+    """Spec 0025, AC-4: the inner frame alone, or the outer frame alone, is not the observed path."""
+    from backend.services.playwright_script_validation import _validate_locators
+
+    evidence = {"pages": [{"elements": [
+        {"selector": "#ok", "match_count": 1, "frame": ["#payment", 'iframe[title="inner"]']},
+    ]}]}
+
+    issues = _validate_locators(
+        "await page.frameLocator('#payment').locator('#ok').click();\n"
+        "await page.frameLocator('iframe[title=\"inner\"]').locator('#ok').click();",
+        evidence,
+    )
+
+    assert issues == [
+        "Locator '#ok' in frame '#payment' is not uniquely observed",
+        "Locator '#ok' in frame 'iframe[title=\"inner\"]' is not uniquely observed",
+    ]
+
+
+def test_a_framed_locator_that_matched_more_than_one_element_is_rejected():
+    """Spec 0025, AC-1 and AC-4: an ambiguous match is never written, also inside a frame."""
+    from backend.services.playwright_script_validation import _validate_locators
+
+    evidence = {"pages": [{"elements": [{"selector": "button", "match_count": 2, "frame": ["#payment"]}]}]}
+
+    assert _validate_locators("await page.frameLocator('#payment').locator('button').click();", evidence) == [
+        "Locator 'button' in frame '#payment' is not uniquely observed"
+    ]

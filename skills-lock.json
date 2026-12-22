@@ -110,6 +110,12 @@
       "source": "jsmastery-pro/skills",
       "sourceType": "github"
     },
+    "use-tinyfish": {
+      "source": "tinyfish-io/tinyfish-cookbook",
+      "sourceType": "github",
+      "skillPath": "skills/use-tinyfish/SKILL.md",
+      "computedHash": "6837fb2f35549ab35e31d0b7154ba88e33cb5e9c8bb6f904a97ff6bdae19c402"
+    },
     "vitest": {
       "computedHash": "",
       "skillPath": "skills/vitest/SKILL.md",

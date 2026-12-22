@@ -36,6 +36,8 @@ class ProjectDB(Base):
     target_username = Column(String(255), nullable=True)
     target_password_enc = Column(String(500), nullable=True)
     is_safe_test_environment = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    # Spec 0025: TinyFish may read the project's public pages.
+    site_reader_enabled = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     rag_dataset_id = Column(String(100), nullable=True)
     # Bug Reporting Agent: file drafts to Jira without review above this confidence.
     bug_auto_submit = Column(Boolean, nullable=False, default=False, server_default=text("false"))

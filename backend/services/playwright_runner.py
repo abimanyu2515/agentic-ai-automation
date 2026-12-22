@@ -120,6 +120,9 @@ class PlaywrightRunResult(BaseModel):
     # Spec 0014, AC-6: the script was refused before it started. Final: never
     # retried, healed, analysed by the LLM, or reported as a bug.
     blocked: bool = False
+    # How many tests started, so a caller can tell a failed test from a run where
+    # the script never loaded (spec 0025, AC-11). Skipped tests don't count.
+    tests_run: int = 0
 
 
 class PlaywrightRunnerError(Exception):
@@ -188,7 +191,9 @@ class PlaywrightRunner:
         headless: bool | None = None,
         target_url: str | None = None,
         record_video: bool = False,
+        grep: str | None = None,
     ) -> PlaywrightRunResult:
+        """`grep` is a regular expression; only tests whose title matches it run."""
         npx = shutil.which("npx")
         if npx is None:
             raise PlaywrightRunnerError(
@@ -550,6 +555,8 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
         if visual_env.get("VISUAL_CAPTURE") == "1":
             hard_timeout += (int(visual_env["VISUAL_BUDGET_MS"]) + _A11Y_HOOK_MARGIN_MS) // 1000
         args = [npx, "playwright", "test", "--config", str(config_path), "--trace=on"]
+        if grep:
+            args += ["--grep", grep]
         
         # Spec 0014, AC-1: the script never sees the server's own environment,
         # only system basics, the run's settings and the project's credentials.
@@ -614,6 +621,7 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
                     duration_seconds=float(hard_timeout),
                     error_message=f"Playwright did not finish within {hard_timeout}s and was force-killed.",
                     stdout_lines=stdout_lines,
+                    tests_run=_tests_started(stdout_lines),
                 )
 
             try:
@@ -777,7 +785,17 @@ __runnerTest.afterEach(async ({ page }, testInfo) => {
             video_path=_test_page_video(evidence.get("attachments", [])),
             trace_path=attachments.get("trace"),
             stdout_lines=stdout_lines,
+            tests_run=sum(item != "skipped" for item in statuses),
         )
+
+
+def _tests_started(stdout_lines: list[str]) -> int:
+    """The number in Playwright's "Running 1 test using 1 worker", for a run killed before its report."""
+    for line in stdout_lines:
+        match = re.search(r"\bRunning (\d+) tests? using\b", _strip_ansi(line))
+        if match:
+            return int(match.group(1))
+    return 0
 
 
 def _test_page_video(attachments: list[dict]) -> str | None:

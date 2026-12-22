@@ -281,7 +281,9 @@ Credentials are stored in encrypted vault. Password `"********"` is ignored (no 
 
 Optional switches: `is_safe_test_environment`, `bug_auto_submit` with `bug_auto_submit_min_confidence` (0 to 1), and `self_healing_enabled` (spec 0011; `true` by default, `false` turns self healing locators off for the project). `ProjectResponse` returns each of them.
 
-**Response**: `200` — `ProjectResponse`, `404` if not found.
+`site_reader_enabled` (spec 0025; `false` by default) lets TinyFish, an outside service, read the project's public pages for test data and recording. `ProjectResponse` returns it with `site_reader_available`, which is `true` when `TINYFISH_API_KEY` is set on the server. The key is never returned. Each change writes an audit entry. Switching it off, or changing `target_url`, drops the site content kept in memory.
+
+**Response**: `200` — `ProjectResponse`, `404` if not found, `422` `SITE_READER_UNAVAILABLE` when switching `site_reader_enabled` on with no key set (nothing is saved).
 
 ---
 
@@ -749,7 +751,7 @@ The data-driven path:
 2. `PlaywrightAgent` writes one template test from the case's real steps. The script holds the datasets once as an array (`const datasets = [{ id, type, data }, ...]`) and runs the template in a `for (const row of datasets)` loop. Each iteration is wrapped in `test.describe(row.id)`, so every dataset still reports as its own `TD-<id>-NN` test. Datasets whose expected outcome differs from the case's own (for example a valid row in a negative case) get a separate template and array (`acceptedDatasets` or `rejectedDatasets`), so each test asserts its real outcome.
 3. When the project is marked as a safe test environment, each template is recorded on the live target app: the steps run in a headless browser with the group's first dataset, every action is verified on the page, and the expected result is checked live. This submits real forms. When recording fails or drops a data field, or the project is not marked safe, the template comes from one LLM call grounded on a read only inspection of the target URL (nothing is submitted). If the generated script fails the locator and TypeScript checks, it is regenerated once with that feedback.
 
-The new script's `script_validation_status` is reset to `unverified`. Selenium and Cucumber keep single script generation.
+On a project marked as a safe test environment, the new script is then run once with its first dataset, and repaired once if it fails (spec 0025). `script_validation_status` is `validated`, `failed` (with a reason in `script_validation_diagnostic`; the script can still be run), or `unverified` when no trial could run. If the test case was changed during generation, the changed test case is returned and the new script is dropped. `generate-script` and its job work the same way. Selenium and Cucumber keep single script generation.
 
 **Response**: `200` — `TestCaseResponse`
 **Error**: `400` if data or script generation fails, `404` if the test case, scenario, or requirement is not found, `500` on unexpected errors.

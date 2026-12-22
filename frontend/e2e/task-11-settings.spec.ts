@@ -422,6 +422,32 @@ test.describe('master settings', () => {
     });
   });
 
+  test('reading pages with TinyFish needs a key on the server, and is saved when switched on', async ({ page }) => {
+    const { writes } = await fakeBackend(page);
+    await page.goto(`/settings/project?project=${PROJECT}`);
+    const readerSwitch = page.getByRole('checkbox', { name: 'Read public pages with TinyFish' });
+    await expect(readerSwitch).toBeDisabled();
+    await expect(page.getByText('Not available: no TinyFish key is set on the server.')).toBeVisible();
+
+    await page.route(`**/projects/${PROJECT}`, async (route) => {
+      if (route.request().method() !== 'GET' || !route.request().url().includes('/api/')) return route.fallback();
+      return route.fulfill({
+        json: {
+          id: PROJECT, name: 'Shop', description: '', line_of_business: 'general', framework: 'playwright', created_at: '2026-12-01T10:00:00Z',
+          target_url: 'https://shop.test', target_username: 'ada', is_safe_test_environment: false, self_healing_enabled: true,
+          site_reader_enabled: false, site_reader_available: true,
+        },
+      });
+    });
+    await page.reload();
+    await expect(readerSwitch).toBeEnabled();
+    await expect(readerSwitch).not.toBeChecked();
+    await readerSwitch.click();
+    await page.getByRole('button', { name: 'Save project settings' }).click();
+    await expect(page.getByText('Settings of Shop saved')).toBeVisible();
+    expect(writes.find(({ path }) => path === `/projects/${PROJECT}`)?.body).toMatchObject({ site_reader_enabled: true });
+  });
+
   test('a project is deleted only after its name is typed, and is then gone from the list', async ({ page }) => {
     const { writes, reads } = await fakeBackend(page);
     await page.goto(`/settings/project?project=${PROJECT}`);

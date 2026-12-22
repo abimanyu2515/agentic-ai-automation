@@ -4,7 +4,8 @@ from uuid import uuid4
 from backend.main import app
 from backend.database.db import SessionLocal
 from backend.database.db_models import UserDB, RoleDB, PermissionDB, RolePermissionDB
-from backend.services.auth_service import hash_password
+from backend.services.auth_service import hash_password, verify_password
+from backend.database.db_seeder import DEVELOPMENT_USER_PASSWORD
 
 client = TestClient(app)
 
@@ -19,7 +20,7 @@ def setup_db():
 def test_login_success(setup_db):
     response = client.post(
         "/api/v1/auth/login",
-        json={"email": "dev@agenticai.com", "password": "devpassword"}
+        json={"email": "dev@agenticai.com", "password": DEVELOPMENT_USER_PASSWORD}
     )
     assert response.status_code == 200
     data = response.json()
@@ -36,6 +37,34 @@ def test_login_invalid_password(setup_db):
     assert response.status_code == 401
     assert response.json()["detail"] == "Invalid email or password"
 
+
+def test_seeded_users_share_admin_password_and_include_requested_admin(setup_db):
+    emails = [
+        "dev@agenticai.com",
+        "admin@agenticai.com",
+        "pm@agenticai.com",
+        "tester@agenticai.com",
+        "stakeholder@agenticai.com",
+        "bmw250406@gmail.com",
+    ]
+    users = setup_db.query(UserDB).filter(UserDB.email.in_(emails)).all()
+    users_by_email = {user.email: user for user in users}
+
+    assert set(users_by_email) == set(emails)
+    assert all(
+        verify_password(DEVELOPMENT_USER_PASSWORD, user.password_hash)
+        for user in users
+    )
+    assert users_by_email["bmw250406@gmail.com"].role == "Admin"
+
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"email": "bmw250406@gmail.com", "password": DEVELOPMENT_USER_PASSWORD},
+    )
+    assert response.status_code == 200
+    assert response.json()["user"]["role"] == "Admin"
+
+
 def test_login_non_existent_user(setup_db):
     response = client.post(
         "/api/v1/auth/login",
@@ -46,7 +75,7 @@ def test_login_non_existent_user(setup_db):
 def test_token_refresh(setup_db):
     login_response = client.post(
         "/api/v1/auth/login",
-        json={"email": "dev@agenticai.com", "password": "devpassword"}
+        json={"email": "dev@agenticai.com", "password": DEVELOPMENT_USER_PASSWORD}
     )
     refresh_token = login_response.json()["refresh_token"]
 
@@ -68,7 +97,7 @@ def test_admin_list_users_forbidden(setup_db):
     # Log in as a stakeholder who has restricted permissions
     login_response = client.post(
         "/api/v1/auth/login",
-        json={"email": "stakeholder@agenticai.com", "password": "stakeholderpassword"}
+        json={"email": "stakeholder@agenticai.com", "password": DEVELOPMENT_USER_PASSWORD}
     )
     token = login_response.json()["access_token"]
 
@@ -80,7 +109,7 @@ def test_admin_list_users_success(setup_db):
     # Log in as Superadmin
     login_response = client.post(
         "/api/v1/auth/login",
-        json={"email": "dev@agenticai.com", "password": "devpassword"}
+        json={"email": "dev@agenticai.com", "password": DEVELOPMENT_USER_PASSWORD}
     )
     token = login_response.json()["access_token"]
 
@@ -94,7 +123,7 @@ def test_admin_list_users_success(setup_db):
 def test_admin_roles_and_permissions(setup_db):
     login_response = client.post(
         "/api/v1/auth/login",
-        json={"email": "dev@agenticai.com", "password": "devpassword"}
+        json={"email": "dev@agenticai.com", "password": DEVELOPMENT_USER_PASSWORD}
     )
     token = login_response.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
@@ -129,7 +158,7 @@ def test_admin_roles_and_permissions(setup_db):
 def test_audit_logs_retrieval(setup_db):
     login_response = client.post(
         "/api/v1/auth/login",
-        json={"email": "dev@agenticai.com", "password": "devpassword"}
+        json={"email": "dev@agenticai.com", "password": DEVELOPMENT_USER_PASSWORD}
     )
     token = login_response.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}

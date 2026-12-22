@@ -4,6 +4,7 @@ from backend.services.auth_service import hash_password
 from backend.config.settings import get_settings
 
 DEFAULT_ROLES = ["Superadmin", "Admin", "Project Manager", "Tester", "Stakeholder"]
+DEVELOPMENT_USER_PASSWORD = "admin123"
 
 MODULES = ["Dashboard", "Requirements", "Scenarios", "TestCases", "Playwright", "Executions", "Reports", "Settings", "Users", "Roles", "Permissions", "Projects", "ObjectRepository", "TokenUsage", "Knowledge", "GoldenDataset"]
 ACTIONS = ["view", "create", "edit", "delete", "approve"]
@@ -119,18 +120,19 @@ def seed_database(db: Session) -> None:
     # 4. Seed Development Users
     if settings.app_env in ["development", "testing"]:
         dev_users = [
-            {"email": "dev@agenticai.com", "name": "Admin", "pass": "devpassword", "role": "Admin"},
-            {"email": "admin@agenticai.com", "name": "Superadmin", "pass": "admin123", "role": "Superadmin"},
-            {"email": "pm@agenticai.com", "name": "Project Manager User", "pass": "pmpassword", "role": "Project Manager"},
-            {"email": "tester@agenticai.com", "name": "Tester User", "pass": "testerpassword", "role": "Tester"},
-            {"email": "stakeholder@agenticai.com", "name": "Stakeholder User", "pass": "stakeholderpassword", "role": "Stakeholder"}
+            {"email": "dev@agenticai.com", "name": "Admin", "role": "Admin"},
+            {"email": "admin@agenticai.com", "name": "Superadmin", "role": "Superadmin"},
+            {"email": "pm@agenticai.com", "name": "Project Manager User", "role": "Project Manager"},
+            {"email": "tester@agenticai.com", "name": "Tester User", "role": "Tester"},
+            {"email": "stakeholder@agenticai.com", "name": "Stakeholder User", "role": "Stakeholder"},
+            {"email": "bmw250406@gmail.com", "name": "Admin User", "role": "Admin"},
         ]
         for du in dev_users:
             exists = db.query(UserDB).filter(UserDB.email == du["email"]).first()
             if not exists:
                 user = UserDB(
                     email=du["email"],
-                    password_hash=hash_password(du["pass"]),
+                    password_hash=hash_password(DEVELOPMENT_USER_PASSWORD),
                     full_name=du["name"],
                     role=du["role"],
                     is_active=True
@@ -139,7 +141,7 @@ def seed_database(db: Session) -> None:
             else:
                 # Keep the documented development accounts usable after an
                 # existing database is reused between application restarts.
-                exists.password_hash = hash_password(du["pass"])
+                exists.password_hash = hash_password(DEVELOPMENT_USER_PASSWORD)
                 exists.role = du["role"]
                 exists.full_name = du["name"]
                 exists.is_active = True

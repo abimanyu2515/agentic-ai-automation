@@ -362,7 +362,18 @@ def test_creating_several_requirements_keeps_every_one(client):
     assert len({r["requirement_id"] for r in reqs}) == 3
 
 
-def test_get_and_write_settings(client, monkeypatch):
+def test_get_and_write_settings(client, monkeypatch, request):
+    # The route writes the real file, so a developer's saved settings are put back afterwards.
+    override_path = Path(__file__).parent.parent / "config" / "override.yaml"
+    saved = override_path.read_bytes() if override_path.exists() else None
+
+    def restore():
+        if saved is None:
+            override_path.unlink(missing_ok=True)
+        else:
+            override_path.write_bytes(saved)
+
+    request.addfinalizer(restore)
     # Temporarily remove env overrides so PUT settings can be verified
     monkeypatch.delenv("LLM_PROVIDER", raising=False)
     monkeypatch.delenv("LLM_MODEL", raising=False)
@@ -392,10 +403,7 @@ def test_get_and_write_settings(client, monkeypatch):
     assert updated_cfg["llm"]["provider"] == "ollama"
     assert updated_cfg["llm"]["temperature"] == 0.5
 
-    # Cleanup settings override.yaml if created
-    override_path = Path(__file__).parent.parent / "config" / "override.yaml"
-    if override_path.exists():
-        os.remove(override_path)
+    restore()
     get_settings.cache_clear()
 
 
