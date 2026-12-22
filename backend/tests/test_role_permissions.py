@@ -102,9 +102,11 @@ def test_the_session_still_works_after_a_refused_update(world, role):
 
 
 def _headers_for(user):
-    from backend.services.auth_service import create_access_token
+    from sqlalchemy.orm import object_session
 
-    return {"Authorization": f"Bearer {create_access_token(data={'sub': user.email, 'role': user.role})}"}
+    from backend.services.auth_service import create_session
+
+    return {"Authorization": f"Bearer {create_session(object_session(user), user.id)}"}
 
 
 @pytest.mark.parametrize("role_name", ["Tester", "Project Manager"])
@@ -159,17 +161,17 @@ def test_the_audit_entry_names_the_role_and_the_caller(world, role):
     })
 
     [entry] = _audits(world, role)
-    admin_email = _email_from(world["headers"])
+    admin_email = _email_from(world)
     assert entry.action == "UPDATE"
     assert entry.project_id is None
     assert entry.user_id == world["db"].query(UserDB).filter(UserDB.email == admin_email).one().id
     assert entry.field_changes == {"role_name": role.name, "permission_count": 1}
 
 
-def _email_from(headers):
-    from backend.services.auth_service import ACCESS, decode_token
+def _email_from(world):
+    from backend.dependencies.auth_dependencies import session_user
 
-    return decode_token(headers["Authorization"].split()[1], ACCESS)["sub"]
+    return session_user(world["db"], world["headers"]["Authorization"].split()[1]).email
 
 
 # ---------------------------------------------------------------- replace_role_permissions

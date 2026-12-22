@@ -498,7 +498,7 @@ def roles_db():
         # assigns users to JSON store projects that have no projects row.
         conn.execute(text("PRAGMA foreign_keys=OFF"))
     # Only the auth tables: the full schema has Postgres only defaults.
-    auth_tables = ["users", "roles", "permissions", "role_permissions", "project_users"]
+    auth_tables = ["users", "auth_sessions", "auth_accounts", "roles", "permissions", "role_permissions", "project_users"]
     Base.metadata.create_all(engine, tables=[Base.metadata.tables[name] for name in auth_tables])
     session = sessionmaker(bind=engine)()
     seed_database(session)

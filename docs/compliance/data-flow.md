@@ -24,6 +24,8 @@ flowchart LR
         ragflow["RAGFlow"]
         jira_out["Jira"]
         smtp["SMTP email"]
+        resend["Resend<br>(sign in emails)"]
+        oauth["Google, GitHub<br>(when configured)"]
         tinyfish["TinyFish<br>(per project, off by default)"]
         supabase[("Supabase database<br>(when configured)")]
         supabase_files[("Supabase Storage<br>(when configured)")]
@@ -31,6 +33,10 @@ flowchart LR
     end
 
     users -- "requirements, chat, edits, approvals" --> api
+    users -- "sign up, sign in" --> workspace
+    workspace <-- "sign in with Google or GitHub" --> oauth
+    workspace -- "confirm and reset links, sign up requests" --> resend
+    api -- "approve or reject decisions" --> resend
     jira_in -- "stories, issues" --> api
     uploads --> api
     api <--> store
@@ -67,6 +73,9 @@ flowchart LR
 | Backend → RAGFlow | Uploaded knowledge files and requirement text as uploaded; search queries (including the failure analysis search for UI and batch failures, spec 0024) | Yes, whatever the files contain | No |
 | Backend → Jira | Bug reports and stories written by agents, comments, screenshots as attachments, reviewer name, assignee email; one failure analysis comment per analysed run with the category and confidence only, never the root cause or page text (spec 0024) | Yes | No |
 | Backend → SMTP email | Recipient email addresses, project and test case names, healing summaries | Yes: recipient addresses | No |
+| Users → Next.js app (Better Auth, spec 0027) | Name, email, and password at sign up; email and password at sign in. Passwords are stored only as scrypt hashes | Yes | Not applicable (stays on the server) |
+| Next.js app ↔ Google, GitHub | The OAuth sign in exchange; they return name, email, picture, and an access token | Yes | No |
+| Next.js app and backend → Resend | Recipient email and name, one time confirm and reset links, the name and email of a sign up request (to Admins and Superadmins), and the approve or reject decision | Yes | No |
 | Backend → TinyFish (only when a project editor switched TinyFetch on, and a key is set) | Addresses of the project's public pages, without query string, fragment, or user information (spec 0025). Never credentials, test data, or requirement text | Only if a page's path holds it | No; a page whose address is not allowed is not sent |
 | TinyFish → backend | The public content of those pages: headings, link text, list items, dropdown options, and field rules are kept in memory for 1 hour. Field values are dropped | Yes, whatever the public pages show | Not applicable; masked before it reaches an LLM provider |
 | Backend ↔ workspace | Run requests, execution status, settings, credentials for one run (loopback only) | Yes: test account credentials | No; never leaves the server |

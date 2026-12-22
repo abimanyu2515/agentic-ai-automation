@@ -56,7 +56,7 @@ async function fakeBackend(page: Page, { permissions = EVERYTHING, broken = [], 
   let release = () => {};
   const generated = new Promise<void>((resolve) => { release = resolve; });
 
-  await page.context().addCookies([{ name: 'agentic_access', value: 'made-up', url: 'http://localhost' }]);
+  await page.context().addCookies([{ name: 'better-auth.session_token', value: 'made-up', url: 'http://localhost' }]);
   await page.route('**/api/backend-status', (route) => route.fulfill({ json: { reachable: true } }));
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -68,7 +68,6 @@ async function fakeBackend(page: Page, { permissions = EVERYTHING, broken = [], 
 
     if (path === '/auth/me') return route.fulfill({ json: { id: 'u1', email: 'a@b.c', full_name: 'Ada Tester', role: 'Tester', permissions } });
     if (path === '/auth/authorize') return route.fulfill({ json: { project_id: PROJECT } });
-    if (path === '/auth/refresh') return route.fulfill({ json: {} });
     const project = {
       id: PROJECT, name: 'Shop', description: '', line_of_business: 'general', framework: 'playwright', created_at: '2026-12-01T10:00:00Z',
       target_url: null, is_safe_test_environment: isSafe,

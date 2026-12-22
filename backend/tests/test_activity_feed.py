@@ -68,8 +68,13 @@ def feed_db():
 def feed_on_rbac(rbac_db):
     """Adds the feed tables to the signed in users' database, so a route reads
     the rows that record_feed_event wrote, and drops them afterwards."""
+    from sqlalchemy import inspect
+
     engine = rbac_db.get_bind()
-    tables = [Base.metadata.tables[name] for name in FEED_TABLES]
+    existing = set(inspect(engine).get_table_names())
+    # Drop only what this fixture adds: rbac_db already holds some feed
+    # tables (projects, audit_logs) that later tests rely on.
+    tables = [Base.metadata.tables[name] for name in FEED_TABLES if name not in existing]
     Base.metadata.create_all(engine, tables=tables)
     previous = _use_factory(sessionmaker(bind=engine))
     yield rbac_db
@@ -531,7 +536,7 @@ def test_paging_on_postgresql():
     engine = create_engine(os.environ["TEST_DATABASE_URL"])
     if engine.dialect.name != "postgresql":
         pytest.skip("TEST_DATABASE_URL is not PostgreSQL")
-    Base.metadata.create_all(engine, tables=[Base.metadata.tables[name] for name in ["users", *FEED_TABLES]])
+    Base.metadata.create_all(engine, tables=[Base.metadata.tables[name] for name in ["users", "auth_sessions", "auth_accounts", *FEED_TABLES]])
     session = sessionmaker(bind=engine)()
     project_id = uuid4()
     try:

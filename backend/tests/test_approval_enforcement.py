@@ -619,7 +619,7 @@ def test_the_audit_entry_survives_a_project_that_has_no_sql_row(tmp_path):
     from backend.services.audit_service import log_audit
 
     engine = create_engine(f"sqlite:///{tmp_path / 'audit.db'}")
-    Base.metadata.create_all(engine, tables=[Base.metadata.tables[n] for n in ("users", "projects", "audit_logs")])
+    Base.metadata.create_all(engine, tables=[Base.metadata.tables[n] for n in ("users", "auth_sessions", "auth_accounts", "projects", "audit_logs")])
     project_id = uuid4()
     with Session(engine) as db:
         log_audit(db, None, project_id, "APPROVE", "TESTCASE", {"new_status": "approved"})

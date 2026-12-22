@@ -53,7 +53,7 @@ async function fakeBackend(page: Page, { permissions = EVERYTHING, actions = ['v
     element('el-2', 'pg-cart', 'cart.checkout', 'healthy', { latest_heal: heal() }),
   ];
 
-  await page.context().addCookies([{ name: 'agentic_access', value: 'made-up', url: 'http://localhost' }]);
+  await page.context().addCookies([{ name: 'better-auth.session_token', value: 'made-up', url: 'http://localhost' }]);
   await page.route('**/api/backend-status', (route) => route.fulfill({ json: { reachable: true } }));
   await page.route('**/api/status?*', (route) => route.fulfill({ json: { executions: [], queue: [], current: null, busy: false, workspaceIds: [] } }));
   await page.route('**/api/v1/**', async (route) => {

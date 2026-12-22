@@ -28,7 +28,7 @@ async function fakeBackend(page: Page, { chatEnabled = true, reply }: Fake = {})
   const sent: { path: string; body: any }[] = [];
   let actionStatus = 'proposed';
 
-  await page.context().addCookies([{ name: 'agentic_access', value: 'made-up', url: 'http://localhost' }]);
+  await page.context().addCookies([{ name: 'better-auth.session_token', value: 'made-up', url: 'http://localhost' }]);
   // Under `next dev`, a saved dev tools position can put its badge over the chat button.
   await page.addInitScript(() => {
     document.addEventListener('DOMContentLoaded', () => {

@@ -30,6 +30,39 @@
     "timestamp",
     "user_id"
   ],
+  "auth_accounts": [
+    "access_token",
+    "access_token_expires_at",
+    "account_id",
+    "created_at",
+    "id",
+    "id_token",
+    "password",
+    "provider_id",
+    "refresh_token",
+    "refresh_token_expires_at",
+    "scope",
+    "updated_at",
+    "user_id"
+  ],
+  "auth_sessions": [
+    "created_at",
+    "expires_at",
+    "id",
+    "ip_address",
+    "token",
+    "updated_at",
+    "user_agent",
+    "user_id"
+  ],
+  "auth_verifications": [
+    "created_at",
+    "expires_at",
+    "id",
+    "identifier",
+    "updated_at",
+    "value"
+  ],
   "bug_reports": [
     "accessibility_report_id",
     "created_at",

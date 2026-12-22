@@ -3,19 +3,62 @@ from uuid import uuid4
 from sqlalchemy import BigInteger, Column, String, Text, Float, Boolean, DateTime, ForeignKey, Integer, JSON, UniqueConstraint, Index, CheckConstraint, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
+from sqlalchemy.types import TypeDecorator
 from backend.database.db import Base
 
+
+class AuthDateTime(TypeDecorator):
+    """A timestamp that Better Auth (spec 0027) and SQLAlchemy both write.
+    PostgreSQL: a plain `timestamptz`. SQLite: text, because Better Auth writes
+    ISO strings there (`2026-12-22T10:00:00.000Z`), which SQLAlchemy's own
+    DateTime can't read. Values read back are always aware, in UTC."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "sqlite":
+            return dialect.type_descriptor(String(40))
+        return dialect.type_descriptor(DateTime(timezone=True))
+
+    def process_bind_param(self, value, dialect):
+        if value is None or dialect.name != "sqlite":
+            return value
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        if isinstance(value, (int, float)):
+            value = datetime.fromtimestamp(value / 1000, tz=timezone.utc)
+        elif isinstance(value, str):
+            value = datetime.fromisoformat(value)
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
 class UserDB(Base):
+    """Also Better Auth's user model (spec 0027): see `user.fields` in
+    frontend/lib/auth/server.ts. Better Auth creates rows on sign up."""
     __tablename__ = "users"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     email = Column(String(255), unique=True, nullable=False, index=True)
-    password_hash = Column(String(255), nullable=False)
+    # Unused since spec 0027: passwords live in auth_accounts. Kept, and written
+    # as "", because an older SQLite fallback file still has it NOT NULL.
+    password_hash = Column(String(255), nullable=True, default="")
     full_name = Column(String(200), nullable=True)
     role = Column(String(50), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
-    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
+    email_verified = Column(Boolean, default=False, nullable=False)
+    image = Column(Text, nullable=True)
+    # Better Auth writes "pending" on every sign up, until an Admin approves it;
+    # a rejected user is deleted. Rows the backend makes itself (local seed
+    # users, tests) are approved. PostgreSQL's server default is "pending".
+    approval_status = Column(String(20), default="approved", nullable=False)
+    created_at = Column(AuthDateTime(), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(AuthDateTime(), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
 
     projects = relationship("ProjectDB", back_populates="owner", foreign_keys="[ProjectDB.owner_id]")
     project_associations = relationship("ProjectUserDB", back_populates="user", cascade="all, delete-orphan")
@@ -466,14 +509,53 @@ class ProjectUserDB(Base):
     role = relationship("RoleDB")
 
 
-class RefreshTokenDB(Base):
-    __tablename__ = "refresh_tokens"
+# Better Auth tables (spec 0027). The Next.js app writes them; FastAPI only
+# reads sessions. Column names match the `fields` maps in frontend/lib/auth/server.ts.
+
+
+class AuthSessionDB(Base):
+    __tablename__ = "auth_sessions"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    token = Column(String(500), unique=True, nullable=False, index=True)
-    expires_at = Column(DateTime(timezone=True), nullable=False)
-    revoked = Column(Boolean, default=False, nullable=False)
+    token = Column(String(255), unique=True, nullable=False, index=True)
+    expires_at = Column(AuthDateTime(), nullable=False)
+    ip_address = Column(String(100), nullable=True)
+    user_agent = Column(Text, nullable=True)
+    created_at = Column(AuthDateTime(), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(AuthDateTime(), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class AuthAccountDB(Base):
+    """One sign in method of a user: `credential` (email and password, scrypt
+    hash in `password`), `google`, or `github`."""
+    __tablename__ = "auth_accounts"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    account_id = Column(String(255), nullable=False)
+    provider_id = Column(String(50), nullable=False)
+    access_token = Column(Text, nullable=True)
+    refresh_token = Column(Text, nullable=True)
+    id_token = Column(Text, nullable=True)
+    access_token_expires_at = Column(AuthDateTime(), nullable=True)
+    refresh_token_expires_at = Column(AuthDateTime(), nullable=True)
+    scope = Column(Text, nullable=True)
+    password = Column(Text, nullable=True)
+    created_at = Column(AuthDateTime(), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(AuthDateTime(), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class AuthVerificationDB(Base):
+    """Email verification and password reset tokens."""
+    __tablename__ = "auth_verifications"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    identifier = Column(String(255), nullable=False, index=True)
+    value = Column(Text, nullable=False)
+    expires_at = Column(AuthDateTime(), nullable=False)
+    created_at = Column(AuthDateTime(), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(AuthDateTime(), default=lambda: datetime.now(timezone.utc), nullable=False)
 
 
 class AuditLogDB(Base):

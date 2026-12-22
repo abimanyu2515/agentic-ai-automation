@@ -29,7 +29,7 @@ async function fakeBackend(page: Page) {
   let detailReads = 0;
   let cases = [golden('g1', 'GD-001'), golden('g2', 'GD-002', 'manual'), golden('g3', 'GD-003', 'promote')];
 
-  await page.context().addCookies([{ name: 'agentic_access', value: 'made-up', url: 'http://localhost' }]);
+  await page.context().addCookies([{ name: 'better-auth.session_token', value: 'made-up', url: 'http://localhost' }]);
   await page.route('**/api/backend-status', (route) => route.fulfill({ json: { reachable: true } }));
   await page.route('**/api/status?*', (route) => route.fulfill({ json: { executions: [], queue: [], current: null, busy: false, workspaceIds: [] } }));
   await page.route('**/api/v1/**', async (route) => {
@@ -42,7 +42,6 @@ async function fakeBackend(page: Page) {
 
     if (path === '/auth/me') return route.fulfill({ json: { id: 'u1', email: 'a@b.c', full_name: 'Ada Tester', role: 'Tester', permissions: PERMISSIONS } });
     if (path === '/auth/authorize') return route.fulfill({ json: { project_id: PROJECT } });
-    if (path === '/auth/refresh') return route.fulfill({ json: {} });
     const project = {
       id: PROJECT, name: 'Shop', description: '', line_of_business: 'general', framework: 'playwright', created_at: '2026-12-01T10:00:00Z',
       target_url: null, is_safe_test_environment: false, self_healing_enabled: true, jira_project_key: 'SHOP',

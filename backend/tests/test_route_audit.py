@@ -29,12 +29,9 @@ def _is_identity(call) -> bool:
     return call in IDENTITY_DEPENDENCIES or getattr(call, "workspace_or_user", False)
 
 
-# Open by design: you can't sign in if signing in needs a login. The GET
-# part of this list starts empty (spec 0020, AC-14).
-ALLOWED_OPEN = {
-    ("POST", "/api/v1/auth/login"),
-    ("POST", "/api/v1/auth/refresh"),
-}
+# Sign in is Better Auth's, in the Next.js app (spec 0027), so FastAPI has
+# no open route. The GET part of this list starts empty (spec 0020, AC-14).
+ALLOWED_OPEN: set[tuple[str, str]] = set()
 
 # Routes still open while a spec is being built (see the module docstring).
 PENDING: set[tuple[str, str]] = set()

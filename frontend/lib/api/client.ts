@@ -1,5 +1,5 @@
 // Every request of the app goes through here, to FastAPI and to the Next.js
-// routes, so they share one login refresh (spec 0014, AC-6). The login itself is
+// routes, so they share one session check (spec 0014, AC-6; spec 0027). The login itself is
 // in cookies that scripts cannot read. No token is stored or read here.
 
 export class ApiError extends Error {
@@ -48,18 +48,25 @@ let refreshing: Promise<boolean> | null = null;
 // after it is repeated without a second refresh.
 let refreshes = 0;
 
-/** Refresh the login once, however many requests ask at the same time. */
+/** Better Auth's session check (spec 0027). It also extends a session that is in use. */
+export const SESSION_PATH = '/api/auth/get-session';
+
+/** Check the login once, however many requests ask at the same time. True when it still holds. */
 export function refreshLogin(): Promise<boolean> {
   refreshing ??= (async () => {
     try {
-      const response = await fetch('/api/v1/auth/refresh', { method: 'POST' });
+      const response = await fetch(SESSION_PATH, { cache: 'no-store' });
       if (response.ok) {
-        refreshes += 1;
-        announce('signed-in');
-        return true;
-      }
-      // Only a 401 ends the login. A backend that is down does not.
-      if (response.status === 401) announce('signed-out');
+        // Better Auth answers 200 with null when there is no session.
+        const body = await response.json().catch(() => null);
+        if (body?.session) {
+          refreshes += 1;
+          announce('signed-in');
+          return true;
+        }
+        announce('signed-out');
+      } else if (response.status === 401) announce('signed-out');
+      // A server that is down does not end the login.
       else if (response.status >= 500) reportTrouble();
     } catch {
       reportTrouble();
@@ -115,8 +122,8 @@ async function request(path: string, { method = 'GET', json, body: form, headers
 
   const before = refreshes;
   let response = await send(path, init);
-  // A wrong password is also a 401, and no refresh can fix it.
-  if (response.status === 401 && path !== '/api/v1/auth/login') {
+  // Sign in itself is Better Auth's (/api/auth/*), so every 401 here means the login may have ended.
+  if (response.status === 401 && !path.startsWith('/api/auth/')) {
     if (refreshes !== before || (await refreshLogin())) response = await send(path, init);
   }
 
