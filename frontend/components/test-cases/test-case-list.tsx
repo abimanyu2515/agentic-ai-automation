@@ -63,7 +63,7 @@ export function TestCaseList(props: ListProps) {
   // Deciding needs the approve permission as well as the edit one (spec 0015, AC-6).
   const canDecide = useCanDecide();
   const section = useRef<HTMLElement>(null);
-  // A reviewer's reason for one reject, sent with it (spec 0027).
+  // A reviewer's reason for one reject, sent with it (spec 0028).
   const feedbackFor = useRef(new Map<string, string>());
 
   const { selected, select, reasons, isSaving, decide } = useDecisions({

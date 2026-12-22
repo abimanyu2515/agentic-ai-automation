@@ -21,7 +21,7 @@ export interface Settings {
   browser: { type: string; headless: boolean };
   rag: { enabled: boolean; vector_db_provider: string; ragflow_api_base: string; ragflow_api_key_set: boolean };
   evaluation: { duplicate_similarity_threshold: number; relevance_rejection_threshold: number };
-  /** Score, refine, and rescore generated output before review (spec 0027). Missing from older servers. */
+  /** Score, refine, and rescore generated output before review (spec 0028). Missing from older servers. */
   refinement?: Refinement;
   jira: {
     base_url: string; email: string; api_token: string; project_key: string; default_issue_type: string;

@@ -22,12 +22,12 @@ export interface Scenario {
   last_jira_sync_status?: string | null;
   /** `content` (spec 0017). */
   ai_provenance?: ProvenanceMap;
-  /** The quality check before review (spec 0027). */
+  /** The quality check before review (spec 0028). */
   quality_report?: QualityReport | null;
 }
 
 export type ScenarioChange = Partial<Pick<Scenario, 'scenario_name' | 'description' | 'priority' | 'approved' | 'rejected'>> & {
-  /** What the reviewer wants changed; teaches later generations (spec 0027). */
+  /** What the reviewer wants changed; teaches later generations (spec 0028). */
   feedback?: string;
 };
 

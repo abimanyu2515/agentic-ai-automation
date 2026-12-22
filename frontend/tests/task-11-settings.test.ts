@@ -348,7 +348,7 @@ describe('storage card', () => {
   });
 });
 
-describe('quality refinement settings (spec 0027)', () => {
+describe('quality refinement settings (spec 0028)', () => {
   test('a server without refinement settings fills the form with the defaults', () => {
     const values = generalValues(settings);
     expect(values.refineEnabled).toBe('true');

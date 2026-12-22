@@ -1,4 +1,4 @@
-// The quality check of generated output before review (spec 0027). Filled by the backend.
+// The quality check of generated output before review (spec 0028). Filled by the backend.
 
 export type StopReason = 'target_reached' | 'no_improvement' | 'max_iterations' | 'time_budget' | 'error' | 'score_only';
 

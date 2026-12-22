@@ -12,7 +12,7 @@ class ScenarioUpdate(BaseModel):
     priority: Priority | None = None
     approved: bool | None = None
     rejected: bool | None = None
-    # What the reviewer wants changed; kept as feedback for later generations (spec 0027).
+    # What the reviewer wants changed; kept as feedback for later generations (spec 0028).
     feedback: str | None = Field(default=None, max_length=1000)
 
 
@@ -40,5 +40,5 @@ class ScenarioResponse(BaseModel):
     last_jira_sync_status: str | None = None
     last_jira_sync_error: str | None = None
     jira_sync_retry_count: int = 0
-    # Spec 0027: score before and after refinement; null when it did not run.
+    # Spec 0028: score before and after refinement; null when it did not run.
     quality_report: QualityReport | None = None

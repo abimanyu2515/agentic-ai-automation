@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { type QualityReport, qualityText } from '../lib/quality';
 
-// Spec 0027: the quality badge of generated output.
+// Spec 0028: the quality badge of generated output.
 const refined: QualityReport = {
   initial_score: 71.6,
   final_score: 96.2,

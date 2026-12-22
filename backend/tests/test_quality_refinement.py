@@ -1,4 +1,4 @@
-"""Quality refinement before review (spec 0027): the loop's stop rules, the
+"""Quality refinement before review (spec 0028): the loop's stop rules, the
 artifact adapters, each generator's hook, and reviewer feedback capture and reuse.
 
 The judge and refiner are local fakes. An item's text carries a version
@@ -541,7 +541,7 @@ def test_a_script_edit_keeps_the_changed_lines(project_world, feedback_store, mo
 
 
 class _EditJudge:
-    """Scores every script it sees, and remembers them (spec 0027, AC-8b)."""
+    """Scores every script it sees, and remembers them (spec 0028, AC-8b)."""
 
     def __init__(self, score, during=None):
         self.score, self.seen, self.during = score, [], during
@@ -725,7 +725,7 @@ def test_a_new_script_is_refined_and_its_report_reaches_the_test_case(stub_llm_s
 
 
 def test_rubrics_never_ask_for_values_the_requirement_does_not_give():
-    """Live test of spec 0027: a judge that rewarded "specific" data made the
+    """Live test of spec 0028: a judge that rewarded "specific" data made the
     refiner invent a product and a price. Judges and refiners forbid it."""
     from pathlib import Path
 

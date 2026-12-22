@@ -252,12 +252,12 @@ class ScenarioAgent(BaseAgent):
         self.llm_service = llm_service or LLMService(role="analysis", agent="scenario_agent")
         self.scenario_count = scenario_count
         self.existing_scenarios = existing_scenarios or []
-        # Spec 0027: score and refine before review; injected in tests.
+        # Spec 0028: score and refine before review; injected in tests.
         self.refiner = refiner
         self.feedback = feedback
 
     def _refine(self, state: WorkflowState, scenarios: list[Scenario], lessons: str) -> list[Scenario]:
-        """Spec 0027: the best version of each scenario, with its quality report."""
+        """Spec 0028: the best version of each scenario, with its quality report."""
         refiner = self.refiner or get_quality_refinement_service()
         outcome = refiner.optimize(
             scenarios, ScenarioAdapter(state.requirement), self.llm_service, RefinementContext(lessons=lessons),

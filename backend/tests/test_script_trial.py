@@ -327,7 +327,7 @@ def test_the_runner_passes_grep_only_when_asked(monkeypatch, tmp_path):
 
 
 def test_a_refined_script_is_tried_once_and_the_case_keeps_its_own_script(tmp_path):
-    """Spec 0027, AC-8a: `passes` runs the candidate, never repairs, sets no field."""
+    """Spec 0028, AC-8a: `passes` runs the candidate, never repairs, sets no field."""
     world = _World(tmp_path)
     runner = _Runner(PASS, FAIL, root=world.root)
     service = ScriptTrialService(world.repo, runner=runner, artifacts_root=world.root, enabled=True)

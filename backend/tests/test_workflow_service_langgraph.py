@@ -805,7 +805,7 @@ def test_live_verified_generator_gets_the_site_content():
 
 
 class _ScriptJudge:
-    """Scores every script it sees, and counts the calls (spec 0027)."""
+    """Scores every script it sees, and counts the calls (spec 0028)."""
 
     def __init__(self, score):
         self.score, self.calls = score, 0
@@ -830,7 +830,7 @@ async def _recorder(target_url, steps, test_title, username=None, password=None,
 
 
 class _ScoresJudge:
-    """Gives the scores in turn, one per judge call (spec 0027)."""
+    """Gives the scores in turn, one per judge call (spec 0028)."""
 
     def __init__(self, *scores):
         self.scores, self.calls = list(scores), 0
@@ -887,7 +887,7 @@ def _recorded_refinement(judge, trial):
 
 
 def test_a_verified_recorded_script_is_refined_and_the_rewrite_kept_once_its_trial_passes():
-    """Spec 0027, AC-8a: a rewrite that scores higher and passes its own trial run replaces the recording."""
+    """Spec 0028, AC-8a: a rewrite that scores higher and passes its own trial run replaces the recording."""
     from backend.models.quality import StopReason
 
     trial = _PassedTrial(refined_passes=True)
@@ -926,7 +926,7 @@ def test_a_rewrite_that_scores_no_higher_is_never_tried_on_the_site():
 
 
 def test_a_recorded_script_is_scored_but_kept_exactly_as_recorded():
-    """Spec 0027, AC-8a: a recording that did not pass a trial (conftest turns
+    """Spec 0028, AC-8a: a recording that did not pass a trial (conftest turns
     trials off) has nothing to check a rewrite against: one judge call, no
     refine call, the script unchanged."""
     from backend.models.quality import StopReason

@@ -129,7 +129,7 @@ Spec 0020. Every `GET` route checks its caller too: `401` without a login (a Bea
 | `/projects/{id}/requirements` | `Requirements.view` | access |
 | `/projects/{id}/scenarios`, `/scenarios/{sid}/notes` | `Scenarios.view` | access; notes resolve the project from the scenario |
 | `/projects/{id}/testcases` | `TestCases.view` | access; or the secret |
-| `/projects/{id}/generation-feedback` | `TestCases.view` | access (spec 0027) |
+| `/projects/{id}/generation-feedback` | `TestCases.view` | access (spec 0028) |
 | `/projects/{id}/testcases/{tid}`, `/testcases/script-heals`, `/testcases/golden-dataset-comparison`, `/testcases/{tid}/notes` | `TestCases.view` | access, owns the test case |
 | `/projects/{id}/golden-cases`, `/golden-cases/template.csv`, `/golden-scoring-runs/{run_id}` | `GoldenDataset.view` | access; a run of another project is `404` |
 | `/playwright/workspace?project_id=` | `TestCases.view` | project from the query; or the secret. In `test_case_ids` an unknown or foreign ID is skipped; a single foreign `test_case_id` is `404` |
@@ -483,7 +483,7 @@ Used for approval, rejection, or content edits.
 }
 ```
 
-**Reviewer feedback (spec 0027)**: an approve or reject, and an edit of `scenario_name` or `description`, is stored as generation feedback with `feedback` as its reason. A status reset with no edit is not stored. The project's newest feedback with a reason or an edit is added to later scenario generation and refinement prompts. Storing it never fails the update.
+**Reviewer feedback (spec 0028)**: an approve or reject, and an edit of `scenario_name` or `description`, is stored as generation feedback with `feedback` as its reason. A status reset with no edit is not stored. The project's newest feedback with a reason or an edit is added to later scenario generation and refinement prompts. Storing it never fails the update.
 
 **Access**: sending `approved` or `rejected` needs `Scenarios.approve` as well as `Scenarios.edit` (`403`). An approval stores the signed in user's name in `reviewer` and the time in `approved_at`. Each change of the decision writes one audit entry (module `SCENARIO`, action `APPROVE`, `REJECT`, or `APPROVAL_RESET`, with the old and new status).
 
@@ -703,7 +703,7 @@ PUT /api/v1/projects/{project_id}/testcases/{test_case_id}
 }
 ```
 
-**Reviewer feedback (spec 0027)**: an approve or reject, and an edit of `title`, `preconditions`, `steps`, `expected_result`, or `test_data`, is stored as generation feedback, with `feedback` as the reason and each changed field's before and after (at most 500 characters each). A script edit through Update Playwright Script is stored the same way with the changed lines.
+**Reviewer feedback (spec 0028)**: an approve or reject, and an edit of `title`, `preconditions`, `steps`, `expected_result`, or `test_data`, is stored as generation feedback, with `feedback` as the reason and each changed field's before and after (at most 500 characters each). A script edit through Update Playwright Script is stored the same way with the changed lines.
 
 **Video**: `record_video` is `false` for every test case until it is turned on here. While it is on, each run of that test case saves a video, passed or failed. It applies to backend, batch, and workspace runs. Script validation runs and workspace drafts never record.
 
@@ -715,9 +715,9 @@ PUT /api/v1/projects/{project_id}/testcases/{test_case_id}
 
 ---
 
-### Quality reports (spec 0027)
+### Quality reports (spec 0028)
 
-`ScenarioResponse` and `TestCaseResponse` have `quality_report`, and `TestCaseResponse` also has `script_quality_report`. A script recorded against the live page is refined only when it passed its trial run, and a rewrite is kept only when it also passes a trial run of its own; a recording that did not pass gets a score only report (`best_iteration` 0, `stopped_reason` `score_only`). Saving a changed script (Update Test Case Script) sets `script_quality_report` to `null`, and the new script's score fills it a little later. A bug report has `quality_report` too. Each is `null` when refinement was off or the item was written before spec 0027:
+`ScenarioResponse` and `TestCaseResponse` have `quality_report`, and `TestCaseResponse` also has `script_quality_report`. A script recorded against the live page is refined only when it passed its trial run, and a rewrite is kept only when it also passes a trial run of its own; a recording that did not pass gets a score only report (`best_iteration` 0, `stopped_reason` `score_only`). Saving a changed script (Update Test Case Script) sets `script_quality_report` to `null`, and the new script's score fills it a little later. A bug report has `quality_report` too. Each is `null` when refinement was off or the item was written before spec 0028:
 
 ```json
 {
@@ -743,7 +743,7 @@ PUT /api/v1/projects/{project_id}/testcases/{test_case_id}
 GET /api/v1/projects/{project_id}/generation-feedback?artifact_type=test_case&limit=100
 ```
 
-The project's stored reviewer feedback, newest first (spec 0027). `artifact_type` is optional: `scenario`, `test_case`, `bug_report`, or `script`. `limit` is 1 to 500, default 100. Each project keeps at most `refinement.feedback_retention_per_project` entries per artifact type.
+The project's stored reviewer feedback, newest first (spec 0028). `artifact_type` is optional: `scenario`, `test_case`, `bug_report`, or `script`. `limit` is 1 to 500, default 100. Each project keeps at most `refinement.feedback_retention_per_project` entries per artifact type.
 
 **Access**: a signed in user (`401`) with access to the project (`403`) and `TestCases.view` (`403`).
 
@@ -1822,7 +1822,7 @@ Persists overrides to `override.yaml` and clears settings cache.
 
 **Request Body**: Same shape as settings response, only sections to override. An `llm_roles` section is ignored.
 
-The `refinement` section (spec 0027) controls quality refinement before review: `enabled` (default true), `target_score` (1 to 100, default 95), `max_iterations` (0 to 10, default 3; 0 scores without refining), `min_gain` (default 1), `time_budget_seconds` (default 240), `artifacts` (`scenarios`, `test_cases`, `bug_reports`, `scripts`, each true by default), `feedback_in_prompts` (default true), `feedback_examples` (0 to 50, default 8), and `feedback_retention_per_project` (10 to 10000, default 500). An invalid `refinement` section answers `422` and nothing is saved.
+The `refinement` section (spec 0028) controls quality refinement before review: `enabled` (default true), `target_score` (1 to 100, default 95), `max_iterations` (0 to 10, default 3; 0 scores without refining), `min_gain` (default 1), `time_budget_seconds` (default 240), `artifacts` (`scenarios`, `test_cases`, `bug_reports`, `scripts`, each true by default), `feedback_in_prompts` (default true), `feedback_examples` (0 to 50, default 8), and `feedback_retention_per_project` (10 to 10000, default 500). An invalid `refinement` section answers `422` and nothing is saved.
 
 The RAGFlow API key is write only (spec 0006). `GET` returns `rag.ragflow_api_key_set` (true or false), never the key. On save, `rag.ragflow_api_key` is optional: leave it out or empty to keep the current key. A new key applies to the running server and is never written to `override.yaml`; set `RAGFLOW_API_KEY` in `.env` to keep it after a restart. There is no global dataset setting: each project gets its own dataset.
 

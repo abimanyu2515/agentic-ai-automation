@@ -1908,7 +1908,7 @@ def list_generation_feedback(
     limit: int = Query(default=100, ge=1, le=500),
     user: UserDB = Depends(require_project_permission("TestCases", "view")),
 ):
-    """Reviewer decisions and edits on generated output, newest first (spec 0027)."""
+    """Reviewer decisions and edits on generated output, newest first (spec 0028)."""
     return get_generation_feedback_service().list(project_id, artifact_type, limit)
 
 
@@ -2636,7 +2636,7 @@ def read_settings(user: UserDB | None = Depends(workspace_or_permission("Setting
             "duplicate_similarity_threshold": settings.evaluation.duplicate_similarity_threshold,
             "relevance_rejection_threshold": settings.evaluation.relevance_rejection_threshold,
         },
-        # Spec 0027: score, refine, and rescore generated output before review.
+        # Spec 0028: score, refine, and rescore generated output before review.
         "refinement": settings.refinement.model_dump(),
         "playwright": {
             "base_url": settings.playwright.base_url,
@@ -2709,7 +2709,7 @@ def save_settings(
             if section in payload:
                 overrides[section] = payload[section]
         if "refinement" in overrides:
-            # Spec 0027: a value out of range answers 422 and saves nothing.
+            # Spec 0028: a value out of range answers 422 and saves nothing.
             try:
                 overrides["refinement"] = RefinementConfig.model_validate(overrides["refinement"]).model_dump()
             except ValidationError as exc:

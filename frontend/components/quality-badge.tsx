@@ -12,7 +12,7 @@ interface Props {
 }
 
 /**
- * The score an item reached in the quality check before review (spec 0027), with
+ * The score an item reached in the quality check before review (spec 0028), with
  * its initial score, rounds, and remaining gaps on hover and keyboard focus.
  * Nothing shows for an item that was never checked.
  */

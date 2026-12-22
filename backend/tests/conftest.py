@@ -632,7 +632,7 @@ def _no_script_trials():
 
 @pytest.fixture(autouse=True)
 def _no_quality_refinement():
-    """Generated output is not scored or refined (spec 0027), so the stub LLMs need no
+    """Generated output is not scored or refined (spec 0028), so the stub LLMs need no
     judge answers. A test of refinement passes `QualityRefinementService(enabled=True)`."""
     from backend.services.quality_refinement.engine import QualityRefinementService
 

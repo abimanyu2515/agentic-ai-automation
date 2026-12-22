@@ -1,4 +1,4 @@
-"""Reviewer feedback on generated output, and the lessons drawn from it (spec 0027).
+"""Reviewer feedback on generated output, and the lessons drawn from it (spec 0028).
 
 `record` stores one approve, reject, edit, dismiss, or submit of a generated
 scenario, test case, script, or bug report. It never raises: feedback is a side
