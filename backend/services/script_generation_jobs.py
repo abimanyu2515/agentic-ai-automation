@@ -51,6 +51,8 @@ class ScriptGenerationJob:
     sinks: list[Sink] = field(default_factory=list)
     # Who started it: the actor of its dashboard activity feed entry.
     user_id: Optional[UUID] = None
+    # Spec 0029: the Selenium language the test case page asked for, if any.
+    language: Optional[str] = None
 
     def publish(self, agent: str, message: str, ai: bool) -> None:
         for sink in list(self.sinks):
@@ -76,6 +78,7 @@ class ScriptGenerationJobs:
 
     def start(
         self, project_id: UUID, test_case_id: UUID, framework: str, *, user_id: Optional[UUID] = None,
+        language: Optional[str] = None,
     ) -> ScriptGenerationJob:
         """Start a job, or return the one already running for this test case.
 
@@ -108,6 +111,7 @@ class ScriptGenerationJobs:
                 framework=framework,
                 sinks=[sink] if sink is not None else [],
                 user_id=user_id,
+                language=language,
             )
             self._jobs[job.id] = job
         threading.Thread(
@@ -129,7 +133,8 @@ class ScriptGenerationJobs:
         )
         try:
             with activity_sink(job.publish):
-                test_case = self._generate(job.project_id, job.test_case_id, job.framework)
+                extra = {"selenium_language": job.language} if job.language else {}
+                test_case = self._generate(job.project_id, job.test_case_id, job.framework, **extra)
         except Exception as exc:
             error, error_status = _error_details(exc)
             if error_status == 500:

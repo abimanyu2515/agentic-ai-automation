@@ -11,6 +11,8 @@ This workspace is a Next.js application and a local Playwright test runner used 
 | `frontend/package.json` | Next.js, React, TypeScript, and Playwright dependencies and scripts |
 | `frontend/app/` | Next.js pages and API routes for execution and artifacts |
 | `frontend/lib/playwright/execution-engine.ts` | Browser execution coordination |
+| `frontend/lib/selenium/` | Selenium JavaScript safety rules (`js-safety.js`, run by Python through `js-safety-cli.js`) and the Mocha harness that supplies the browser (spec 0029). Plain CommonJS, never imported by the app |
+| `frontend/lib/script-language.ts` | Which language a script is in (spec 0029), mirroring `backend/services/script_language.py`. Selenium scripts run on the backend: the workspace starts a backend batch for them |
 | `frontend/lib/playwright/script-safety.js` | The only copy of the script safety rules (spec 0014). Plain CommonJS, because Python runs it through `script-safety-cli.js` |
 | `frontend/lib/playwright/execution-queue.ts` | Execution queue behavior |
 | `frontend/components/` | Execution results and artifact presentation |

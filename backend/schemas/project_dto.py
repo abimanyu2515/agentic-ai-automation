@@ -33,6 +33,9 @@ class ProjectResponse(BaseModel):
     bug_auto_submit: bool = False
     bug_auto_submit_min_confidence: float = 0.85
     self_healing_enabled: bool = True
+    # Spec 0029: the Selenium language and the per test case switch.
+    selenium_language: str = "python"
+    selenium_language_per_test_case: bool = False
     a11y_enabled: bool = True
     a11y_gate_mode: str = "warn"
     a11y_block_severity: str = "serious"

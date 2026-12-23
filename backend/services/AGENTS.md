@@ -10,7 +10,11 @@ Services contain backend business behavior that supports API routes and workflow
 |---|---|
 | `backend/services/workflow_service.py` | Workflow operations and project and requirement ownership checks |
 | `backend/services/playwright_runner.py` | Playwright subprocess execution |
-| `backend/services/script_safety.py` | Runs the script safety rules in Node (spec 0014); raises when the check is unavailable, never passes the script |
+| `backend/services/script_safety.py` | Runs the script safety rules in Node (spec 0014); raises when the check is unavailable, never passes the script. `check_any_script` routes Selenium scripts to their language's rules (spec 0029) |
+| `backend/services/script_language.py` | Which language a script is in, read from its text (spec 0029); the Selenium languages and `resolve_selenium_language`, the rule for which language a new script is written in |
+| `backend/services/script_runner.py` | `ScriptRunner`, the runner every backend run path uses: Playwright to `PlaywrightRunner`, Selenium to the runner for its language, Cucumber refused as blocked (spec 0029) |
+| `backend/services/selenium_safety/` | Parser based allow-list per Selenium language (spec 0029); Python uses `ast` (`python_rules.py`), Java the javac tree API (`java/SafetyCheck.java`), C# Roslyn (`csharp/Program.cs`); the Java and C# checkers are built once into `SELENIUM_CACHE_ROOT`. A language without rules raises `ScriptSafetyUnavailable` |
+| `backend/services/selenium_runners/` | One runner and one platform harness per Selenium language, and what they share (`common.py`: run folder, environment, process, JUnit XML; `toolchain.py`: the JDK, Maven, and .NET tools and the build-once cache) (spec 0029) |
 | `backend/services/approval_service.py` | The approval rule for runs (spec 0015), and the only code that sets or clears `reviewer` and `approved_at` |
 | `backend/services/script_environment.py` | The environment variables a script process may see |
 | `backend/services/batch_queue_manager.py` | Batch execution queue behavior |
@@ -56,7 +60,8 @@ Services contain backend business behavior that supports API routes and workflow
 | `backend/services/object_repository_matcher.py` | `ObjectKeyResolver`: matches a recorded selector to a stored element by DOM node during generation |
 | `backend/services/object_repository_scan.py` | In memory Scan now jobs |
 | `backend/services/email_service.py` | Outgoing email; the only `smtplib` importer (`SmtpEmailSender`, `EmailSender` protocol) |
-| `backend/services/script_repair_service.py` | Stage 2 of self healing: in place script edits from the RCA, gates, apply, restore, and tester decisions |
+| `backend/services/script_repair_service.py` | Stage 2 of self healing: in place script edits from the RCA, gates, apply, restore, and tester decisions, for Playwright and the four Selenium languages (`script_kind`) |
+| `backend/services/selenium_repair_checks.py` | Repair gates for Selenium scripts (spec 0029, AC-7 amendment): assertion and test counts in code only, and edits that skip, swallow, or short cut a check |
 | `backend/services/data_driven_script.py` | Pure functions that cut dataset rows out of a script, put them back, and reject edits that check less |
 | `backend/services/healing_report_service.py` | Self healing summary: build, render, recipients (the user who ran it and the project owner), `queue` per healed run, and the weekly digest (`send_weekly_digest`, `healing_digest_worker`, Friday 18:00 by default); never raises |
 | `backend/services/healing_status.py` | `summarize_healing(state)`: the self healing outcome (running, healed, reverted, suggested, skipped with a reason, not needed, off) sent on the single test case execution stream for the live indicator |
@@ -94,7 +99,11 @@ Services contain backend business behavior that supports API routes and workflow
 
 ## Gotchas
 
-* `playwright_runner.py` is the only direct Playwright subprocess integration.
+* `playwright_runner.py` is the only direct Playwright subprocess integration. Selenium scripts run only through `selenium_runners/`, reached through `ScriptRunner` (spec 0029). Construct `ScriptRunner`, not `PlaywrightRunner`, in a new run path, or Selenium scripts reach Playwright.
+* A Selenium harness writes the page at failure to `failure-page.json`, never `harvest.json`: batch runs and the workflow ingest `harvest.json` into the object repository, and Selenium runs must not. Script repair reads `failure-page.json` for Selenium (`FAILURE_PAGE_FILE`) and `harvest.json` for Playwright.
+* Java and C# builds are cached in `frontend/artifacts/.selenium/` by a hash of their platform sources. Changing a harness, a project file, or a checker builds a new entry (the first Java build calls Maven, the first C# build restores from NuGet); never edit a cache entry in place. Keep `ImplicitUsings` off in `SeleniumScript.csproj`: implicit usings would import `System.IO` and `System.Net.Http` past the C# rules.
+* A Selenium script's language comes from `detect_script_language`, never from `automation_framework`, which the PostgreSQL repository does not store. `frontend/lib/script-language.ts` mirrors the detection; change both together.
+* The Selenium harness supplies the browser, so the safety rules refuse every way of building or configuring a driver. Never let a script create its own driver, and never relax the rules to allow one. The rendered `orx` Python block must pass `selenium_safety` (pinned by `test_selenium_languages.py`).
 * The runner refuses an unsafe script with `blocked=True`, and the result gets the category `Blocked Script`. Pass `trusted_script=True` only for the platform's own scan templates. Call `require_safe_to_save` before saving a script from a new path.
 * `script-safety.js` holds a hash of `_JS_HELPER` from `object_repository_script.py`. Update both together; `test_script_safety.py` fails otherwise.
 * The Python runner's folder is per test case and the next run overwrites it. `RunFileService.capture` copies each run's screenshots, video, and trace as its test case ends and returns the screenshot names for `ExecutionResult.screenshots`. Call `queue_uploads` only after the result is saved. A result that takes the caller's execution id needs `relink`. Read run files through the service, never through a saved path such as `screenshot_path` or `video_path`.

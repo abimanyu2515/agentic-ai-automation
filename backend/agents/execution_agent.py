@@ -57,6 +57,7 @@ from backend.models.test_case import TestCase, TestCaseStatus
 from backend.services.agent_activity import record_activity
 from backend.services.run_file_service import RunFileService, backend_run_sources
 from backend.services.playwright_runner import PlaywrightRunner, PlaywrightRunnerError
+from backend.services.script_runner import ScriptRunner
 from backend.models.batch_context import BatchContext, QueueItem
 from backend.services.batch_queue_manager import BatchQueueManager
 from backend.services.script_safety import BLOCKED_SCRIPT
@@ -104,6 +105,16 @@ class _MarkerCapturingRunner:
         return result
 
 
+def _tools(test_cases) -> str:
+    """The tools that run these scripts, such as "Playwright" or "Playwright and Selenium Python" (spec 0029)."""
+    from backend.services.script_language import detect_script_language
+
+    names = {"playwright": "Playwright", "python": "Selenium Python", "java": "Selenium Java",
+             "javascript": "Selenium JavaScript", "csharp": "Selenium C#", "cucumber": "Cucumber"}
+    found = list(dict.fromkeys(names[detect_script_language(tc.playwright_script)] for tc in test_cases))
+    return " and ".join(found) if found else "Playwright"
+
+
 _STATUS_MAP = {
     "passed": TestCaseStatus.PASSED,
     "failed": TestCaseStatus.FAILED,
@@ -134,7 +145,8 @@ class ExecutionAgent(BaseAgent):
             project_config: The project snapshot captured when the run was accepted
                 (spec 0001). Sets the runner's TARGET_URL and is saved on every result.
         """
-        self.runner = runner or PlaywrightRunner()
+        # Spec 0029: Playwright and Selenium scripts, each to its own runner.
+        self.runner = runner or ScriptRunner(playwright=PlaywrightRunner())
         self.on_log = on_log
         self.project_id = project_id
         self.repo = repo
@@ -244,7 +256,7 @@ class ExecutionAgent(BaseAgent):
         record_activity(
             self.display_name,
             (f"Rerunning {len(runnable)} script(s) once to check the fix: " if is_rerun
-             else f"Running {len(runnable)} script(s) in Playwright: ")
+             else f"Running {len(runnable)} script(s) in {_tools(runnable)}: ")
             + " · ".join(filter(None, [
                 f"{sum(len((tc.playwright_script or '').splitlines()) for tc in runnable)} lines",
                 "retries off" if is_rerun else "",

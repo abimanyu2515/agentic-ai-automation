@@ -15,6 +15,7 @@ import { getProject } from '@/lib/api/projects';
 import { type TestCase, generateScript, generateTestDataForTestCase, listTestCases, runWithHealing } from '@/lib/api/test-cases';
 import { keys } from '@/lib/query';
 import { routes } from '@/lib/routes';
+import { SELENIUM_LANGUAGES } from '@/lib/settings';
 import { TEST_DATA_ROWS, checkTestCaseData } from '@/lib/test-data';
 import { cn } from '@/lib/utils';
 import { testCaseArea } from './generate-test-cases';
@@ -25,6 +26,8 @@ const FRAMEWORKS = [
   { value: 'cucumber', label: 'Cucumber' },
   { value: 'imported', label: 'Existing framework' },
 ];
+
+const LANGUAGES = SELENIUM_LANGUAGES.map(([value, label]) => ({ value, label }));
 
 export const scriptMutationKey = (projectId: string, testCaseId: string) => ['generate-script', projectId, testCaseId];
 
@@ -45,6 +48,11 @@ export function ScriptActions({ projectId, requirementId, testCase }: Props) {
   const projectFramework = FRAMEWORKS.some(({ value }) => value === project.data?.framework) ? project.data!.framework : 'playwright';
   const [framework, setFramework] = useState<string | null>(null);
   const chosen = framework ?? projectFramework;
+  // Spec 0029: the Language list shows only for Selenium, and only when the project lets each test case choose.
+  const perTestCase = project.data?.selenium_language_per_test_case === true;
+  const [language, setLanguage] = useState<string | null>(null);
+  const chosenLanguage = language ?? project.data?.selenium_language ?? 'python';
+  const showLanguage = chosen === 'selenium' && perTestCase;
   const { id, title, playwright_script: script } = testCase;
 
   const mutationKey = scriptMutationKey(projectId, id);
@@ -53,7 +61,7 @@ export function ScriptActions({ projectId, requirementId, testCase }: Props) {
     mutationKey,
     mutationFn: () =>
       withActivity({ projectId, area: testCaseArea(requirementId), task: `Writing the script of ${title}` }, (activityId) =>
-        generateScript(projectId, id, chosen, activityId)),
+        generateScript(projectId, id, chosen, activityId, showLanguage ? chosenLanguage : undefined)),
     onSuccess: () => toast.success(`Script written for ${title}`),
     onSettled: () => client.invalidateQueries({ queryKey: keys.testCases(projectId) }),
   });
@@ -80,6 +88,19 @@ export function ScriptActions({ projectId, requirementId, testCase }: Props) {
                 </SelectGroup>
               </SelectContent>
             </Select>
+            {showLanguage && (
+              <>
+                <Label htmlFor={`language-${id}`} className="sr-only">Language</Label>
+                <Select items={LANGUAGES} value={chosenLanguage} onValueChange={(value) => setLanguage(value as string)}>
+                  <SelectTrigger id={`language-${id}`} size="sm" className="w-44" disabled={isWriting} aria-label="Language"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {LANGUAGES.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </>
+            )}
             <Button size="sm" disabled={isWriting} onClick={() => write.mutate()}>
               {isWriting && <Spinner data-icon="inline-start" />}{isWriting ? 'Writing the script' : 'Generate Script'}
             </Button>

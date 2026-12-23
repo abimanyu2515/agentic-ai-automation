@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from backend.agents.scenario_agent import ScenarioAgent
 from backend.agents.test_data_agent import TestDataAgent
 from backend.agents.evaluation_agent import EvaluationAgent
+from backend.services.script_language import resolve_selenium_language
 from backend.models.state import WorkflowState
 from backend.models.scenario import Scenario
 from backend.models.test_case import EvaluationStatus, ScriptValidationStatus, TestCase
@@ -1076,7 +1077,13 @@ class WorkflowService:
         return test_data_state.test_data_report, case_state.generated_test_cases
 
     @llm_operation("generate_script")
-    def generate_playwright_script(self, project_id: UUID, test_case_id: UUID, automation_framework: str = "Playwright") -> TestCase:
+    def generate_playwright_script(
+        self,
+        project_id: UUID,
+        test_case_id: UUID,
+        automation_framework: str = "Playwright",
+        selenium_language: str | None = None,
+    ) -> TestCase:
         test_case = self.repo.get_test_case(test_case_id)
         if not test_case:
             raise ValueError(f"TestCase {test_case_id} not found")
@@ -1117,7 +1124,8 @@ class WorkflowService:
             generated_test_cases=[test_case],
             human_approved_test_case_ids=[test_case.id]
         )
-        state = PlaywrightAgent(repo=self.repo).run(state)
+        language = resolve_selenium_language(project, selenium_language)
+        state = PlaywrightAgent(repo=self.repo, selenium_language=language).run(state)
         updated_tc = state.generated_test_cases[0]
         require_safe_to_save(updated_tc.playwright_script)
         # No trial: this path has no target URL, or writes for another framework.

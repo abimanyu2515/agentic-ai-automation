@@ -36,9 +36,11 @@ import {
   saveScript,
   startRun,
 } from '@/lib/api/workspace';
+import { runBackendBatch } from '@/lib/api/test-cases';
 import { useChatItem } from '@/lib/chat-context';
 import { routes } from '@/lib/routes';
 import { runStatusLook } from '@/lib/run-status';
+import { SCRIPT_KIND_LABEL, editorLanguage, runsOnBackend, scriptKind } from '@/lib/script-language';
 import { cn } from '@/lib/utils';
 
 // How a case of the batch ended. `skipped` has no script or could not start.
@@ -223,6 +225,8 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId 
     // sent only when a real one was selected.
     const batchId = crypto.randomUUID();
     const problems: string[] = [];
+    // Spec 0029: Selenium scripts can't run in this engine; they go to one backend batch after the rest.
+    const onBackend: BatchTestCase[] = [];
 
     for (const [i, testCase] of batchTestCases.entries()) {
       setCurrentBatchIndex(i);
@@ -231,6 +235,9 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId 
       let result: BatchResult = 'skipped';
       if (!testCase.playwright_script) {
         problems.push(`${testCase.title}: no script yet`);
+      } else if (runsOnBackend(testCase.playwright_script)) {
+        onBackend.push(testCase);
+        continue;
       } else {
         try {
           const { executionId } = await startRun({
@@ -250,11 +257,25 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId 
       setBatchResults((results) => ({ ...results, [testCase.id]: result }));
     }
 
+    let backendBatchId: string | null = null;
+    if (onBackend.length > 0) {
+      try {
+        ({ batch_id: backendBatchId } = await runBackendBatch(projectId, onBackend.map(({ id }) => id), testCycleId ?? null));
+      } catch (err) {
+        problems.push(`${onBackend.map(({ title }) => title).join(', ')}: ${messageOf(err)}`);
+      }
+    }
+
     setIsBatchRunning(false);
     setCurrentBatchIndex(null);
-    setTestCaseTitle(`Batch finished, ${batchTestCases.length} runs`);
+    setTestCaseTitle(`Batch finished, ${batchTestCases.length - onBackend.length} runs here`);
     if (problems.length > 0) setError(`Not run: ${problems.join('; ')}`);
     await fetchExecutions();
+    if (backendBatchId) {
+      toast.success(`${onBackend.length} Selenium script(s) started on the backend`, {
+        action: { label: 'Open the batch', onClick: () => router.push(routes.batch(projectId, backendBatchId!)) },
+      });
+    }
   };
 
   // Handle script execution
@@ -270,6 +291,17 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId 
       // Save first, so FastAPI keeps the script that ran (unless it is frozen).
       if (testCaseId && canEdit && !isFrozen && overrideScript === undefined) {
         await handleSave(true);
+      }
+      // Spec 0029: a Selenium script runs on the backend, which runs the saved
+      // script, and its live log shows on the batch page.
+      if (runsOnBackend(overrideScript ?? script)) {
+        if (!testCaseId) {
+          setError('A Selenium script runs on the backend from its test case. Open it from a test case to run it.');
+          return;
+        }
+        const { batch_id } = await runBackendBatch(projectId, [testCaseId], testCycleId ?? null);
+        router.push(routes.batch(projectId, batch_id));
+        return;
       }
       await startRun({
         script: overrideScript ?? script,
@@ -389,8 +421,10 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId 
           <CardTitle><h2>Script</h2></CardTitle>
           <CardDescription>
             {isFrozen ? 'This script is frozen. It runs as it is and cannot be saved.' : 'Saved to the test case before each run.'}
+            {runsOnBackend(script) && ' Selenium scripts run on the backend; Run opens the batch page with the live log.'}
           </CardDescription>
           <CardAction>
+            {script && <Badge variant="secondary">{SCRIPT_KIND_LABEL[scriptKind(script)]}</Badge>}
             {testCaseId && !isApproved && <Badge variant="outline">Needs approval</Badge>}
             {isFrozen && <Badge variant="outline"><LockIcon />Frozen</Badge>}
             {!isFrozen && testCaseId && canEdit && (
@@ -435,7 +469,7 @@ export function Workspace({ projectId, initialTestCaseId, batchIds, testCycleId 
           <div className="overflow-hidden rounded-lg border focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
             <Editor
               height="420px"
-              defaultLanguage="typescript"
+              language={editorLanguage(script)}
               value={script}
               onChange={(val) => setScript(val || '')}
               theme={resolvedTheme === 'light' ? 'vs' : 'vs-dark'}

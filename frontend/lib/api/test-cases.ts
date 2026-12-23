@@ -130,9 +130,12 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * Generation runs the steps live with many LLM calls, so FastAPI runs it as a job.
  * This asks every 3 seconds until it ends, and rides out a few failed asks.
  */
-export async function generateScript(projectId: string, testCaseId: string, framework: string, activityId: string): Promise<TestCase> {
+/** `language` is the Selenium language; FastAPI uses it only when the project lets each test case choose (spec 0029). */
+export async function generateScript(
+  projectId: string, testCaseId: string, framework: string, activityId: string, language?: string,
+): Promise<TestCase> {
   let job = await api<ScriptJob>(`${one(projectId, testCaseId)}/generate-script/jobs`, {
-    method: 'POST', json: { framework }, headers: activity(activityId),
+    method: 'POST', json: language ? { framework, language } : { framework }, headers: activity(activityId),
   });
   const deadline = Date.now() + JOB_MAX_WAIT_MS;
   let failures = 0;

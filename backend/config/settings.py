@@ -325,6 +325,8 @@ class FailureAnalysisConfig(BaseModel):
     """The background failure analysis queue for UI and batch runs (spec 0024)."""
     workers: int = Field(default=2, ge=1)
     sweep_max_age_hours: float = Field(default=24, gt=0)
+    # Per attempt. Large models (a hosted vision model, say) need longer than the LLM default of 30 s.
+    llm_timeout_seconds: float = Field(default=60, gt=0)
 
 
 class ChatConfig(BaseModel):
@@ -527,6 +529,7 @@ class Settings(BaseSettings):
         _override(raw, "rag", "workflow_retrieval_enabled", "RAG_WORKFLOW_RETRIEVAL_ENABLED", cast=_bool)
         _override(raw, "failure_analysis", "workers", "FAILURE_ANALYSIS_WORKERS", cast=int)
         _override(raw, "failure_analysis", "sweep_max_age_hours", "FAILURE_ANALYSIS_SWEEP_MAX_AGE_HOURS", cast=float)
+        _override(raw, "failure_analysis", "llm_timeout_seconds", "FAILURE_ANALYSIS_LLM_TIMEOUT_SECONDS", cast=float)
         _override(raw, "rag", "top_k", "RAG_TOP_K", cast=int)
         _override(raw, "rag", "max_retrieval_attempts", "RAG_MAX_RETRIEVAL_ATTEMPTS", cast=int)
         _override(raw, "rag", "min_relevant_chunks", "RAG_MIN_RELEVANT_CHUNKS", cast=int)

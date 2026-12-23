@@ -285,6 +285,13 @@ export const GATE_MODES = {
   a11y: [['off', 'Off: always pass'], ['warn', 'Warn: flag serious problems'], ['block', 'Block: fail the gate on serious problems']],
   visual: [['off', 'Off: always pass'], ['warn', 'Warn: flag unreviewed changes'], ['block', 'Block: fail the gate on unreviewed or rejected changes']],
 } as const;
+/** Spec 0029: the languages Selenium scripts are written and run in. */
+export const SELENIUM_LANGUAGES = [
+  ['python', 'Python (pytest)'],
+  ['java', 'Java (JUnit 5)'],
+  ['javascript', 'JavaScript (Mocha)'],
+  ['csharp', 'C# (NUnit)'],
+] as const;
 export const A11Y_SEVERITIES = [['serious', 'Serious and critical problems'], ['critical', 'Critical problems only']] as const;
 export const MAX_MASKS = 20;
 
@@ -299,6 +306,8 @@ export const projectSettingsSchema = z.object({
   bugConfidence: z.number({ error: 'Minimum triage confidence must be a number from 0 to 100.' })
     .min(0, 'Minimum triage confidence must be a number from 0 to 100.').max(100, 'Minimum triage confidence must be a number from 0 to 100.'),
   selfHealing: z.boolean(),
+  seleniumLanguage: z.enum(['python', 'java', 'javascript', 'csharp']),
+  seleniumPerTestCase: z.boolean(),
   a11yEnabled: z.boolean(),
   a11yGate: z.enum(['off', 'warn', 'block']),
   a11ySeverity: z.enum(['serious', 'critical']),
@@ -324,6 +333,9 @@ export function projectSettingsValues(project: Project): ProjectSettingsValues {
     bugConfidence: Math.round((project.bug_auto_submit_min_confidence ?? 0.85) * 100),
     // Spec 0011: on when the answer predates the field.
     selfHealing: project.self_healing_enabled !== false,
+    // Spec 0029: Python, with the per test case choice off, when the answer predates the fields.
+    seleniumLanguage: project.selenium_language ?? 'python',
+    seleniumPerTestCase: project.selenium_language_per_test_case === true,
     a11yEnabled: project.a11y_enabled !== false,
     a11yGate: project.a11y_gate_mode ?? 'warn',
     a11ySeverity: project.a11y_block_severity ?? 'serious',
@@ -345,6 +357,8 @@ export function projectSettings(values: ProjectSettingsValues): ProjectSettings 
     bug_auto_submit: values.bugAutoSubmit,
     bug_auto_submit_min_confidence: values.bugConfidence / 100,
     self_healing_enabled: values.selfHealing,
+    selenium_language: values.seleniumLanguage,
+    selenium_language_per_test_case: values.seleniumPerTestCase,
     a11y_enabled: values.a11yEnabled,
     a11y_gate_mode: values.a11yGate,
     a11y_block_severity: values.a11ySeverity,

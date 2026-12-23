@@ -30,6 +30,8 @@ flowchart LR
         supabase[("Supabase database<br>(when configured)")]
         supabase_files[("Supabase Storage<br>(when configured)")]
         target["Project target applications"]
+        selenium_manager["Selenium Manager<br>(chromedriver download)"]
+        packages["Maven Central, NuGet<br>(Selenium Java and C# packages)"]
     end
 
     users -- "requirements, chat, edits, approvals" --> api
@@ -54,6 +56,9 @@ flowchart LR
     api -- "reads pages (safe test projects)" --> target
     api <-- "run requests, status, credentials for a run" --> workspace
     workspace -- "browser traffic, vault credentials, test data" --> target
+    api -- "Selenium runs: browser traffic, vault credentials, test data" --> target
+    api -- "chromedriver download request (no project data)" --> selenium_manager
+    api -- "package download requests (no project data)" --> packages
 ```
 
 ## Data categories per hop
@@ -67,7 +72,7 @@ flowchart LR
 | Backend → store | Everything above, plus generated scenarios, test cases, golden test cases and their scores, scripts, results, screenshots, token usage, audit log, AI provenance | Yes | No; credentials are encrypted in the vault with the key in `VAULT_ENCRYPTION_KEY`, which stays in `.env` and never leaves the server |
 | Backend ↔ Supabase database (only when `DATABASE_URL` points at it) | Every database record of the row above, plus account names, emails, and password hashes. Not the vault or the content of run files | Yes | No; the connection is encrypted |
 | Backend ↔ Supabase Storage (only when `STORAGE_PROVIDER` is `supabase`) | Screenshots, videos, traces, and reports of test runs, visual captures and diffs, and accessibility element screenshots, for 7 days, and active visual baselines for as long as they are in use, in a private bucket. Browsers never get its address or key: the backend reads the file and passes it on | Yes, whatever the tested pages show | No; the connection is encrypted |
-| Backend → LLM providers (OpenAI, Anthropic, Groq, Google Gemini, NVIDIA NIM) | Prompts from requirements, stories, scenarios, test cases, golden test cases (judged against test cases, spec 0023), the text of uploaded PDF and DOCX golden case files and of Jira test issues (golden case extraction, spec 0023), page text (including the names, dropdown options, and field rules of the project's own pages, read for test data and recording, spec 0025), test data, quality refinement of generated scenarios, test cases, scripts, and bug drafts (judge prompts with the generated item, refine prompts with the item, its gaps, and the project's recent reviewer feedback: decisions, reasons, and edited fields, spec 0028), error logs of failed runs (graph, UI, and batch runs, the last two through the background failure analysis queue of spec 0024), chat; screenshots for visual triage | Yes, in free text and screenshots | Yes for text while masking is on (with the exceptions above); screenshots are not masked |
+| Backend → LLM providers (OpenAI, Anthropic, Groq, Google Gemini, NVIDIA NIM) | Prompts from requirements, stories, scenarios, test cases, golden test cases (judged against test cases, spec 0023), the text of uploaded PDF and DOCX golden case files and of Jira test issues (golden case extraction, spec 0023), page text (including the names, dropdown options, and field rules of the project's own pages, read for test data and recording, spec 0025), test data, quality refinement of generated scenarios, test cases, scripts, and bug drafts (judge prompts with the generated item, refine prompts with the item, its gaps, and the project's recent reviewer feedback: decisions, reasons, and edited fields, spec 0028), error logs of failed runs (graph, UI, and batch runs, the last two through the background failure analysis queue of spec 0024), the failing script and the page at failure for script repair (for Selenium runs, the elements in `failure-page.json`: labels, roles, and locators, never input values, redacted like a harvest, spec 0029 AC-7 amendment), chat; screenshots for visual triage | Yes, in free text and screenshots | Yes for text while masking is on (with the exceptions above); screenshots are not masked |
 | Backend → Ollama | Same as the other LLM providers | Yes | Yes for text |
 | Backend → LangSmith | Masked prompts and answers, agent span inputs and outputs, model names, token counts | Names and free text only | Yes |
 | Backend → RAGFlow | Uploaded knowledge files and requirement text as uploaded; search queries (including the failure analysis search for UI and batch failures, spec 0024) | Yes, whatever the files contain | No |
@@ -80,3 +85,6 @@ flowchart LR
 | TinyFish → backend | The public content of those pages: headings, link text, list items, dropdown options, and field rules are kept in memory for 1 hour. Field values are dropped | Yes, whatever the public pages show | Not applicable; masked before it reaches an LLM provider |
 | Backend ↔ workspace | Run requests, execution status, settings, credentials for one run (loopback only) | Yes: test account credentials | No; never leaves the server |
 | Workspace → project target applications | Browser traffic, vault credentials typed into login forms, test data in scripts | Yes: test account credentials and test data | No |
+| Backend → project target applications (Selenium runs, spec 0029) | The same browser traffic, from a Chrome that the backend's Selenium runner starts | Yes: test account credentials and test data | No |
+| Backend → Selenium Manager (only when no matching chromedriver is cached) | A download request for the chromedriver of the installed Chrome version. No project, test, or personal data | No | Not applicable |
+| Backend → Maven Central and NuGet (only when a package is not yet cached on the server, spec 0029) | Download requests for the Selenium, JUnit, NUnit, and Roslyn packages that the platform's own Java and C# project files name. No project, test, or personal data | No | Not applicable |

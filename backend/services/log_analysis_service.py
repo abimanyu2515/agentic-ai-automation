@@ -46,6 +46,16 @@ FLAKY_OVERRIDE_CONFIDENCE = 0.7
 MAX_EVIDENCE_ITEMS = 8
 
 
+
+def _llm_timeout_seconds() -> float:
+    """`failure_analysis.llm_timeout_seconds`, or 60 when the settings can't be read."""
+    try:
+        from backend.config.settings import get_settings
+
+        return get_settings().failure_analysis.llm_timeout_seconds
+    except Exception:
+        return 60.0
+
 class LogAnalysisResponse(BaseModel):
     """Structured triage the analysis LLM returns for one failed run."""
 
@@ -139,7 +149,9 @@ class LogAnalysisService:
         with collect_provenance() as provenance:
             try:
                 prompt = with_project_knowledge(self._prompt(result, test_case, evidence, history), retrieved_context)
-                analysis = self.llm_service.structured_generate(user=prompt, response_model=LogAnalysisResponse)
+                analysis = self.llm_service.structured_generate(
+                    user=prompt, response_model=LogAnalysisResponse, timeout=_llm_timeout_seconds(),
+                )
                 self._apply(result, analysis, evidence, history)
             except Exception as exc:
                 logger.warning("Log analysis LLM call failed: execution_id=%s error=%s", result.id, exc)

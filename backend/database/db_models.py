@@ -74,6 +74,9 @@ class ProjectDB(Base):
     description = Column(Text, nullable=False, default="")
     line_of_business = Column(String(100), nullable=False, default="general")
     framework = Column(String(100), nullable=False, default="playwright")
+    # Spec 0029: the Selenium language, and whether each test case picks its own.
+    selenium_language = Column(String(20), nullable=False, default="python", server_default=text("'python'"))
+    selenium_language_per_test_case = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     jira_project_key = Column(String(100), nullable=True)
     target_url = Column(String(500), nullable=True, default=None)
     target_username = Column(String(255), nullable=True)

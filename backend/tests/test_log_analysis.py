@@ -823,3 +823,27 @@ def test_only_an_llm_analysis_is_labelled(artifacts):
     failed = _NotingLLM(error=RuntimeError("down"))
     fallback = _service(failed, artifacts).analyze(uuid4(), _failed_result(trace), _test_case())
     assert fallback.ai_provenance == {}
+
+
+def test_the_analysis_call_waits_the_configured_time(artifacts, monkeypatch):
+    """A slow analysis model gets `failure_analysis.llm_timeout_seconds`, not the LLM default of 30."""
+    from backend.services import log_analysis_service
+
+    class TimedLLM(RecordingLLM):
+        def structured_generate(self, *, user, response_model, **kwargs):
+            self.timeout = kwargs.get("timeout")
+            return super().structured_generate(user=user, response_model=response_model, **kwargs)
+
+    monkeypatch.setattr(log_analysis_service, "_llm_timeout_seconds", lambda: 95.0)
+    llm = TimedLLM(_response())
+    _service(llm, artifacts).analyze(uuid4(), _failed_result(_write_run(artifacts)), _test_case())
+
+    assert llm.timeout == 95.0
+
+
+def test_the_analysis_timeout_setting_defaults_to_60():
+    from backend.config.settings import FailureAnalysisConfig
+
+    assert FailureAnalysisConfig().llm_timeout_seconds == 60
+    with pytest.raises(ValueError):
+        FailureAnalysisConfig(llm_timeout_seconds=0)

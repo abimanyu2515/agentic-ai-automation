@@ -156,6 +156,16 @@ def _a11y_fields(row) -> dict:
     }
 
 
+def _selenium_fields(row) -> dict:
+    """Spec 0029: the project's Selenium language, defaulting an unknown stored value."""
+    from backend.services.script_language import normalize_selenium_language
+
+    return {
+        "selenium_language": normalize_selenium_language(getattr(row, "selenium_language", None)),
+        "selenium_language_per_test_case": bool(getattr(row, "selenium_language_per_test_case", False) or False),
+    }
+
+
 def _visual_fields(row) -> dict:
     """Spec 0013, AC-12: the project's visual regression settings, defaulting a
     missing or unknown stored value instead of failing the whole project load."""
@@ -258,6 +268,7 @@ class PostgresProjectRepository(ProjectRepository):
                 bug_auto_submit=bool(getattr(p, "bug_auto_submit", False)),
                 bug_auto_submit_min_confidence=_min_confidence(p),
                 self_healing_enabled=_self_healing_enabled(p),
+                **_selenium_fields(p),
                 **_a11y_fields(p),
                 **_visual_fields(p),
                 created_at=p.created_at,
@@ -293,6 +304,7 @@ class PostgresProjectRepository(ProjectRepository):
             bug_auto_submit=bool(getattr(p, "bug_auto_submit", False)),
             bug_auto_submit_min_confidence=_min_confidence(p),
             self_healing_enabled=_self_healing_enabled(p),
+            **_selenium_fields(p),
             **_a11y_fields(p),
             **_visual_fields(p),
             created_at=p.created_at,
@@ -381,6 +393,8 @@ class PostgresProjectRepository(ProjectRepository):
         db_proj.bug_auto_submit = project.bug_auto_submit
         db_proj.bug_auto_submit_min_confidence = project.bug_auto_submit_min_confidence
         db_proj.self_healing_enabled = project.self_healing_enabled
+        db_proj.selenium_language = project.selenium_language
+        db_proj.selenium_language_per_test_case = project.selenium_language_per_test_case
         db_proj.a11y_enabled = project.a11y_enabled
         db_proj.a11y_gate_mode = project.a11y_gate_mode
         db_proj.a11y_block_severity = project.a11y_block_severity

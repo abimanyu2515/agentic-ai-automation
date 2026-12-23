@@ -42,6 +42,7 @@ from backend.services import object_repository_harvest as harvest
 from backend.services.ai_provenance import stamp
 from backend.services.data_driven_script import (
     DatasetLoopError,
+    MaskedScript,
     count_assertions,
     edit_issues,
     mask_datasets,
@@ -126,11 +127,21 @@ def is_repair_candidate(state, result: ExecutionResult, test_case: TestCase | No
         return False
     if test_case is None or not test_case.playwright_script:
         return False
-    if (getattr(test_case, "automation_framework", "playwright") or "playwright").lower() != "playwright":
+    # Playwright, or Selenium in its own language (spec 0029 amendment). Read from
+    # the script itself: the stored framework is not kept by every store.
+    if script_kind(test_case.playwright_script) is None:
         return False
     # A broken locator is stage 1's job first. Once stage 1 can do no more, the script is repaired around it.
     locators_done = state.locator_stage_done or state.heal_attempts >= settings.max_attempts_per_run
     return locators_done or not broken_keys(state, result)
+
+
+def script_kind(script: str | None) -> str | None:
+    """`playwright` or a Selenium language when the script can be repaired, else None (Cucumber)."""
+    from backend.services.script_language import SELENIUM_LANGUAGES, detect_script_language
+
+    kind = detect_script_language(script)
+    return kind if kind == "playwright" or kind in SELENIUM_LANGUAGES else None
 
 
 def find_repair_targets(state, settings=None) -> list[ExecutionResult]:
@@ -395,30 +406,41 @@ class ScriptRepairService:
             return None
         if not stored.playwright_script:
             return None
-        project = self.project_repo.get_project(project_id)
-        if project is None or (project.framework or "playwright").lower() != "playwright":
+        if self.project_repo.get_project(project_id) is None:
             return None
         old_script = stored.playwright_script
+        # The script's own language, not the project's framework (spec 0029 amendment).
+        kind = script_kind(old_script)
+        if kind is None:
+            return None
         # AC-31: a later attempt edits the fix that just failed, because this
         # failure analysis describes it. `old_script` stays the tester's script.
         source = self._failed_fix(state, stored) or old_script
-        try:
-            masked = mask_datasets(source)
-        except DatasetLoopError as exc:
-            state.healing_note = f"The script can't be repaired safely: {exc}."
-            return None
+        if kind == "playwright":
+            try:
+                masked = mask_datasets(source)
+            except DatasetLoopError as exc:
+                state.healing_note = f"The script can't be repaired safely: {exc}."
+                return None
+        else:
+            # Selenium scripts have no dataset loops to hide.
+            masked = MaskedScript(script=source)
 
         # AC-19: inputs.
         secrets = self.execution_service.harvest_secrets(project_id, stored.id)
-        snapshots = harvest.read_harvest_file(self.artifacts_root / str(stored.id))
+        # Playwright's harvest of every page, or the Selenium harness's page at the failure.
+        evidence_file = harvest.HARVEST_FILE if kind == "playwright" else harvest.FAILURE_PAGE_FILE
+        snapshots = harvest.read_harvest_file(self.artifacts_root / str(stored.id), evidence_file)
         from backend.config.settings import get_settings
 
         dom_context = dom_context_from_harvest(snapshots, secrets, get_settings().object_repository.harvest_max_pages)
-        from backend.services.log_evidence_collector import LogEvidenceCollector
+        if kind == "playwright":
+            from backend.services.log_evidence_collector import LogEvidenceCollector
 
-        at_failure = failure_page(LogEvidenceCollector(self.artifacts_root).failure_snapshot(result, secrets))
-        if at_failure:
-            dom_context["pages"].append(at_failure)
+            # Only Playwright writes the aria snapshot of the page at the failure.
+            at_failure = failure_page(LogEvidenceCollector(self.artifacts_root).failure_snapshot(result, secrets))
+            if at_failure:
+                dom_context["pages"].append(at_failure)
         feedback = build_feedback(result, broken_keys(state, result))
         patterns = [re.compile(re.escape(s), re.IGNORECASE) for s in harvest.secret_values(secrets)]
         feedback = harvest._redact(feedback, patterns)
@@ -510,9 +532,14 @@ class ScriptRepairService:
                 continue
             rejected = self._gate_issues(project_id, stored, generated, old_script, source, candidate, dom_context)
             if rejected is None:  # the validator is unavailable: save nothing
+                if script_kind(old_script) == "playwright":
+                    return RepairProposal(note=(
+                        "The TypeScript checker is not available, so a repaired script can't be checked and nothing "
+                        "was changed. Run `pnpm --dir frontend install` and run it again."
+                    ))
                 return RepairProposal(note=(
-                    "The TypeScript checker is not available, so a repaired script can't be checked and nothing was "
-                    "changed. Run `pnpm --dir frontend install` and run it again."
+                    "The safety check for this script's language is not available, so a repaired script can't be "
+                    "checked and nothing was changed. See the backend log, then run it again."
                 ))
             new_script, issues = candidate, rejected
             provenance = (generated.ai_provenance or {}).get("script")
@@ -571,12 +598,20 @@ class ScriptRepairService:
             or generated.test_data != stored.test_data
         ):
             issues.append("The repair changed the expected result, steps, or test data")
-        if count_assertions(new_script) < count_assertions(old_script):
-            issues.append(
-                f"The repaired script has fewer assertions ({count_assertions(new_script)}) "
-                f"than the old one ({count_assertions(old_script)})"
-            )
-        issues.extend(edit_issues(old_script, new_script))
+        kind = script_kind(old_script) or "playwright"
+        if kind == "playwright":
+            old_count, new_count = count_assertions(old_script), count_assertions(new_script)
+            issues.extend(edit_issues(old_script, new_script))
+        else:
+            from backend.services import selenium_repair_checks
+
+            old_count = selenium_repair_checks.count_assertions(old_script, kind)
+            new_count = selenium_repair_checks.count_assertions(new_script, kind)
+            issues.extend(selenium_repair_checks.edit_issues(old_script, new_script, kind))
+            if script_kind(new_script) != kind:
+                issues.append(f"The repaired script is no longer a Selenium {kind} script")
+        if new_count < old_count:
+            issues.insert(0, f"The repaired script has fewer assertions ({new_count}) than the old one ({old_count})")
         unknown = self._object_repository().unknown_keys(project_id, new_script)
         if unknown:
             issues.append("Unknown object repository keys: " + ", ".join(unknown))
@@ -584,6 +619,18 @@ class ScriptRepairService:
             candidate = stored.model_copy(update={"playwright_script": script})
             return self._object_repository().render_for_test_case(candidate) or script
 
+        if kind != "playwright":
+            # The language's own safety rules, the same ones every run of it passes (spec 0029).
+            from backend.services import selenium_safety
+            from backend.services.script_safety import ScriptSafetyUnavailable
+
+            try:
+                checked = selenium_safety.check(render(new_script), kind)
+            except ScriptSafetyUnavailable as exc:
+                logger.warning("Script repair skipped: the Selenium %s safety check is unavailable: %s", kind, exc)
+                return None
+            issues.extend(f"Unsafe script, {violation}" for violation in checked.violations)
+            return issues
         known = render(old_script) if source == old_script else render(old_script) + "\n" + render(source)
         try:
             issues.extend(self._validate(render(new_script), known, dom_context, stored.expected_result))
