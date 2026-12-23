@@ -2,13 +2,16 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useQuery } from '@tanstack/react-query';
 import {
   ActivityIcon, BookOpenIcon, BugIcon, ChartNoAxesColumnIcon, ClipboardListIcon, CoinsIcon, FileTextIcon, FolderIcon,
   GitBranchIcon, LayoutDashboardIcon, ListChecksIcon, type LucideIcon, MonitorPlayIcon, PlayIcon, SettingsIcon, TargetIcon,
 } from 'lucide-react';
 import { Brand } from '@/components/brand';
 import type { Project } from '@/lib/api/projects';
+import { listPendingUsers } from '@/lib/api/settings';
 import { type Need, can, pageNeeds } from '@/lib/permissions';
+import { keys } from '@/lib/query';
 import { routes } from '@/lib/routes';
 import { cn } from '@/lib/utils';
 import { useMe } from './providers';
@@ -53,6 +56,9 @@ function menuOf(project: Project | null, isAdmin: boolean): Item[] {
 export function Sidebar({ project, isCollapsed }: { project: Project | null; isCollapsed: boolean }) {
   const me = useMe();
   const pathname = usePathname();
+  const isDecider = can(me, 'Users.approve') && (me.role === 'Admin' || me.role === 'Superadmin');
+  const pending = useQuery({ queryKey: keys.pendingUsers, queryFn: listPendingUsers, enabled: isDecider });
+  const pendingCount = pending.data?.length ?? 0;
   const items = menuOf(project, can(me, 'Admin')).filter(({ need }) => can(me, need));
   const isActive = ({ label, href }: Item) => {
     // `/settings/users` belongs to the item `/settings/general`.
@@ -85,6 +91,14 @@ export function Sidebar({ project, isCollapsed }: { project: Project | null; isC
           >
             <item.icon aria-hidden className="size-4 shrink-0" />
             {item.label}
+            {item.label === 'Master Settings' && pendingCount > 0 && (
+              <span
+                className="ml-auto rounded-full bg-sidebar-primary px-1.5 text-xs font-semibold leading-5 text-sidebar-primary-foreground"
+                aria-label={`${pendingCount} sign up request${pendingCount === 1 ? '' : 's'} waiting`}
+              >
+                {pendingCount}
+              </span>
+            )}
           </Link>
         ))}
       </nav>

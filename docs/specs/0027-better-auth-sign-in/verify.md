@@ -9,7 +9,7 @@ _Steps derived from spec 0027 acceptance criteria. `/check verify` runs these; `
 
 ## UI / manual, local database
 
-- [ ] Open `/signup`, ask for an account → "Check your email" shows; the confirmation link prints in the Next.js console without Resend → AC-1
+- [ ] Open `/signup`, ask for an account → "Check your email" shows; the confirmation link prints in the Next.js console without SMTP configured → AC-1
 - [ ] Sign in before confirming → "Confirm your email first" with a resend button. After confirming → "waiting for approval" → AC-2
 - [ ] As `admin@agenticai.com`, open Settings → Users → the request is listed with a count. Approve as Tester → the user signs in and `/api/v1/auth/me` shows Tester → AC-4
 - [ ] Ask for a second account and reject it → it is gone from the list and the database → AC-5
@@ -20,5 +20,6 @@ _Steps derived from spec 0027 acceptance criteria. `/check verify` runs these; `
 
 - [x] Apply migration `f7b2c4e9a031` (applied 2026-12-22 as SQL, because Supabase was at revision `b4d1e7f9a027`, which this repo lacks); `list_tables` shows the three `auth_` tables with row level security; security advisors report nothing new
 - [x] Sign up with `INITIAL_SUPERADMIN_EMAIL` → signed in as Superadmin after confirming → AC-8
-- [ ] Sign up with another address → the Superadmin gets the Resend email → AC-3
+- [ ] Sign up with another address → the Superadmin gets the SMTP email → AC-3
+- [ ] While an Admin or Superadmin has the app open, sign up with another address -> an in-app toast names the request and the Master Settings sidebar shows the pending count -> AC-3
 - [ ] Continue with Google and with GitHub → `/login?error=PENDING_APPROVAL` until approved, then signed in → AC-2

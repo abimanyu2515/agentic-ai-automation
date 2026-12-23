@@ -1,28 +1,49 @@
-// Server side only (spec 0027). Auth emails through Resend. FastAPI sends the
-// approve and reject emails with the same RESEND_API_KEY and EMAIL_FROM.
-import { Resend } from 'resend';
+// Server side only (spec 0027). Auth emails go to FastAPI's SMTP settings.
+// Sign in links and sign up decisions therefore use the same mail server as
+// the healing digest, and this file never holds an email provider key.
+import { WORKSPACE_SECRET_HEADER, backendUrl, workspaceSecretHeaders } from '@/lib/server/backend';
 
-let client: Resend | null = null;
+const TIMEOUT_MS = 15_000;
+const SECRET_HEADER = WORKSPACE_SECRET_HEADER;
 
-function resend(): Resend | null {
-  const key = process.env.RESEND_API_KEY;
-  if (!key || !process.env.EMAIL_FROM) return null;
-  client ??= new Resend(key);
-  return client;
+function fallback(subject: string, link: string | undefined, reason: string): void {
+  // Local development without SMTP: the link goes to this server's own console.
+  // Never log recipients, keys, or links in production.
+  if (process.env.NODE_ENV !== 'production' && link) {
+    console.warn(`[auth] Email not sent (${reason}). ${subject}: ${link}`);
+  } else {
+    console.warn(`[auth] Email not sent (${reason}): ${subject}`);
+  }
 }
 
 /** Never awaited by Better Auth's callbacks, so a slow send can't reveal whether an account exists. */
 export async function sendEmail(to: string | string[], subject: string, text: string, link?: string): Promise<void> {
-  const sender = resend();
-  if (!sender) {
-    // Local development without Resend: the link goes to this server's own console.
-    if (process.env.NODE_ENV !== 'production' && link) console.warn(`[auth] Email not configured. ${subject}: ${link}`);
-    else console.warn(`[auth] Email not configured, not sent: ${subject}`);
+  if (!workspaceSecretHeaders()[SECRET_HEADER]) {
+    fallback(subject, link, 'workspace secret is not set');
     return;
   }
-  const { error } = await sender.emails.send({ from: process.env.EMAIL_FROM!, to, subject, text });
-  // The error name only: never the address, the link, or the key.
-  if (error) console.error(`[auth] Email not sent (${subject}): ${error.name}`);
+  const recipients = Array.isArray(to) ? to : [to];
+  let response: Response;
+  try {
+    response = await fetch(`${backendUrl()}/api/v1/internal/email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...workspaceSecretHeaders() },
+      body: JSON.stringify({ to: recipients, subject, text }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (error) {
+    const name = error instanceof Error ? error.name : 'Error';
+    fallback(subject, link, `backend unreachable (${name})`);
+    return;
+  }
+  if (response.ok) return;
+  if (response.status === 503) {
+    fallback(subject, link, 'SMTP is not configured');
+    return;
+  }
+  // The status and subject only: never the address, the link, or the message.
+  console.error(`[auth] Email not sent (${subject}): HTTP ${response.status}`);
 }
 
 const greeting = (name: string | null | undefined) => `Hello${name ? ` ${name}` : ''},`;

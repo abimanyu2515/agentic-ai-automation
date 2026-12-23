@@ -172,7 +172,7 @@ test('every Next.js API route uses the run guard', () => {
     if (path.dirname(file).replaceAll('\\', '/') === 'auth/[...all]') continue;
     const source = fs.readFileSync(path.join(root, file), 'utf8');
     const handlers = source.match(/export (async )?function (GET|POST|PUT|PATCH|DELETE)/g) ?? [];
-    const checks = source.match(/await guard(Project|Execution)\(/g) ?? [];
+    const checks = source.match(/await guard(Project|Execution|Decider)\(/g) ?? [];
     expect(checks.length, file).toBeGreaterThanOrEqual(handlers.length);
   }
 });
