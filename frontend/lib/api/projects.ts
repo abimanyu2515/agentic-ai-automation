@@ -16,6 +16,10 @@ export interface Project {
   site_reader_available?: boolean;
   /** Backend runs analyse a failure and try to heal it (spec 0011). */
   self_healing_enabled: boolean;
+  /** The language Selenium scripts are written in (spec 0029). */
+  selenium_language?: SeleniumLanguage;
+  /** Each test case picks its Selenium language; the project language above is then not used. */
+  selenium_language_per_test_case?: boolean;
   /** Prefills the Jira query of the golden import (spec 0023, AC-8). */
   jira_project_key?: string | null;
   /** From the vault. The password is never sent back. */
@@ -35,6 +39,8 @@ export interface Project {
 
 export type GateMode = 'off' | 'warn' | 'block';
 
+export type SeleniumLanguage = 'python' | 'java' | 'javascript' | 'csharp';
+
 /** The settings a project page changes. A field left out stays as it is. */
 export interface ProjectSettings {
   target_url: string;
@@ -46,6 +52,8 @@ export interface ProjectSettings {
   bug_auto_submit: boolean;
   bug_auto_submit_min_confidence: number;
   self_healing_enabled: boolean;
+  selenium_language: SeleniumLanguage;
+  selenium_language_per_test_case: boolean;
   a11y_enabled: boolean;
   a11y_gate_mode: GateMode;
   a11y_block_severity: 'serious' | 'critical';

@@ -104,21 +104,39 @@ def check_script(script: str) -> ScriptSafetyResult:
     return check_scripts([script])[0]
 
 
+def check_any_script(script: str) -> ScriptSafetyResult:
+    """Check a Playwright script, or a Selenium script by its language's rules (spec 0029)."""
+    from backend.services.script_language import SELENIUM_LANGUAGES, detect_script_language
+
+    kind = detect_script_language(script)
+    if kind in SELENIUM_LANGUAGES:
+        from backend.services import selenium_safety
+
+        return selenium_safety.check(script, kind)
+    return check_script(script)
+
+
 def safety_issues(script: str) -> list[str]:
     """One line per violation, for generation and repair feedback."""
-    return [f"Unsafe script, {violation}" for violation in check_script(script).violations]
+    return [f"Unsafe script, {violation}" for violation in check_any_script(script).violations]
 
 
 def require_safe_to_save(script: str | None) -> None:
-    """Raise UnsafeScriptError for an unsafe Playwright script.
+    """Raise UnsafeScriptError for an unsafe Playwright or Selenium script.
 
-    Selenium and Cucumber scripts are never run here. When the check itself is
-    unavailable the script may be saved, because the runner will refuse to run it.
+    Selenium scripts are checked by their language's rules (spec 0029).
+    Cucumber scripts are never run here. When the check itself is unavailable
+    the script may be saved, because the runner will refuse to run it.
     """
-    if not script or not is_playwright_script(script):
+    if not script:
+        return
+    from backend.services.script_language import SELENIUM_LANGUAGES, detect_script_language
+
+    kind = detect_script_language(script)
+    if kind not in ("playwright", *SELENIUM_LANGUAGES):
         return
     try:
-        result = check_script(script)
+        result = check_any_script(script)
     except ScriptSafetyUnavailable as exc:
         logger.warning("A script was saved without a safety check: %s", exc)
         return
@@ -127,7 +145,7 @@ def require_safe_to_save(script: str | None) -> None:
 
 
 def is_playwright_script(script: str) -> bool:
-    """False for Selenium and Cucumber scripts, which are stored but never run here."""
-    from backend.services.object_repository_script import is_gherkin_script, is_python_script
+    """False for Selenium and Cucumber scripts, which these rules do not check (spec 0029)."""
+    from backend.services.script_language import detect_script_language
 
-    return not is_python_script(script) and not is_gherkin_script(script)
+    return detect_script_language(script) == "playwright"

@@ -25,6 +25,8 @@ A script fix whose rerun fails is restored and kept as a suggestion. Any locator
 
 **Amendment (2026-12-08): fingerprint conflicts on accept and revert.** A suggestion can wait days for review. Meanwhile another element on the page may get the same fingerprint (the identity reconnaissance uses to match an element across scans). The usual cause is two suggestions for the same candidate on two different elements: the first accept wins, and the second would duplicate the fingerprint. Accept and revert now refuse with 409 when another element on the page, soft deleted ones included, already holds the fingerprint the action would set (AC-32). The heal stays as it was. An automatic apply in that position is saved as a suggestion instead. Reject runs no such check. Elements with no fingerprint, such as hand made ones, never block each other. This matches the page fingerprint unique index on PostgreSQL, so both stores give the same answer.
 
+**Amendment (2026-12-23): Selenium scripts.** Script repair (stage 2) now also repairs Selenium scripts in Python, JavaScript, Java, and C# (spec 0029, AC-7 amendment). The language comes from the script text. The edit is written with that language's prompt, checked by `selenium_repair_checks` and the language's safety rules instead of the TypeScript validator and the JavaScript dataset checks, and applied, rerun, and restored the same way. Its page evidence is `failure-page.json`, written by the Selenium harness on failure; there is no aria snapshot. Stage 1 is unchanged.
+
 ## Requirements
 
 **User stories**:

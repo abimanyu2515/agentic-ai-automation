@@ -151,6 +151,7 @@ No new write route. No manual "run analysis again" route (out of scope).
 **Configuration required** (`backend/config/default_config.yaml`, with env overrides through the existing settings loader):
 - `failure_analysis.workers` (`FAILURE_ANALYSIS_WORKERS`): queue worker threads, default 2, minimum 1.
 - `failure_analysis.sweep_max_age_hours` (`FAILURE_ANALYSIS_SWEEP_MAX_AGE_HOURS`): startup sweep age limit, default 24.
+- `failure_analysis.llm_timeout_seconds` (`FAILURE_ANALYSIS_LLM_TIMEOUT_SECONDS`): how long one analysis LLM call may take, default 60, above 0 (added 2026-12-23, spec 0029 AC-7 amendment). A call that times out leaves the run a `Test Environment Issue`.
 
 **Observability**:
 - Log at INFO: `Failure analysis queued: execution_id=… queue_depth=…`, `started`, and `finished: status=… seconds=…`. WARNING for each step that fails inside a job, with the step name and execution id, never the root cause text.

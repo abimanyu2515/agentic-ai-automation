@@ -20,6 +20,7 @@ import { backendUrl, workspaceSecretHeaders } from '../server/backend';
 import { requireSafeScript, UnsafeScriptError } from './script-safety';
 import { expect as playwrightExpect } from 'playwright/test';
 import { sessionPath } from './artifact-path';
+import { runsOnBackend } from '../script-language';
 import { assertionKey, createEngineExpect, stripAnsi } from './engine-expect';
 import {
   capturePages as visualCapturePages,
@@ -320,11 +321,12 @@ export class ExecutionEngine {
 
   async validateScript(script: string): Promise<{ valid: boolean; error?: string }> {
     try {
-      const isSelenium = script.includes('import pytest') || script.includes('webdriver.') || script.includes('from selenium');
+      const isSelenium = runsOnBackend(script);
       const isCucumber = script.includes('Feature:') || script.includes('Scenario:') || script.includes('@given');
       
       if (isSelenium) {
-        return { valid: false, error: 'Execution is only supported for Playwright (TypeScript). Selenium Python scripts can be generated and viewed, but cannot be executed in this workspace.' };
+        // Spec 0029: the workspace page sends Selenium scripts to a backend batch; this engine runs Playwright only.
+        return { valid: false, error: 'Selenium scripts run on the backend. Use Run in the workspace or Run with self healing, which start them there.' };
       }
       if (isCucumber) {
         return { valid: false, error: 'Execution is only supported for Playwright (TypeScript). Cucumber BDD Gherkin specifications can be generated and viewed, but cannot be executed in this workspace.' };

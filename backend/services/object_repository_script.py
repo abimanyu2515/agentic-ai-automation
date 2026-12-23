@@ -96,11 +96,10 @@ _ROLE_TAGS = {
 
 
 def is_python_script(script: str) -> bool:
-    return (
-        "from selenium" in script
-        or "import pytest" in script
-        or "webdriver." in script
-    )
+    """A Selenium Python script (spec 0029: other Selenium languages are not Python)."""
+    from backend.services.script_language import detect_script_language
+
+    return detect_script_language(script) == "python"
 
 
 def is_gherkin_script(script: str) -> bool:
@@ -220,7 +219,10 @@ def render_script(script: str, locators_by_key: dict[str, list[dict]], timeout_m
     if not script:
         return script
     base = strip_block(script)
-    if is_gherkin_script(base):
+    from backend.services.script_language import detect_script_language
+
+    # Spec 0029: the orx helper exists for Playwright and Selenium Python only.
+    if detect_script_language(base) not in ("playwright", "python"):
         return base
     keys, _ = find_references(base)
     if not keys:
@@ -233,7 +235,9 @@ def render_script(script: str, locators_by_key: dict[str, list[dict]], timeout_m
         }
         block = [
             PY_START,
-            f"__OBJREPO = __import__('json').loads({json.dumps(_escape_json(chains))})",
+            # A plain import: the Selenium safety rules refuse __import__ (spec 0029).
+            "import json as __orx_json",
+            f"__OBJREPO = __orx_json.loads({json.dumps(_escape_json(chains))})",
             f"__OBJREPO_TIMEOUT = {timeout_ms / 1000:g}",
             *_PY_HELPER.split("\n"),
             PY_END,

@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FolderIcon } from 'lucide-react';
-import { type Control, Controller, type FieldPath, useForm } from 'react-hook-form';
+import { type Control, Controller, type FieldPath, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { LoadError, PageLoading } from '@/components/page';
 import { useMe } from '@/components/shell/providers';
@@ -26,7 +26,7 @@ import { projectErrors } from '@/lib/project-errors';
 import { keys } from '@/lib/query';
 import { routes } from '@/lib/routes';
 import {
-  A11Y_SEVERITIES, GATE_MODES, MAX_MASKS, type ProjectSettingsValues, projectSettings, projectSettingsSchema, projectSettingsValues,
+  A11Y_SEVERITIES, GATE_MODES, MAX_MASKS, SELENIUM_LANGUAGES, type ProjectSettingsValues, projectSettings, projectSettingsSchema, projectSettingsValues,
 } from '@/lib/settings';
 import { useMenuProject, useProjects } from '@/lib/use-project';
 import { cn } from '@/lib/utils';
@@ -128,6 +128,8 @@ function ProjectForm({ project }: { project: Project }) {
   });
 
   const disabled = !canEdit || save.isPending;
+  // Spec 0029: while each test case picks its language, the project language is not used.
+  const perTestCase = useWatch({ control, name: 'seleniumPerTestCase' });
   const described = (id: string, hasError: boolean, help = false) =>
     [help && `${id}-help`, hasError && `${id}-error`].filter(Boolean).join(' ') || undefined;
 
@@ -181,6 +183,29 @@ function ProjectForm({ project }: { project: Project }) {
                 control={control} name="selfHealing" id="project-settings-self-healing" disabled={disabled}
                 label="Self healing"
                 help="On by default. When every stored locator of an element fails in a run, self healing finds the element on the page, fixes the object repository when it is confident, and reruns the test case once. Unsure matches wait in the Object Repository as suggestions."
+              />
+            </FieldGroup>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle><h2>Selenium scripts</h2></CardTitle>
+            <CardDescription>The language a Selenium script is written and run in.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <FieldGroup>
+              <ChoiceField
+                control={control} name="seleniumLanguage" id="project-settings-selenium-language" label="Selenium language"
+                options={SELENIUM_LANGUAGES} disabled={disabled || perTestCase}
+                description={perTestCase
+                  ? 'Each test case chooses its language. Turn the switch below off to use one language for the project.'
+                  : 'Every Selenium script of this project is written in this language.'}
+              />
+              <Switch
+                control={control} name="seleniumPerTestCase" id="project-settings-selenium-per-test-case" disabled={disabled}
+                label="Choose the language per test case"
+                help="Off by default. When on, choosing Selenium on a test case shows a Language list next to it. Scripts already written keep their language."
               />
             </FieldGroup>
           </CardContent>

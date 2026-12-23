@@ -21,3 +21,8 @@ RUN_FILES_ROOT = REPO_ROOT / "data" / "run_files"
 SESSIONS_ROOT = ARTIFACTS_ROOT / "sessions"
 # Temporary spec files of the script type check.
 VALIDATION_ROOT = ARTIFACTS_ROOT / ".validation"
+# Selenium JavaScript safety rules and harness helpers (spec 0029).
+SELENIUM_JS_ROOT = FRONTEND_ROOT / "lib" / "selenium"
+# Built once and reused (spec 0029): the Java and C# safety checkers, the Java
+# jars and harness classes, keyed by a hash of their sources.
+SELENIUM_CACHE_ROOT = ARTIFACTS_ROOT / ".selenium"

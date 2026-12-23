@@ -220,6 +220,7 @@ failure_analysis:
   # FAILURE_ANALYSIS_* env vars override these.
   workers: 2                  # analyses running at once, across UI runs, batches, and the startup sweep
   sweep_max_age_hours: 24     # at startup, a run still pending and older than this becomes fallback
+  llm_timeout_seconds: 60     # per LLM attempt; a slow analysis model needs more than the 30 s default
 
 chat:
   # Chat assistant (spec 0005). CHAT_* env vars override these.

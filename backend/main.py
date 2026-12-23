@@ -241,6 +241,7 @@ from backend.models.bug_report import BugReport, BugReportStatus
 from backend.services.bug_report_service import BugReportError, BugReportService
 from backend.models.accessibility import A11yBlockSeveritySetting, A11yGateModeSetting
 from backend.models.visual import MAX_MASK_SELECTORS, VisualGateModeSetting, clean_mask_selectors
+from backend.services.script_language import SeleniumLanguage
 from backend.services.accessibility_service import AccessibilityService
 from backend.schemas.accessibility_dto import (
     AccessibilityGateResponse,
@@ -541,8 +542,8 @@ project_service = ProjectService()
 workflow_service = WorkflowService()
 # Calls through the module global so tests can swap workflow_service.
 script_generation_jobs = ScriptGenerationJobs(
-    lambda project_id, test_case_id, framework: workflow_service.generate_playwright_script(
-        project_id, test_case_id, automation_framework=framework
+    lambda project_id, test_case_id, framework, **extra: workflow_service.generate_playwright_script(
+        project_id, test_case_id, automation_framework=framework, **extra
     )
 )
 grounded_playwright_service = GroundedPlaywrightScriptService()
@@ -688,6 +689,8 @@ def resolve_project_response(p, all_projects=None) -> ProjectResponse:
         bug_auto_submit=getattr(p, "bug_auto_submit", False),
         bug_auto_submit_min_confidence=getattr(p, "bug_auto_submit_min_confidence", 0.85),
         self_healing_enabled=getattr(p, "self_healing_enabled", True),
+        selenium_language=getattr(p, "selenium_language", "python"),
+        selenium_language_per_test_case=bool(getattr(p, "selenium_language_per_test_case", False)),
         a11y_enabled=getattr(p, "a11y_enabled", True),
         a11y_gate_mode=getattr(p, "a11y_gate_mode", "warn"),
         a11y_block_severity=getattr(p, "a11y_block_severity", "serious"),
@@ -758,6 +761,9 @@ class ProjectUpdate(BaseModel):
     bug_auto_submit_min_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     # Spec 0011: heal broken object repository locators after a run.
     self_healing_enabled: bool | None = None
+    # Spec 0029: a null leaves the value unchanged. An unknown language is a 422.
+    selenium_language: SeleniumLanguage | None = None
+    selenium_language_per_test_case: bool | None = None
     # Accessibility Agent (spec 0021, AC-13): a null leaves the value unchanged.
     a11y_enabled: bool | None = None
     a11y_gate_mode: A11yGateModeSetting | None = None
@@ -911,6 +917,10 @@ def update_project_settings(
         p.bug_auto_submit_min_confidence = data.bug_auto_submit_min_confidence
     if data.self_healing_enabled is not None:
         p.self_healing_enabled = data.self_healing_enabled
+    if data.selenium_language is not None:
+        p.selenium_language = data.selenium_language
+    if data.selenium_language_per_test_case is not None:
+        p.selenium_language_per_test_case = data.selenium_language_per_test_case
     
     if data.a11y_enabled is not None:
         p.a11y_enabled = data.a11y_enabled
@@ -2878,6 +2888,8 @@ def import_framework(
 
 class GenerateScriptPayload(BaseModel):
     framework: str = "Playwright"
+    # Spec 0029: used only when the project lets each test case choose its Selenium language.
+    language: SeleniumLanguage | None = None
 
 
 class ScriptValidationBatchRequest(BaseModel):
@@ -2894,7 +2906,9 @@ def generate_playwright_script(
 ):
     _require_test_case_in_project(project_id, test_case_id)
     try:
-        updated_tc = workflow_service.generate_playwright_script(project_id, test_case_id, automation_framework=payload.framework)
+        updated_tc = workflow_service.generate_playwright_script(
+            project_id, test_case_id, automation_framework=payload.framework, selenium_language=payload.language,
+        )
         activity_feed.record_script_generated(project_id, updated_tc, payload.framework, user_id=user.id)
         return _test_case_response(updated_tc)
     except ValueError as exc:
@@ -2928,7 +2942,9 @@ def start_script_generation_job(
 ):
     """Start script generation in the background; poll the returned job until it finishes."""
     _require_test_case_in_project(project_id, test_case_id)
-    job = script_generation_jobs.start(project_id, test_case_id, payload.framework, user_id=user.id)
+    job = script_generation_jobs.start(
+        project_id, test_case_id, payload.framework, user_id=user.id, language=payload.language,
+    )
     return _script_generation_job_response(job)
 
 

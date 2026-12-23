@@ -281,7 +281,9 @@ PUT /api/v1/projects/{project_id}
 
 Credentials are stored in encrypted vault. Password `"********"` is ignored (no update).
 
-Optional switches: `is_safe_test_environment`, `bug_auto_submit` with `bug_auto_submit_min_confidence` (0 to 1), and `self_healing_enabled` (spec 0011; `true` by default, `false` turns self healing locators off for the project). `ProjectResponse` returns each of them.
+Optional switches: `is_safe_test_environment`, `bug_auto_submit` with `bug_auto_submit_min_confidence` (0 to 1), `self_healing_enabled` (spec 0011; `true` by default, `false` turns self healing locators off for the project), `selenium_language` (spec 0029; `python`, `java`, `javascript`, or `csharp`, default `python`; another value answers 422), and `selenium_language_per_test_case` (spec 0029; `false` by default; when `true` each test case's Generate Script chooses the language). `ProjectResponse` returns each of them.
+
+Selenium scripts run on every run route like Playwright scripts (spec 0029). The language is read from the script text; a script that breaks its language's safety rules ends as `Blocked Script`, and saving one answers 422.
 
 `site_reader_enabled` (spec 0025; `false` by default) lets TinyFish, an outside service, read the project's public pages for test data and recording. `ProjectResponse` returns it with `site_reader_available`, which is `true` when `TINYFISH_API_KEY` is set on the server. The key is never returned. Each change writes an audit entry. Switching it off, or changing `target_url`, drops the site content kept in memory.
 
@@ -782,7 +784,9 @@ DELETE /api/v1/projects/{project_id}/testcases/{test_case_id}
 POST /api/v1/projects/{project_id}/testcases/{test_case_id}/generate-script
 ```
 
-**Request Body** (`GenerateScriptPayload`, optional): `{"framework": "Playwright"}`
+**Request Body** (`GenerateScriptPayload`, optional): `{"framework": "Playwright"}`, or for Selenium `{"framework": "selenium", "language": "java"}`.
+
+`language` (`python`, `java`, `javascript`, or `csharp`; spec 0029) is used only when the project's `selenium_language_per_test_case` is on. Otherwise the script is written in the project's `selenium_language`. The same body is accepted by `POST .../generate-script/jobs`.
 
 Requires an approved test case. For Playwright projects the path depends on the case's saved data:
 

@@ -25,6 +25,9 @@ logger = logging.getLogger(__name__)
 
 EXTRACTOR_PATH = ENGINE_ROOT / "object-harvest.js"
 HARVEST_FILE = "harvest.json"
+# Written by the Selenium harnesses at a failure (spec 0029). Read only by script
+# repair, never ingested into the object repository.
+FAILURE_PAGE_FILE = "failure-page.json"
 MAX_SNAPSHOT_ELEMENTS = 300
 REDACTED = "[redacted]"
 MIN_SECRET_LENGTH = 3
@@ -160,9 +163,9 @@ def parse_snapshots(snapshots: Any, max_pages: int) -> list[tuple[str, list[dict
     return list(pages.items())
 
 
-def read_harvest_file(run_dir: Path) -> list:
-    """Snapshots the Python runner wrote to `harvest.json`; [] when missing or malformed."""
-    path = Path(run_dir) / HARVEST_FILE
+def read_harvest_file(run_dir: Path, name: str = HARVEST_FILE) -> list:
+    """Snapshots a runner wrote to `name` (`harvest.json` by default); [] when missing or malformed."""
+    path = Path(run_dir) / name
     if not path.exists():
         return []
     try:

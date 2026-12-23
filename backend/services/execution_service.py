@@ -375,7 +375,7 @@ class ExecutionService:
         from backend.services.batch_queue_manager import BatchQueueManager
         from backend.services.llm_context import llm_call_context
         from backend.services.object_repository_service import ObjectRepositoryService
-        from backend.services.playwright_runner import PlaywrightRunner
+        from backend.services.script_runner import ScriptRunner
 
         if enforce_project_scope:
             selected = {case.id: case for case in self.repo.get_test_cases_for_project(project_id)}
@@ -482,7 +482,8 @@ class ExecutionService:
                         name=f"batch-jira-start-{case.id}",
                     )
                 # Spec 0021, AC-1: batch runs scan like graph runs, from the run snapshot.
-                runner = PlaywrightRunner(a11y_scan=self.accessibility_service.scan_enabled(project_config))
+                # Spec 0029: Playwright and Selenium scripts, each to its own runner.
+                runner = ScriptRunner(a11y_scan=self.accessibility_service.scan_enabled(project_config))
                 # Spec 0013, AC-1: and screenshot them for visual regression.
                 runner.visual_settings = self.visual_service.runner_settings(project_config)
                 manager = BatchQueueManager(repo=self.repo, runner=runner, on_log=on_runner_log)

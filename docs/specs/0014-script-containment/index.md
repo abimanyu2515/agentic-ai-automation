@@ -36,7 +36,7 @@ Generated and hand written Playwright scripts run on the server. Before this spe
 - **AC-5 (fail closed).** When the check cannot run, the script does not run.
 - **AC-6 (runs).** Both runners check the exact script they are about to run. A blocked run ends as `error` with the category `Blocked Script`, is not retried, healed or sent to the LLM, and files no bug.
 - **AC-7 (generation and healing).** A generated script with a violation gets the one regeneration it already has where that path has one, and is never saved as the test case's script if it is still unsafe. Grounded validation is the exception: it keeps the script with the status `failed` and the reason, and the runner refuses it. An unsafe script repair is not applied.
-- **AC-8 (manual save).** Saving an unsafe Playwright script returns 422 with the lines and rules. Selenium and Cucumber scripts are saved as before, because they are never run.
+- **AC-8 (manual save).** Saving an unsafe Playwright script returns 422 with the lines and rules. Selenium and Cucumber scripts are saved as before, because they are never run. *Amended by spec 0029:* Selenium scripts now run, so each is checked by its language's rules and an unsafe one returns 422 the same way. Cucumber scripts are still saved as before, because they are never run.
 - **AC-9 (platform scripts).** The built in accessibility and visual scan templates are marked as trusted and skip the check.
 
 ## Build status

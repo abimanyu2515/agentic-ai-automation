@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from backend.models.accessibility import A11yBlockSeveritySetting, A11yGateModeSetting
 from backend.models.visual import MAX_MASK_SELECTORS, VisualGateModeSetting
+from backend.services.script_language import SeleniumLanguage
 
 
 class Project(BaseModel):
@@ -22,6 +23,10 @@ class Project(BaseModel):
     description: str = Field(default="")
     line_of_business: str = Field(default="general")
     framework: str = Field(default="playwright")
+    # Spec 0029: the language Selenium scripts are written in. With the per test
+    # case switch on, the test case page picks it and this value is not used.
+    selenium_language: SeleniumLanguage = "python"
+    selenium_language_per_test_case: bool = False
     jira_project_key: str | None = None
     target_url: str | None = None
     target_username: str | None = None
