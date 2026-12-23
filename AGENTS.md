@@ -3,7 +3,7 @@
 ## Stack
 
 * **Language and runtime**: Python 3.12 or newer, JavaScript, TypeScript
-* **Framework**: FastAPI, LangGraph, vanilla HTML, CSS, and JavaScript
+* **Framework**: FastAPI, LangGraph, Next.js
 * **Key dependencies**: LiteLLM, LangGraph, SQLAlchemy, Playwright, pytest
 * **Package manager**: pip for Python, pnpm for the Playwright workspace
 * **Execution workspace**: Next.js 16, React 19, TypeScript, Playwright
@@ -32,6 +32,10 @@ alembic upgrade head
 
 # Build the Next.js app. It fails on any TypeScript error
 pnpm --dir frontend build
+
+# Check types and lint the Next.js app
+pnpm --dir frontend typecheck
+pnpm --dir frontend lint
 
 # Run the Next.js unit tests, then its browser tests (start the backend and the app first)
 pnpm --dir frontend test
@@ -80,5 +84,3 @@ Declined: vercel React best practices, Next.js best practices, web design guidel
 * [backend/graph/AGENTS.md](backend/graph/AGENTS.md): LangGraph construction, node registration, and routing
 * [backend/services/AGENTS.md](backend/services/AGENTS.md): Business services, execution, credentials, and grounded script generation
 * [backend/models/AGENTS.md](backend/models/AGENTS.md): Domain models and the WorkflowState contract
-
-_Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

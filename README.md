@@ -80,7 +80,7 @@ The platform is built on a **LangGraph state machine** where each agent owns a s
 | **Workflow Engine** | LangGraph 1.2 (StateGraph) |
 | **Tracing / Observability** | LangSmith 0.9 |
 | **Database (Primary)** | JSON file store (PostgreSQL via SQLAlchemy optional) |
-| **Auth** | Better Auth in Next.js (email and password, Google, GitHub; Resend emails). FastAPI reads its sessions and keeps RBAC (spec 0027) |
+| **Auth** | Better Auth in Next.js (email and password, Google, GitHub; auth emails through the backend's SMTP settings). FastAPI reads its sessions and keeps RBAC (spec 0027) |
 | **File Parsing** | PyMuPDF, pandas (XLSX/CSV), python-docx |
 | **Test Automation** | Playwright 1.61 (TypeScript, Next.js runner) |
 | **RAG / Vector DB** | RAGFlow / Chroma / Qdrant |
@@ -119,6 +119,9 @@ cp .env.example .env
 # Edit .env with your LLM provider and API keys
 # Add BETTER_AUTH_SECRET to .env (and the same value to frontend/.env.local). The server does not start without it. Generate a value with:
 python -c "import secrets; print(secrets.token_urlsafe(48))"
+# Optional: set SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD, SMTP_FROM, and SMTP_USE_TLS in .env
+# for sign in emails, approval emails, and the weekly healing digest. Without SMTP the Next.js app
+# prints sign in links to its console in development, and nothing is sent.
 # Add VAULT_ENCRYPTION_KEY to .env too. The server does not start without it. Generate a value with:
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 # Upgrading with an existing backend/database/vault.json? Stop the app, then run once:
@@ -144,7 +147,7 @@ pnpm --dir frontend dev
 
 The app is available at `http://localhost:3000`. Every page, and the Playwright run engine, lives there. The browser talks only to port 3000, which forwards API calls to FastAPI. `http://localhost:8000/` redirects to the app (old links such as `/#/executions` land on the matching page), and every other path on port 8000 outside `/api`, `/docs`, `/redoc`, and `/openapi.json` answers 404.
 
-The app reports when FastAPI is unavailable. Without a matching `WORKSPACE_WEBHOOK_SECRET` in both `.env` and `frontend/.env.local`, run results are not saved and project credentials are not read (the backend answers `401`, or `503` when the backend value is empty). Login uses cookies, one login per browser, so two users need two browser profiles. Starting a run needs `Executions.create` and access to the project. The engine runs the scripts it is given, so the app listens on `127.0.0.1` only and answers only requests for `localhost` or `127.0.0.1`. Opening it from another machine does not work.
+The app reports when FastAPI is unavailable. Without a matching `WORKSPACE_WEBHOOK_SECRET` in both `.env` and `frontend/.env.local`, run results are not saved, project credentials are not read, and auth emails cannot reach the backend's SMTP route (the backend answers `401`, or `503` when the backend value is empty). Login uses cookies, one login per browser, so two users need two browser profiles. Starting a run needs `Executions.create` and access to the project. The engine runs the scripts it is given, so the app listens on `127.0.0.1` only and answers only requests for `localhost` or `127.0.0.1`. Opening it from another machine does not work.
 
 `BACKEND_URL` in `frontend/.env.local` changes where the workspace finds FastAPI (default `http://127.0.0.1:8000`). Its value is fixed when you run `pnpm --dir frontend build`, so build again after you change it.
 
@@ -217,7 +220,7 @@ Key environment variables (`.env`):
 | `JIRA_EMAIL` | JIRA account email | — |
 | `JIRA_API_TOKEN` | JIRA API token | — |
 | `BETTER_AUTH_SECRET` | Required, in `.env` and the same value in `frontend/.env.local`. Private random value, at least 32 characters, that signs session cookies (spec 0027). The server does not start without it. Changing it signs everyone out | — |
-| `RESEND_API_KEY` / `EMAIL_FROM` | Resend key and sender address for sign in emails: confirm, reset, sign up requests, and decisions. Same values in `frontend/.env.local`. Without them the Next.js app prints links to its console in development, and nothing is sent | — |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_FROM` / `SMTP_USE_TLS` | Outgoing mail server for the weekly self healing digest, sign in emails (confirm and reset links), sign up request notices, and approve or reject decisions. The Next.js app sends auth emails through the backend's internal route, so these live only in the root `.env`. Without `SMTP_HOST` and `SMTP_FROM` the Next.js app prints links to its console in development, and nothing is sent | - / 587 / - / - / - / true |
 | `APP_URL` | Address of the app, used in the decision emails | `http://localhost:3000` |
 | `VAULT_ENCRYPTION_KEY` | Required. Private Fernet key that encrypts the project logins in `backend/database/vault.json`. The server does not start without it. Generate one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. A vault from before this setting: stop the app and run `python -m backend.scripts.rekey_vault` once. Losing or changing the key makes saved logins unreadable | — |
 | `WORKSPACE_WEBHOOK_SECRET` | Shared secret for the Playwright workspace (run results, credentials, script freeze and save). Same value in `frontend/.env.local`. Empty means those routes return 503 | — |

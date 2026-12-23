@@ -24,6 +24,6 @@ FastAPI had its own login: bcrypt passwords, JWT access and refresh tokens in `a
 
 ## Risks
 
-- Generated test scripts run inside the Next.js server, whose `process.env` now holds `BETTER_AUTH_SECRET`, `DATABASE_URL`, and the Resend and OAuth secrets. Scripts get a stand-in `process` and pass `requireSafeScript`, but an escape now exposes more. Moving the engine to its own process is a follow up.
+- Generated test scripts run inside the Next.js server, whose `process.env` now holds `BETTER_AUTH_SECRET`, `DATABASE_URL`, `WORKSPACE_WEBHOOK_SECRET`, and the OAuth secrets. Scripts get a stand-in `process` and pass `requireSafeScript`, but an escape now exposes more. Moving the engine to its own process is a follow up.
 - Both servers must use the same database and secret. A mismatch shows as sign in working and every API call answering 401.
 - The `pg` pool takes up to 3 of the Supabase Free plan's 60 connections.

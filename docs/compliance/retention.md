@@ -15,7 +15,7 @@ Some inputs are never stored, so they have no limit. A golden case file uploaded
 | Chat threads and messages | 90 days | `config:chat.retention_days` |
 | Sign in sessions (Better Auth, spec 0027; extended once a day while in use, deleted on sign out) | 7 days | `backend.services.auth_service:SESSION_DAYS` |
 | Email confirmation and password reset links | 1 hours | `backend.services.auth_service:EMAIL_LINK_HOURS` |
-| Emails held by Resend | set by the provider | `external` |
+| Emails held by the SMTP server | set by the provider | `external` |
 | Self healing runs | 200 runs per project | `backend.models.healing_run:HEALING_RUNS_KEEP` |
 | Decided script heals | 10 decided per test case | `backend.models.script_heal:SCRIPT_HEAL_DECIDED_KEEP` |
 | Agent activity of idle runs (in memory) | 3600 seconds | `backend.services.agent_activity:IDLE_RUN_TTL_SECONDS` |

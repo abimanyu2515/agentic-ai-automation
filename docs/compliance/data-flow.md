@@ -24,7 +24,6 @@ flowchart LR
         ragflow["RAGFlow"]
         jira_out["Jira"]
         smtp["SMTP email"]
-        resend["Resend<br>(sign in emails)"]
         oauth["Google, GitHub<br>(when configured)"]
         tinyfish["TinyFish<br>(per project, off by default)"]
         supabase[("Supabase database<br>(when configured)")]
@@ -35,8 +34,8 @@ flowchart LR
     users -- "requirements, chat, edits, approvals" --> api
     users -- "sign up, sign in" --> workspace
     workspace <-- "sign in with Google or GitHub" --> oauth
-    workspace -- "confirm and reset links, sign up requests" --> resend
-    api -- "approve or reject decisions" --> resend
+    workspace -- "confirm and reset links, sign up requests" --> smtp
+    api -- "approve or reject decisions" --> smtp
     jira_in -- "stories, issues" --> api
     uploads --> api
     api <--> store
@@ -75,7 +74,7 @@ flowchart LR
 | Backend → SMTP email | Recipient email addresses, project and test case names, healing summaries | Yes: recipient addresses | No |
 | Users → Next.js app (Better Auth, spec 0027) | Name, email, and password at sign up; email and password at sign in. Passwords are stored only as scrypt hashes | Yes | Not applicable (stays on the server) |
 | Next.js app ↔ Google, GitHub | The OAuth sign in exchange; they return name, email, picture, and an access token | Yes | No |
-| Next.js app and backend → Resend | Recipient email and name, one time confirm and reset links, the name and email of a sign up request (to Admins and Superadmins), and the approve or reject decision | Yes | No |
+| Next.js app and backend → SMTP email | Recipient email and name, one time confirm and reset links, the name and email of a sign up request (to Admins and Superadmins), and the approve or reject decision | Yes | No |
 | Backend → TinyFish (only when a project editor switched TinyFetch on, and a key is set) | Addresses of the project's public pages, without query string, fragment, or user information (spec 0025). Never credentials, test data, or requirement text | Only if a page's path holds it | No; a page whose address is not allowed is not sent |
 | TinyFish → backend | The public content of those pages: headings, link text, list items, dropdown options, and field rules are kept in memory for 1 hour. Field values are dropped | Yes, whatever the public pages show | Not applicable; masked before it reaches an LLM provider |
 | Backend ↔ workspace | Run requests, execution status, settings, credentials for one run (loopback only) | Yes: test account credentials | No; never leaves the server |

@@ -10,8 +10,10 @@ import { bearer } from 'better-auth/plugins';
 import { emails, sendEmail } from './email';
 import { openAuthDatabase, queryRows } from './database';
 import { socialProviderConfig } from './providers';
+import { publishSignupNotification } from '@/lib/server/signup-notifications';
 
-const database = openAuthDatabase();
+export const authDatabase = openAuthDatabase();
+const database = authDatabase;
 const baseURL = (process.env.BETTER_AUTH_URL || 'http://localhost:3000').replace(/\/+$/, '');
 
 export const PENDING_APPROVAL = 'PENDING_APPROVAL';
@@ -128,6 +130,13 @@ export const auth = betterAuth({
         },
         after: async (user) => {
           if ((user as { approvalStatus?: string }).approvalStatus === 'approved') return;
+          // Open Admin and Superadmin pages get an in-app notice at once; email
+          // is the fallback for whoever is away.
+          publishSignupNotification({
+            name: user.name,
+            email: user.email,
+            createdAt: (user as { createdAt?: string | Date | null }).createdAt,
+          });
           const to = await deciders();
           if (to.length === 0) {
             console.warn('[auth] A sign up request is waiting, but no approved Admin or Superadmin exists to email');
