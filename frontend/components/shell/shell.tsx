@@ -13,6 +13,7 @@ import { NoAccess } from './no-access';
 import { MeProvider, useMe, useMeQuery } from './providers';
 import { SessionKeeper } from './session-keeper';
 import { Sidebar } from './sidebar';
+import { SignupNotifications } from './signup-notifications';
 import { TopBar } from './top-bar';
 
 const toggleSidebar = () => writeStored(SIDEBAR_COLLAPSED, readStored(SIDEBAR_COLLAPSED) === '1' ? '0' : '1');
@@ -42,6 +43,7 @@ function Frame({ children }: { children: ReactNode }) {
   const project = useMenuProject();
   const pathname = usePathname();
   const isCollapsed = useStored(SIDEBAR_COLLAPSED)[0] === '1';
+  const isDecider = me.role === 'Admin' || me.role === 'Superadmin';
   const [rail, setRail] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -89,6 +91,7 @@ function Frame({ children }: { children: ReactNode }) {
       </div>
       {/* Outside the pages, so moving between them keeps the conversation (AC-17). */}
       {me.chat_enabled === true && <ChatPanel />}
+      {isDecider && <SignupNotifications />}
     </div>
   );
 }

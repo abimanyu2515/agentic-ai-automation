@@ -369,10 +369,9 @@ class JiraConfig(BaseModel):
 
 class AuthConfig(BaseModel):
     """Read only from .env, never from YAML (spec 0027). `auth_service.auth_secret`
-    checks the secret. Resend sends the sign up decision emails."""
+    checks the secret. Sign in and sign up decision emails use the SMTP settings
+    under `notifications.smtp`."""
     better_auth_secret: str = ""
-    resend_api_key: str = ""
-    email_from: str = ""
     app_url: str = "http://localhost:3000"
 
 
@@ -600,11 +599,9 @@ class Settings(BaseSettings):
             else:
                 raw["jira"]["resolved_statuses"] = [s.strip() for s in env_resolved.split(",")]
 
-        # Better Auth's secret and the email settings (spec 0027): .env only, so a YAML value is dropped.
+        # Better Auth's secret and app address (spec 0027): .env only, so a YAML value is dropped.
         raw["auth"] = {
             "better_auth_secret": (_env("BETTER_AUTH_SECRET") or "").strip(),
-            "resend_api_key": (_env("RESEND_API_KEY") or "").strip(),
-            "email_from": (_env("EMAIL_FROM") or "").strip(),
             "app_url": (_env("APP_URL") or "http://localhost:3000").strip().rstrip("/"),
         }
 

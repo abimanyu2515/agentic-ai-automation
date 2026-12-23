@@ -101,7 +101,8 @@ from fastapi import FastAPI, HTTPException, Body, Query, status, BackgroundTasks
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse, FileResponse
 from fastapi.responses import JSONResponse, RedirectResponse, Response
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic_core import PydanticCustomError
 
 from backend.config.settings import RefinementConfig, get_settings
 from backend.models.quality import ArtifactType, GenerationFeedback
@@ -209,7 +210,7 @@ from backend.dependencies.auth_dependencies import (
     accessible_project_ids, workspace_or_permission, workspace_or_signed_in,
 )
 from backend.services.auth_service import auth_secret, set_credential_password
-from backend.services.email_service import ResendEmailSender
+from backend.services.email_service import EmailNotConfiguredError, SmtpEmailSender
 from backend.services.user_approval_service import ApprovalError, UserApprovalService
 from backend.models.run_file import (
     KIND_REPORT_HTML, KIND_REPORT_JUNIT, KIND_REPORT_PDF, KIND_SCREENSHOT, KIND_TRACE, KIND_VIDEO, RunFile, RunFileState,
@@ -4461,9 +4462,69 @@ def list_users(
         for u in users
     ]
 
+class InternalEmailBody(BaseModel):
+    """One sign in or sign up email sent by the Next.js app through SMTP."""
+    to: list[str] = Field(min_length=1, max_length=50)
+    subject: str = Field(min_length=1, max_length=300)
+    text: str = Field(min_length=1, max_length=50_000)
+
+    @field_validator("to")
+    @classmethod
+    def _valid_recipients(cls, values: list[str]) -> list[str]:
+        cleaned = []
+        for raw in values:
+            address = raw.strip()
+            if (
+                len(address) > 320
+                or not EMAIL_ADDRESS.fullmatch(address)
+                or any(ch in address for ch in "\r\n\0")
+            ):
+                raise PydanticCustomError("invalid_email", "Each recipient must be a single email address")
+            cleaned.append(address)
+        return cleaned
+
+    @field_validator("subject")
+    @classmethod
+    def _valid_subject(cls, value: str) -> str:
+        if any(ch in value for ch in "\r\n\0"):
+            raise PydanticCustomError("invalid_subject", "Subject must be one line")
+        return value
+
+    @field_validator("text")
+    @classmethod
+    def _valid_text(cls, value: str) -> str:
+        if not value.strip():
+            raise PydanticCustomError("empty_text", "Email text is required")
+        return value
+
+
+EMAIL_ADDRESS = re.compile(r"^[^@\s<>\"']+@[^@\s<>\"']+\.[^@\s<>\"']+$")
+
+
+@app.post("/api/v1/internal/email")
+def send_internal_email(
+    payload: InternalEmailBody,
+    caller: str = Depends(require_workspace_secret),
+):
+    """Send one auth email from the Next.js app through the backend's SMTP
+    configuration (spec 0027). Only the workspace's shared secret may call it.
+    Logs never carry an address, link, key, or message body."""
+    sender = SmtpEmailSender(get_settings().notifications.smtp)
+    if not sender.configured:
+        raise HTTPException(status_code=503, detail="Email is not configured")
+    try:
+        sender.send(payload.to, payload.subject, payload.text)
+    except EmailNotConfiguredError:
+        raise HTTPException(status_code=503, detail="Email is not configured")
+    except Exception as exc:
+        logger.warning("Internal email send failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Email could not be sent")
+    return {"status": "sent"}
+
+
 def _approval_service() -> UserApprovalService:
-    auth = get_settings().auth
-    return UserApprovalService(ResendEmailSender(auth.resend_api_key, auth.email_from), auth.app_url)
+    settings = get_settings()
+    return UserApprovalService(SmtpEmailSender(settings.notifications.smtp), settings.auth.app_url)
 
 
 # Sign up requests (spec 0027). People sign up through Better Auth in the

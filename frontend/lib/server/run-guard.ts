@@ -8,6 +8,7 @@ import { backendUrl, WORKSPACE_SECRET_HEADER } from './backend';
 
 export type RunAction = 'view' | 'create';
 export type GuardResult = { ok: true; projectId: string } | { ok: false; response: NextResponse };
+export type DeciderGuardResult = { ok: true; userId: string } | { ok: false; response: NextResponse };
 
 const TIMEOUT_MS = 5000;
 const VIEW_REUSE_MS = 10_000;
@@ -20,7 +21,7 @@ const shared = globalThis as typeof globalThis & {
 };
 const allowedViews = (shared.__allowedViews ??= new Map());
 
-function refuse(status: number, error: string): GuardResult {
+function refuse(status: number, error: string): { ok: false; response: NextResponse } {
   return { ok: false, response: NextResponse.json({ error }, { status }) };
 }
 
@@ -82,6 +83,40 @@ export async function guardExecution(request: Request, action: RunAction, execut
   return projectId && UUID.test(projectId)
     ? ask(request, action, { project_id: projectId })
     : ask(request, action, { execution_id: executionId });
+}
+
+/**
+ * For an Admin or Superadmin's own live notifications. Better Auth validates
+ * the session cookie, and the user row must still be approved, active, and an
+ * Admin or Superadmin. Anything else is refused.
+ */
+export async function guardDecider(request: Request): Promise<DeciderGuardResult> {
+  try {
+    const [{ auth, authDatabase }, { queryRows }] = await Promise.all([
+      import('@/lib/auth/server'),
+      import('@/lib/auth/database'),
+    ]);
+    const session = await auth.api.getSession({ headers: request.headers });
+    if (!session) return refuse(401, 'Sign in required');
+    const rows = await queryRows<{ approval_status: string; is_active: boolean | number; role: string | null }>(
+      authDatabase,
+      "SELECT approval_status, is_active, role FROM users WHERE id = ?",
+      [session.user.id],
+    );
+    const row = rows[0];
+    if (
+      !row
+      || row.approval_status !== 'approved'
+      || !row.is_active
+      || (row.role !== 'Admin' && row.role !== 'Superadmin')
+    ) {
+      return refuse(403, 'Only an approved, active Admin or Superadmin may use this');
+    }
+    return { ok: true, userId: session.user.id };
+  } catch (error) {
+    console.error('[Decider guard] The sign in could not be checked:', error instanceof Error ? error.name : 'Error');
+    return refuse(503, 'Permission could not be checked, because the sign in is not available');
+  }
 }
 
 /** FastAPI itself, reading run status for a report. An empty secret matches nothing. */

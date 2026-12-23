@@ -106,6 +106,7 @@ A batch skips cases with no script and answers `400` `No runnable test cases sel
 | `PUT /playwright/freeze`, `PUT /playwright/script` | `WORKSPACE_WEBHOOK_SECRET`, or a signed in user |
 | `GET /projects`, `/projects/{id}/testcases`, `/projects/{id}/executions`, `/executions/{eid}`, `/playwright/workspace`, `/settings`, `/object-repository/harvest-settings` | `WORKSPACE_WEBHOOK_SECRET`, or a signed in user (spec 0020) |
 | `POST /playwright/run-check` | `WORKSPACE_WEBHOOK_SECRET` |
+| `POST /internal/email` | `WORKSPACE_WEBHOOK_SECRET`; sends one auth email through the backend's SMTP settings (`503` when SMTP is not configured) |
 | `POST /webhooks/jira` | `JIRA_WEBHOOK_SECRET`, from the header or the `secret` query parameter |
 
 A missing or wrong secret returns `401`. An empty secret variable returns `503` `Webhook secret not configured: <VAR>` (the routes stay closed), and startup logs one warning per empty variable. The access log masks `?secret=` as `secret=***`.
@@ -1979,7 +1980,9 @@ POST /api/v1/admin/users/{user_id}/approve (Users.approve)  {"role": "Stakeholde
 POST /api/v1/admin/users/{user_id}/reject  (Users.approve)
 ```
 
-`pending` lists `id`, `email`, `full_name`, `email_verified`, `providers` (`email`, `google`, `github`), and `created_at`. `approve` sets the global role (default `Stakeholder`) and lets the user sign in. `reject` deletes the user with their sessions and sign in methods. Both email the applicant through Resend and write an audit entry; a failed email is logged and never undoes the decision. Only a Superadmin may approve someone as Superadmin (`403`). An unknown role or a request that was already decided is `400`, an unknown user `404`. Admin and Superadmin have `Users.approve` by default.
+The Next.js app sends its confirm, reset, sign up request, and decision emails to `POST /api/v1/internal/email` with the `X-Webhook-Secret` header (`WORKSPACE_WEBHOOK_SECRET`). The body is `{"to": ["..."], "subject": "...", "text": "..."}`; FastAPI validates it and sends through the same `SMTP_*` settings as the weekly healing digest. An unconfigured SMTP server answers `503`, a send failure `502`; logs include neither addresses, links, nor keys.
+
+`pending` lists `id`, `email`, `full_name`, `email_verified`, `providers` (`email`, `google`, `github`), and `created_at`. `approve` sets the global role (default `Stakeholder`) and lets the user sign in. `reject` deletes the user with their sessions and sign in methods. Both email the applicant through the backend's SMTP settings and write an audit entry; a failed email is logged and never undoes the decision. Only a Superadmin may approve someone as Superadmin (`403`). An unknown role or a request that was already decided is `400`, an unknown user `404`. Admin and Superadmin have `Users.approve` by default.
 
 `GET /api/v1/admin/users` lists approved users only. `POST /api/v1/admin/users` is gone: people sign up themselves. `PUT /api/v1/admin/users/{user_id}/password` sets the password of the user's email sign in, and adds one when they signed up with Google or GitHub.
 
