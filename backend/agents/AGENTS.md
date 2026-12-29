@@ -2,7 +2,7 @@
 
 ## Overview
 
-You are in the workflow agent area when you change how requirements become scenarios, test cases, scripts, results, or reports. This area owns the 22 agents in `backend/agents/` and their prompts in `backend/prompts/agents/`. You may start with `backend/graph/workflow.py` to see the order, then open the one agent you need.
+You are in the workflow agent area when you change how requirements become scenarios, test cases, scripts, results, or reports. This area owns the 23 agent modules in `backend/agents/` (22 `BaseAgent` agents, with `QAAutomationOrchestratorAgent` unused, plus the plain function script recorder in `script_generator_agent.py`) and their prompts in `backend/prompts/agents/`. You may start with `backend/graph/workflow.py` to see the order, then open the one agent you need.
 
 ## Key files
 

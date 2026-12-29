@@ -48,6 +48,10 @@ pnpm dev
 # Build the workspace
 pnpm build
 
+# Check types and lint
+pnpm typecheck
+pnpm lint
+
 # Unit tests (tests/*.test.ts), then browser tests (e2e/*.spec.ts)
 pnpm test
 pnpm test:e2e
@@ -71,9 +75,9 @@ pnpm test:e2e
 * The browser test config is `playwright.e2e.config.ts`. A file named `playwright.config.ts` here would be picked up by generated runs.
 * The workspace uses a `pnpm-lock.yaml`. Prefer pnpm for dependency operations.
 * Generated artifacts under `public/artifacts/` can be large and should not be edited as source files.
-* `lib/object-harvest.js` must stay one plain function expression with no `import`, `export`, or globals, because Python reads its text and embeds it. Never fork a second copy of its element rules.
+* `frontend/lib/playwright/object-harvest.js` must stay one plain function expression with no `import`, `export`, or globals, because Python reads its text and embeds it. Never fork a second copy of its element rules.
 * Both `completed` webhook payloads carry `logs` (only `[OBJREPO]` lines) and `harvest`. The harvest listener is attached per execution on the shared page and removed in `finally`.
-* `lib/execution-engine.ts` runs scripts with its own `test()` shim on one shared page, not the Playwright test runner. Declared tests are queued and run one at a time, with cookies and storage cleared between them; running them concurrently made every `page.goto` abort the others (`net::ERR_ABORTED`). After two consecutive tests fail with the same error, the rest are skipped. `slowMo` applies only to headed runs, and strict mode violations are not retried. `expect` is Playwright's own, from `playwright/test`, wrapped in `lib/engine-expect.ts`, so a script gets the same verdict here as in the Python runner; never hand write matchers. Web-first assertions wait `EXPECT_TIMEOUT_MS` (15000 ms) unless the script passes its own `timeout`, so a page that confirms after a server-side delay still passes.
+* `frontend/lib/playwright/execution-engine.ts` runs scripts with its own `test()` shim on one shared page, not the Playwright test runner. Declared tests are queued and run one at a time, with cookies and storage cleared between them; running them concurrently made every `page.goto` abort the others (`net::ERR_ABORTED`). After two consecutive tests fail with the same error, the rest are skipped. `slowMo` applies only to headed runs, and strict mode violations are not retried. `expect` is Playwright's own, from `playwright/test`, wrapped in `frontend/lib/playwright/engine-expect.ts`, so a script gets the same verdict here as in the Python runner; never hand write matchers. Web-first assertions wait `EXPECT_TIMEOUT_MS` (15000 ms) unless the script passes its own `timeout`, so a page that confirms after a server-side delay still passes.
 * The engine's `expect(...).toBeVisible()` treats a hidden radio or checkbox input as visible once one of its `<label>`s is visible, because styled choices (such as Tricentis price options) hide the native input permanently.
 * Scripts run inside the server process. They get a stand-in `process` with only `TARGET_*` values; never put credentials in the real `process.env`, and never compile script text that did not go through `requireSafeScript`. Since spec 0027 the real `process.env` holds `BETTER_AUTH_SECRET`, `DATABASE_URL`, `WORKSPACE_WEBHOOK_SECRET`, and the OAuth secrets, so an escape from the stand-in is worse than before. SMTP credentials stay in the backend `.env`; the Next.js app reaches them only through `POST /api/v1/internal/email` with `WORKSPACE_WEBHOOK_SECRET`.
 * `app/api/auth/[...all]` is Better Auth's own handler and the only route exempt from `run-guard`. `proxy.ts` only checks that a session cookie exists; FastAPI and Better Auth check that it is valid.

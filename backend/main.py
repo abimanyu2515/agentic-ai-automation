@@ -7,7 +7,7 @@ Purpose:
     test case creation, Playwright script generation, execution, and JIRA integration.
 
 Responsibilities:
-    - FastAPI application initialization and CORS configuration
+    - FastAPI application initialization
     - Database initialization and seed data loading
     - Credential vault migration from legacy encrypted fields
     - REST API endpoints for all workflow operations
