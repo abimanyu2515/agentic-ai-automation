@@ -5,8 +5,11 @@
 * **Language and runtime**: Python 3.12 or newer, JavaScript, TypeScript
 * **Framework**: FastAPI, LangGraph, Next.js
 * **Key dependencies**: LiteLLM, LangGraph, SQLAlchemy, Playwright, pytest
-* **Package manager**: pip for Python, pnpm for the Playwright workspace
+* **Package manager**: pip for Python, pnpm for the `frontend/` app (Next.js app, execution workspace, and auth)
 * **Execution workspace**: Next.js 16, React 19, TypeScript, Playwright
+* **Auth**: Better Auth in the Next.js app (spec 0027); FastAPI validates its session cookie/token and has no login route
+* **Selenium**: multi-language Selenium execution (spec 0029) alongside Playwright; route new run paths through `ScriptRunner`
+* **UI data layer**: TanStack Query, Tailwind 4 + shadcn, React Hook Form + Zod (hand-written typed API modules)
 
 ## Build approach
 
@@ -21,6 +24,9 @@ pip install -r requirements.txt
 # Install Playwright workspace dependencies
 pnpm --dir frontend install
 
+# Install browsers for the Python runner and e2e (once)
+playwright install chromium
+
 # Start the backend (API only; port 8000 redirects to the app)
 uvicorn backend.main:app --reload --port 8000
 
@@ -29,6 +35,9 @@ pnpm --dir frontend dev
 
 # Apply database migrations (PostgreSQL only; the JSON provider creates its tables at startup)
 alembic upgrade head
+
+# Build an empty PostgreSQL database (alembic upgrade head cannot build one)
+python create_fresh_db.py
 
 # Build the Next.js app. It fails on any TypeScript error
 pnpm --dir frontend build
@@ -84,3 +93,5 @@ Declined: vercel React best practices, Next.js best practices, web design guidel
 * [backend/graph/AGENTS.md](backend/graph/AGENTS.md): LangGraph construction, node registration, and routing
 * [backend/services/AGENTS.md](backend/services/AGENTS.md): Business services, execution, credentials, and grounded script generation
 * [backend/models/AGENTS.md](backend/models/AGENTS.md): Domain models and the WorkflowState contract
+* [backend/scripts/AGENTS.md](backend/scripts/AGENTS.md): Operations scripts for backups, schema checks, vault care, and knowledge indexing
+* [docs/agents.md](docs/agents.md): full per-agent reference (23 agent modules, contracts, routing)

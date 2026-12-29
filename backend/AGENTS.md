@@ -19,6 +19,7 @@ The backend exposes the FastAPI application and coordinates the requirement to e
 | `backend/dependencies/auth_dependencies.py` | Login, role permission, project access, and webhook secret checks for routes (specs 0009 and 0020) |
 | `backend/tests/` | pytest tests with stub LLM services and fake browser runners |
 | `backend/agents/self_healing_agent.py` | Two stage locator and script healing between execution analysis and reruns |
+| `backend/config/settings.py` | Settings load: `.env` > `override.yaml` > `default_config.yaml`; LLM role pools (spec 0003) |
 
 ## Commands
 

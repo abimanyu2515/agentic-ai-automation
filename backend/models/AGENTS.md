@@ -32,6 +32,9 @@ This area owns the Pydantic domain models and the `WorkflowState` contract that 
 | `backend/models/professional_report.py` | Professional reports |
 | `backend/models/operation.py` | Operations |
 | `backend/models/common.py` | Shared enums like `Priority` |
+| `backend/models/ai_provenance.py` | `AIProvenance`: model/role/prompts/edited_by per field (spec 0017) |
+| `backend/models/quality.py` | `QualityReport`, `GenerationFeedback`, refinement stop reasons (spec 0028) |
+| `backend/models/run_file.py` | `RunFile` kinds/status/expiry for run artifacts (spec 0026) |
 
 ## Conventions
 

@@ -221,7 +221,7 @@ Client receives JSON response
 
 ### Agent Hierarchy
 
-The main path through the graph. [agents.md](agents.md) describes all 22 agents, including those that run from services. `QAAutomationOrchestratorAgent` is shown where it was designed to run, but nothing calls it yet.
+The main path through the graph. [agents.md](agents.md) describes all 23 agent modules (22 `BaseAgent` agents plus the script recorder), including those that run from services. `QAAutomationOrchestratorAgent` is shown where it was designed to run, but nothing calls it yet.
 
 ```
 START

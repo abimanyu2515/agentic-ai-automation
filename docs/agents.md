@@ -1,6 +1,6 @@
 # Agents
 
-The platform has **22 agents**. 19 of them are nodes of the LangGraph `StateGraph` in `backend/graph/workflow.py`. `TestDataAgent` and `ApplicationReconnaissanceAgent` run from services instead, and nothing calls `QAAutomationOrchestratorAgent` yet. Not every agent uses an LLM. Each agent implements `BaseAgent` and follows a strict contract: read from `WorkflowState`, process, write only its designated fields, return the updated state.
+The platform has **23 agent modules** in `backend/agents/`: 22 classes that extend `BaseAgent`, plus the script recorder in `script_generator_agent.py`, which is built from plain functions. 19 of the `BaseAgent` agents are nodes of the LangGraph `StateGraph` in `backend/graph/workflow.py` (the graph registers 23 nodes in all: `HumanApprovalAgent` runs twice, and `KnowledgeRetrievalAgent` runs once per retrieval stage). `TestDataAgent` and `ApplicationReconnaissanceAgent` run from services instead, and nothing calls `QAAutomationOrchestratorAgent` yet, so 21 `BaseAgent` agents are active. Not every agent uses an LLM. Each `BaseAgent` agent follows a strict contract: read from `WorkflowState`, process, write only its designated fields, return the updated state. The script recorder does not use that contract; it runs from `PlaywrightAgent` and `WorkflowService`.
 
 ---
 

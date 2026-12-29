@@ -236,7 +236,7 @@ Settings can also be modified at runtime via the **Settings** panel in the UI or
 Agentic-AI-Automation/
 ├── backend/
 │   ├── main.py                  # FastAPI application + all routes
-│   ├── agents/                  # 22 agents (19 are LangGraph nodes)
+│   ├── agents/                  # 23 agent modules (22 BaseAgent agents; 19 run as graph nodes)
 │   │   ├── base.py              # Abstract BaseAgent
 │   │   ├── supervisor_agent.py  # Routing and orchestration
 │   │   ├── scenario_agent.py    # Test scenario generation
@@ -246,7 +246,7 @@ Agentic-AI-Automation/
 │   │   ├── playwright_agent.py  # Script generation
 │   │   ├── execution_agent.py   # Test execution
 │   │   ├── execution_analysis_agent.py
-│   │   ├── defect_management_agent.py
+│   │   ├── bug_reporting_agent.py
 │   │   ├── report_agent.py
 │   │   ├── requirement_analyst_agent.py
 │   │   ├── feature_inventory_agent.py
@@ -270,7 +270,7 @@ Agentic-AI-Automation/
 │   ├── graph/
 │   │   └── workflow.py          # LangGraph StateGraph definition
 │   ├── models/                  # Pydantic domain models (13)
-│   ├── prompts/agents/          # Agent system prompts (14 agent dirs)
+│   ├── prompts/agents/          # Agent system prompts (24 agent dirs)
 │   ├── repository/
 │   │   ├── project_repository.py    # Abstract + JSON implementation
 │   │   └── postgres_project_repository.py
